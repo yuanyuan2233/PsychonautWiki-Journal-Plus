@@ -458,4 +458,127 @@ class TestParse {
             assertNull("Expected null pharmacokinetics for unverified substance $name", sub?.pharmacokinetics)
         }
     }
+
+    @Test
+    fun parseBundledSubstancesAsset_includesPhase6ClinicalBenzosAndContemporarySedatives() {
+        assumeTrue(
+            "Requires real org.json implementation",
+            isRealOrgJsonAvailable()
+        )
+        val candidates = listOf(
+            java.io.File("src/main/assets/Substances.json"),
+            java.io.File("app/src/main/assets/Substances.json")
+        )
+        val assetFile = candidates.firstOrNull { it.isFile }
+            ?: throw AssertionError("Substances.json not found")
+        val result = SubstanceParser().parseSubstanceFile(assetFile.readText(Charsets.UTF_8))
+
+        assertTrue(
+            "Expected at least 488 parsed substances, got ${result.substances.size}",
+            result.substances.size >= 488
+        )
+        val withPkCount = result.substances.count { it.pharmacokinetics != null }
+        assertTrue(
+            "Expected at least 243 substances with pharmacokinetics, got $withPkCount",
+            withPkCount >= 243
+        )
+
+        fun findSub(name: String) = result.substances.firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+        val phase6Drugs = listOf(
+            "Estazolam" to "艾司唑仑",
+            "Nitrazepam" to "硝西泮",
+            "Clorazepate" to "氯拉䓬酸",
+            "Clobazam" to "氯巴占",
+            "Remimazolam" to "瑞马唑仑",
+            "Dimdazenil" to "地达西尼",
+            "Tofisopam" to "托菲索帕",
+            "Lormetazepam" to "氯美西泮",
+            "Flurazepam" to "氟西泮",
+            "Brotizolam" to "溴替唑仑",
+            "Ciprofol" to "环泊酚",
+            "Daridorexant" to "达利雷生",
+            "Etifoxine" to "依替福辛",
+            "Levetiracetam" to "左乙拉西坦"
+        )
+        for ((enName, zhName) in phase6Drugs) {
+            assertEquals(
+                "Canonical lookup mismatch for $zhName",
+                enName,
+                SubstanceLocalizationHelper.getCanonicalEnglishName(zhName)
+            )
+            val sub = findSub(enName) ?: throw AssertionError("Missing Phase 6 drug $enName")
+            assertTrue("Expected non-empty categories for $enName", sub.categories.isNotEmpty())
+            assertTrue("Expected non-empty roas for $enName", sub.roas.isNotEmpty())
+            assertTrue(
+                "Expected valid ROA dose & duration for $enName",
+                sub.roas.any { it.roaDose != null && it.roaDuration != null }
+            )
+            val pk = sub.pharmacokinetics ?: throw AssertionError("Missing pharmacokinetics for $enName")
+            assertTrue("Expected positive halfLifeHours for $enName", (pk.halfLifeHours ?: 0.0) > 0.0)
+            assertTrue("Expected positive tMaxHours for $enName", (pk.tMaxHours ?: 0.0) > 0.0)
+            assertTrue("Expected non-empty cypEnzymes for $enName", pk.cypEnzymes.isNotEmpty())
+            assertTrue("Expected non-empty receptorTargets for $enName", pk.receptorTargets.isNotEmpty())
+            assertTrue(
+                "Expected non-null fallback RoaDuration for $enName",
+                pk.toFallbackRoaDuration()?.total?.maxInSec != null
+            )
+        }
+
+        val phase6Metabolites = listOf(
+            "Clorazepate" to "Nordiazepam",
+            "Clobazam" to "N-Desmethylclobazam",
+            "Flurazepam" to "N-Desalkylflurazepam",
+            "Etifoxine" to "Diethyletifoxine"
+        )
+        for ((parentName, metaboliteKeyword) in phase6Metabolites) {
+            val pk = findSub(parentName)?.pharmacokinetics!!
+            assertTrue(
+                "Expected metabolite containing '$metaboliteKeyword' on $parentName",
+                pk.activeMetabolites.any { it.name.contains(metaboliteKeyword, ignoreCase = true) }
+            )
+        }
+
+        val midazolam = findSub("Midazolam")!!
+        val midazolamRoutes = midazolam.roas.map { it.route }.toSet()
+        assertTrue(midazolamRoutes.containsAll(listOf(
+            AdministrationRoute.ORAL,
+            AdministrationRoute.INTRAVENOUS,
+            AdministrationRoute.INTRAMUSCULAR,
+            AdministrationRoute.INSUFFLATED,
+            AdministrationRoute.BUCCAL
+        )))
+
+        val diazepamRoutes = findSub("Diazepam")!!.roas.map { it.route }.toSet()
+        assertTrue(diazepamRoutes.containsAll(listOf(
+            AdministrationRoute.ORAL,
+            AdministrationRoute.INTRAVENOUS,
+            AdministrationRoute.INTRAMUSCULAR,
+            AdministrationRoute.RECTAL
+        )))
+
+        val lorazepamRoutes = findSub("Lorazepam")!!.roas.map { it.route }.toSet()
+        assertTrue(lorazepamRoutes.containsAll(listOf(
+            AdministrationRoute.ORAL,
+            AdministrationRoute.INTRAVENOUS,
+            AdministrationRoute.INTRAMUSCULAR,
+            AdministrationRoute.SUBLINGUAL
+        )))
+
+        val clonazepamRoutes = findSub("Clonazepam")!!.roas.map { it.route }.toSet()
+        assertTrue(clonazepamRoutes.containsAll(listOf(
+            AdministrationRoute.ORAL,
+            AdministrationRoute.INTRAVENOUS
+        )))
+
+        assertTrue(findSub("Chlordiazepoxide")!!.categories.contains("benzodiazepine"))
+        assertTrue(findSub("Cinolazepam")!!.categories.contains("benzodiazepine"))
+        val previousLocale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.SIMPLIFIED_CHINESE)
+            assertEquals("氟马西尼", SubstanceLocalizationHelper.getSubstanceDisplayName("Flumazenil"))
+        } finally {
+            Locale.setDefault(previousLocale)
+        }
+    }
 }
