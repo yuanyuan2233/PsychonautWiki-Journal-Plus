@@ -3908,10 +3908,16 @@
         "ysldz"
       ],
       "categories": [
-        "depressant"
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "anxiolytic"
       ],
       "categories_zh": [
-        "中枢抑制剂"
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "抗焦虑药"
       ],
       "url": "https://psychonautwiki.org/wiki/Chlordiazepoxide"
     },
@@ -3970,11 +3976,15 @@
       ],
       "categories": [
         "depressant",
-        "habit-forming"
+        "habit-forming",
+        "benzodiazepine",
+        "hypnotic"
       ],
       "categories_zh": [
         "中枢抑制剂",
-        "易成瘾"
+        "易成瘾",
+        "苯二氮䓬类",
+        "催眠药"
       ],
       "url": "https://psychonautwiki.org/wiki/Cinolazepam"
     },
@@ -7828,12 +7838,16 @@
       "categories": [
         "depressant",
         "benzodiazepine",
-        "habit-forming"
+        "habit-forming",
+        "sedative",
+        "common"
       ],
       "categories_zh": [
         "中枢抑制剂",
         "苯二氮䓬类",
-        "易成瘾"
+        "易成瘾",
+        "镇静剂",
+        "常见物质"
       ],
       "url": "https://psychonautwiki.org/wiki/Midazolam",
       "cas": "59467-70-8"
@@ -12207,15 +12221,24 @@
     "Anexate": {
       "name_en": "Anexate",
       "name_zh": "氟马西尼",
-      "zh_aliases": [],
+      "zh_aliases": [
+        "氟马西尼",
+        "安易醒",
+        "Flumazenil",
+        "Romazicon",
+        "Anexate"
+      ],
       "pinyin": [
         "fu'ma'xi'ni",
         "fumaxini",
-        "anexate"
+        "anexate",
+        "an'yi'xing",
+        "anyixing"
       ],
       "pinyin_abbr": [
         "fmxn",
-        "anex"
+        "anex",
+        "ayx"
       ],
       "categories": [
         "benzodiazepine",
@@ -12223,7 +12246,7 @@
       ],
       "categories_zh": [
         "苯二氮䓬类",
-        "antidote"
+        "解毒剂"
       ],
       "cas": null,
       "url": "https://github.com/SalviaSWC/FreeODwiki/blob/main/药物/氟马西尼.md"
@@ -12817,19 +12840,41 @@
     "Vistaril": {
       "name_en": "Vistaril",
       "name_zh": "羟嗪",
-      "zh_aliases": [],
+      "zh_aliases": [
+        "羟嗪",
+        "盐酸羟嗪",
+        "安泰乐",
+        "阿他拉",
+        "Hydroxyzine",
+        "Atarax",
+        "Vistaril"
+      ],
       "pinyin": [
         "qiang'qin",
-        "qiangqin"
+        "qiangqin",
+        "yan'suan'qiang'qin",
+        "yansuanqiangqin",
+        "an'tai'le",
+        "antaile",
+        "a'ta'la",
+        "atala"
       ],
       "pinyin_abbr": [
-        "qq"
+        "qq",
+        "ysqq",
+        "atl"
       ],
       "categories": [
-        "depressant"
+        "depressant",
+        "antihistamine",
+        "anxiolytic",
+        "sedative"
       ],
       "categories_zh": [
-        "中枢抑制剂"
+        "中枢抑制剂",
+        "抗组胺药",
+        "抗焦虑药",
+        "镇静剂"
       ],
       "cas": null,
       "url": "https://github.com/SalviaSWC/FreeODwiki/blob/main/药物/羟嗪.md"
@@ -16509,6 +16554,503 @@
         "易成瘾"
       ],
       "url": "https://go.drugbank.com/drugs/DB00599"
+    },
+    "Estazolam": {
+      "name_en": "Estazolam",
+      "name_zh": "艾司唑仑",
+      "zh_aliases": [
+        "艾司唑仑",
+        "舒乐安定",
+        "三唑氯安定",
+        "ProSom",
+        "Eurodin"
+      ],
+      "pinyin": [
+        "ai'si'zuo'lun",
+        "aisizuolun",
+        "shu'le'an'ding",
+        "shuleanding",
+        "san'zuo'lv'an'ding",
+        "sanzuolvanding"
+      ],
+      "pinyin_abbr": [
+        "aszl",
+        "slad",
+        "szlad"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "hypnotic",
+        "anxiolytic",
+        "common"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "催眠药",
+        "抗焦虑药",
+        "常见物质"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB01215"
+    },
+    "Nitrazepam": {
+      "name_en": "Nitrazepam",
+      "name_zh": "硝西泮",
+      "zh_aliases": [
+        "硝西泮",
+        "硝基安定",
+        "莫加顿",
+        "Mogadon",
+        "Alodorm"
+      ],
+      "pinyin": [
+        "xiao'xi'pan",
+        "xiaoxipan",
+        "xiao'ji'an'ding",
+        "xiaojianding",
+        "mo'jia'dun",
+        "mojiadun"
+      ],
+      "pinyin_abbr": [
+        "xxp",
+        "xjad",
+        "mjd"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "hypnotic",
+        "anticonvulsant"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "催眠药",
+        "抗惊厥药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB01595"
+    },
+    "Clorazepate": {
+      "name_en": "Clorazepate",
+      "name_zh": "氯拉䓬酸",
+      "zh_aliases": [
+        "氯拉䓬酸",
+        "氯氮䓬酸二钾",
+        "氯卓酸钾",
+        "Tranxene"
+      ],
+      "pinyin": [
+        "lv'la'zhuo'suan",
+        "lvlazhuosuan",
+        "lv'dan'zhuo'suan'er'jia",
+        "lvdanzhuosuanerjia",
+        "lv'zhuo'suan'jia",
+        "lvzhuosuanjia"
+      ],
+      "pinyin_abbr": [
+        "llzs",
+        "ldzsej",
+        "lzsj"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "anxiolytic",
+        "anticonvulsant"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "抗焦虑药",
+        "抗惊厥药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB00628"
+    },
+    "Clobazam": {
+      "name_en": "Clobazam",
+      "name_zh": "氯巴占",
+      "zh_aliases": [
+        "氯巴占",
+        "氧异安定",
+        "Onfi",
+        "Frisium",
+        "Urbanyl"
+      ],
+      "pinyin": [
+        "lv'ba'zhan",
+        "lvbazhan",
+        "yang'yi'an'ding",
+        "yangyianding"
+      ],
+      "pinyin_abbr": [
+        "lbz",
+        "yyad"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "anticonvulsant",
+        "antiepileptic",
+        "anxiolytic"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "抗惊厥药",
+        "抗癫痫药",
+        "抗焦虑药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB00349"
+    },
+    "Remimazolam": {
+      "name_en": "Remimazolam",
+      "name_zh": "瑞马唑仑",
+      "zh_aliases": [
+        "瑞马唑仑",
+        "甲苯磺酸瑞马唑仑",
+        "苯磺酸瑞马唑仑",
+        "瑞倍宁",
+        "Byfavo"
+      ],
+      "pinyin": [
+        "rui'ma'zuo'lun",
+        "ruimazuolun",
+        "jia'ben'huang'suan'rui'ma'zuo'lun",
+        "jiabenhuangsuanruimazuolun",
+        "ben'huang'suan'rui'ma'zuo'lun",
+        "benhuangsuanruimazuolun",
+        "rui'bei'ning",
+        "ruibeining"
+      ],
+      "pinyin_abbr": [
+        "rmzl",
+        "jbhsrmzl",
+        "bhsrmzl",
+        "rbn"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "sedative",
+        "hypnotic",
+        "habit-forming"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "镇静剂",
+        "催眠药",
+        "易成瘾"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB15101"
+    },
+    "Dimdazenil": {
+      "name_en": "Dimdazenil",
+      "name_zh": "地达西尼",
+      "zh_aliases": [
+        "地达西尼",
+        "京诺宁",
+        "EVT-201"
+      ],
+      "pinyin": [
+        "di'da'xi'ni",
+        "didaxini",
+        "jing'nuo'ning",
+        "jingnuoning"
+      ],
+      "pinyin_abbr": [
+        "ddxn",
+        "jnn"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "hypnotic",
+        "sedative"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "催眠药",
+        "镇静剂"
+      ],
+      "url": "https://pubmed.ncbi.nlm.nih.gov/38019485/"
+    },
+    "Tofisopam": {
+      "name_en": "Tofisopam",
+      "name_zh": "托菲索帕",
+      "zh_aliases": [
+        "托菲索帕",
+        "谷维素衍生物非典型 BZD",
+        "康尔静",
+        "Grandaxin",
+        "Emandaxin"
+      ],
+      "pinyin": [
+        "tuo'fei'suo'pa",
+        "tuofeisuopa",
+        "gu'wei'su'yan'sheng'wu'fei'dian'xing' BZD",
+        "guweisuyanshengwufeidianxing BZD",
+        "kang'er'jing",
+        "kangerjing"
+      ],
+      "pinyin_abbr": [
+        "tfsp",
+        "gwsyswfdx ",
+        "kej"
+      ],
+      "categories": [
+        "benzodiazepine",
+        "anxiolytic"
+      ],
+      "categories_zh": [
+        "苯二氮䓬类",
+        "抗焦虑药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB08811"
+    },
+    "Lormetazepam": {
+      "name_en": "Lormetazepam",
+      "name_zh": "氯美西泮",
+      "zh_aliases": [
+        "氯美西泮",
+        "氯甲西泮",
+        "诺克安定",
+        "Noctamid",
+        "Loramet"
+      ],
+      "pinyin": [
+        "lv'mei'xi'pan",
+        "lvmeixipan",
+        "lv'jia'xi'pan",
+        "lvjiaxipan",
+        "nuo'ke'an'ding",
+        "nuokeanding"
+      ],
+      "pinyin_abbr": [
+        "lmxp",
+        "ljxp",
+        "nkad"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "hypnotic"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "催眠药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB01544"
+    },
+    "Flurazepam": {
+      "name_en": "Flurazepam",
+      "name_zh": "氟西泮",
+      "zh_aliases": [
+        "氟西泮",
+        "氟安定",
+        "盐酸氟西泮",
+        "Dalmane",
+        "Dalmadorm"
+      ],
+      "pinyin": [
+        "fu'xi'pan",
+        "fuxipan",
+        "fu'an'ding",
+        "fuanding",
+        "yan'suan'fu'xi'pan",
+        "yansuanfuxipan"
+      ],
+      "pinyin_abbr": [
+        "fxp",
+        "fad",
+        "ysfxp"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "hypnotic"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "催眠药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB00690"
+    },
+    "Brotizolam": {
+      "name_en": "Brotizolam",
+      "name_zh": "溴替唑仑",
+      "zh_aliases": [
+        "溴替唑仑",
+        "兰多明",
+        "Lendormin",
+        "Ladormin"
+      ],
+      "pinyin": [
+        "xiu'ti'zuo'lun",
+        "xiutizuolun",
+        "lan'duo'ming",
+        "landuoming"
+      ],
+      "pinyin_abbr": [
+        "xtzl",
+        "ldm"
+      ],
+      "categories": [
+        "depressant",
+        "benzodiazepine",
+        "habit-forming",
+        "hypnotic"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "苯二氮䓬类",
+        "易成瘾",
+        "催眠药"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB09017"
+    },
+    "Ciprofol": {
+      "name_en": "Ciprofol",
+      "name_zh": "环泊酚",
+      "zh_aliases": [
+        "环泊酚",
+        "环丙泊酚",
+        "思舒宁",
+        "HSK3486",
+        "Cipepofol"
+      ],
+      "pinyin": [
+        "huan'po'fen",
+        "huanpofen",
+        "huan'bing'po'fen",
+        "huanbingpofen",
+        "si'shu'ning",
+        "sishuning"
+      ],
+      "pinyin_abbr": [
+        "hpf",
+        "hbpf",
+        "ssn"
+      ],
+      "categories": [
+        "depressant",
+        "sedative",
+        "hypnotic",
+        "habit-forming"
+      ],
+      "categories_zh": [
+        "中枢抑制剂",
+        "镇静剂",
+        "催眠药",
+        "易成瘾"
+      ],
+      "url": "https://pubmed.ncbi.nlm.nih.gov/36120182/"
+    },
+    "Daridorexant": {
+      "name_en": "Daridorexant",
+      "name_zh": "达利雷生",
+      "zh_aliases": [
+        "达利雷生",
+        "达利多雷生",
+        "Quviviq",
+        "ACT-541468"
+      ],
+      "pinyin": [
+        "da'li'lei'sheng",
+        "dalileisheng",
+        "da'li'duo'lei'sheng",
+        "daliduoleisheng"
+      ],
+      "pinyin_abbr": [
+        "dlls",
+        "dldls"
+      ],
+      "categories": [
+        "hypnotic",
+        "sedative",
+        "depressant"
+      ],
+      "categories_zh": [
+        "催眠药",
+        "镇静剂",
+        "中枢抑制剂"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB15035"
+    },
+    "Etifoxine": {
+      "name_en": "Etifoxine",
+      "name_zh": "依替福辛",
+      "zh_aliases": [
+        "依替福辛",
+        "盐酸依替福辛",
+        "Stresam"
+      ],
+      "pinyin": [
+        "yi'ti'fu'xin",
+        "yitifuxin",
+        "yan'suan'yi'ti'fu'xin",
+        "yansuanyitifuxin"
+      ],
+      "pinyin_abbr": [
+        "ytfx",
+        "ysytfx"
+      ],
+      "categories": [
+        "anxiolytic",
+        "depressant"
+      ],
+      "categories_zh": [
+        "抗焦虑药",
+        "中枢抑制剂"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB12529"
+    },
+    "Levetiracetam": {
+      "name_en": "Levetiracetam",
+      "name_zh": "左乙拉西坦",
+      "zh_aliases": [
+        "左乙拉西坦",
+        "开浦兰",
+        "Keppra",
+        "Elepsia"
+      ],
+      "pinyin": [
+        "zuo'yi'la'xi'tan",
+        "zuoyilaxitan",
+        "kai'pu'lan",
+        "kaipulan"
+      ],
+      "pinyin_abbr": [
+        "zylxt",
+        "kpl"
+      ],
+      "categories": [
+        "anticonvulsant",
+        "antiepileptic",
+        "common"
+      ],
+      "categories_zh": [
+        "抗惊厥药",
+        "抗癫痫药",
+        "常见物质"
+      ],
+      "url": "https://go.drugbank.com/drugs/DB01202"
     }
   }
 }
