@@ -109,8 +109,13 @@ class ManifestEnvelopeVerifierTest {
     @Test
     fun releaseKeyLookupRejectsDemoSignedManifest() {
         val manifestText = resolveAssetManifest().readText(Charsets.UTF_8)
+        val releaseLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false)
+        val prodKey = releaseLookup(PackPublicKeyRegistry.PRODUCTION_PRIMARY_KEY_ID)
+        assertNotNull("Release 构建应内置生产公钥 prod-ed25519-primary-v1", prodKey)
+        assertEquals(32, prodKey!!.size)
+
         val releaseVerifier = ManifestEnvelopeVerifier(
-            keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false),
+            keyLookup = releaseLookup,
             defaultPolicy = ManifestValidationPolicy(
                 currentAppVersion = 73,
                 nowProvider = { Instant.parse("2026-12-03T00:00:00Z") }
