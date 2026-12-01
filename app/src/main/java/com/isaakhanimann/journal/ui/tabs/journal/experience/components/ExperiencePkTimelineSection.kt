@@ -60,6 +60,7 @@ import com.isaakhanimann.journal.data.substances.CypInteractionEffectType
 import com.isaakhanimann.journal.data.substances.EnzymaticDdiFinding
 import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.search.substance.ExperienceLivePkSimulation
+import com.isaakhanimann.journal.ui.tabs.search.substance.PkModelMethodologyNotice
 import com.isaakhanimann.journal.ui.tabs.search.substance.PkPoint
 import com.isaakhanimann.journal.ui.tabs.search.substance.SubstanceLivePkProfile
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
@@ -660,6 +661,18 @@ fun ExperiencePkTimelineContent(
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        val activeMethodologies = remember(selectedProfile, profiles) {
+            if (selectedProfile != null) {
+                setOf(selectedProfile.modelMethodology)
+            } else {
+                profiles.mapTo(linkedSetOf()) { it.modelMethodology }
+            }
+        }
+        PkModelMethodologyNotice(
+            methodologies = activeMethodologies,
+            isZh = isZh
         )
     }
 }

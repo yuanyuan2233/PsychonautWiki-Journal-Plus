@@ -15,6 +15,14 @@ enum class CypInteractionEffectType {
     INDUCTION,
 }
 
+data class StructuredCypProfile(
+    val substrates: List<String> = emptyList(),
+    val strongInhibitors: List<String> = emptyList(),
+    val moderateInhibitors: List<String> = emptyList(),
+    val strongInducers: List<String> = emptyList(),
+    val moderateInducers: List<String> = emptyList(),
+)
+
 data class EnzymaticDdiFinding(
     val perpetratorName: String,
     val victimName: String,
@@ -477,6 +485,31 @@ object EnzymaticDdiModifier {
             effectiveHalfLifeHours = newEffectiveHalfLife,
             washoutHours = newWashoutHours,
             activeMetabolites = adjustedMetabolites,
+        )
+    }
+
+    fun extractStructuredCypProfile(substance: Substance): StructuredCypProfile {
+        val parsed = parseSubstanceCypProfile(substance)
+        val strongInh = ArrayList<String>()
+        val modInh = ArrayList<String>()
+        val strongInd = ArrayList<String>()
+        val modInd = ArrayList<String>()
+        for ((enzyme, rule) in parsed.perpetrators) {
+            when (rule.effectType) {
+                CypInteractionEffectType.INHIBITION -> {
+                    if (rule.strength == Strength.STRONG) strongInh += enzyme else modInh += enzyme
+                }
+                CypInteractionEffectType.INDUCTION -> {
+                    if (rule.strength == Strength.STRONG) strongInd += enzyme else modInd += enzyme
+                }
+            }
+        }
+        return StructuredCypProfile(
+            substrates = parsed.substrateEnzymes.toList(),
+            strongInhibitors = strongInh,
+            moderateInhibitors = modInh,
+            strongInducers = strongInd,
+            moderateInducers = modInd,
         )
     }
 
