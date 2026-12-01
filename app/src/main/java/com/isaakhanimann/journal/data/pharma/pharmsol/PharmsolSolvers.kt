@@ -28,7 +28,10 @@ class PharmsolAnalyticalSolver(
     val applyBolus: (x: DoubleArray, input: Int, amount: Double) -> Unit = { x, input, amount ->
         x[input] += amount
     },
-    val outputs: (x: DoubleArray, params: DoubleArray, time: Double, rates: DoubleArray, y: DoubleArray) -> Unit
+    val outputs: (x: DoubleArray, params: DoubleArray, time: Double, rates: DoubleArray, y: DoubleArray) -> Unit,
+    val doseTimeConvention: DoseTimeConvention = DoseTimeConvention.PRE_DOSE,
+    val covariateBreakpoints: DoubleArray = DoubleArray(0),
+    val deriveParams: (time: Double, baseParams: DoubleArray) -> DoubleArray = { _, p -> p }
 ) {
     fun simulate(
         events: List<PharmsolEvent>,
@@ -40,7 +43,8 @@ class PharmsolAnalyticalSolver(
             nOutputs = nOutputs,
             lag = lag,
             bioavailability = bioavailability,
-            params = parameters
+            params = parameters,
+            doseTimeConvention = doseTimeConvention
         )
 
         var x = DoubleArray(nStates)
@@ -62,8 +66,9 @@ class PharmsolAnalyticalSolver(
 
                 is PreparedStep.Observation -> {
                     PharmsolScheduler.fillActiveRates(schedule.infusions, step.time, rates)
+                    val pAtObs = deriveParams(step.time, parameters)
                     y.fill(0.0)
-                    outputs(x, parameters, step.time, rates, y)
+                    outputs(x, pAtObs, step.time, rates, y)
                     predictions += PharmsolPrediction(
                         time = step.time,
                         outeq = step.outeq,
@@ -77,14 +82,20 @@ class PharmsolAnalyticalSolver(
                 val start = steps[index].time
                 val end = steps[index + 1].time
                 if (end > start) {
-                    val breakpoints = PharmsolScheduler.buildSegmentBreakpoints(start, end, schedule.infusions)
+                    val breakpoints = PharmsolScheduler.buildSegmentBreakpoints(
+                        start,
+                        end,
+                        schedule.infusions,
+                        covariateBreakpoints
+                    )
                     for (segIdx in 0 until breakpoints.lastIndex) {
                         val from = breakpoints[segIdx]
                         val to = breakpoints[segIdx + 1]
                         val dt = to - from
                         if (dt > 0.0) {
                             PharmsolScheduler.fillSegmentRates(schedule.infusions, from, to, rates)
-                            x = kernel.step(x, parameters, dt, rates)
+                            val segmentParams = deriveParams(from, parameters)
+                            x = kernel.step(x, segmentParams, dt, rates)
                         }
                     }
                 }
@@ -121,7 +132,10 @@ class PharmsolOdeSolver(
     },
     val outputs: (x: DoubleArray, params: DoubleArray, time: Double, rates: DoubleArray, y: DoubleArray) -> Unit,
     val rtol: Double = 1e-8,
-    val atol: Double = 1e-10
+    val atol: Double = 1e-10,
+    val doseTimeConvention: DoseTimeConvention = DoseTimeConvention.PRE_DOSE,
+    val covariateBreakpoints: DoubleArray = DoubleArray(0),
+    val deriveParams: (time: Double, baseParams: DoubleArray) -> DoubleArray = { _, p -> p }
 ) {
     fun simulate(
         events: List<PharmsolEvent>,
@@ -133,7 +147,8 @@ class PharmsolOdeSolver(
             nOutputs = nOutputs,
             lag = lag,
             bioavailability = bioavailability,
-            params = parameters
+            params = parameters,
+            doseTimeConvention = doseTimeConvention
         )
 
         val x = DoubleArray(nStates)
@@ -153,8 +168,9 @@ class PharmsolOdeSolver(
 
                 is PreparedStep.Observation -> {
                     PharmsolScheduler.fillActiveRates(schedule.infusions, step.time, rates)
+                    val pAtObs = deriveParams(step.time, parameters)
                     y.fill(0.0)
-                    outputs(x, parameters, step.time, rates, y)
+                    outputs(x, pAtObs, step.time, rates, y)
                     predictions += PharmsolPrediction(
                         time = step.time,
                         outeq = step.outeq,
@@ -168,13 +184,19 @@ class PharmsolOdeSolver(
                 val start = steps[index].time
                 val end = steps[index + 1].time
                 if (end > start) {
-                    val breakpoints = PharmsolScheduler.buildSegmentBreakpoints(start, end, schedule.infusions)
+                    val breakpoints = PharmsolScheduler.buildSegmentBreakpoints(
+                        start,
+                        end,
+                        schedule.infusions,
+                        covariateBreakpoints
+                    )
                     for (segIdx in 0 until breakpoints.lastIndex) {
                         val from = breakpoints[segIdx]
                         val to = breakpoints[segIdx + 1]
                         if (to > from) {
                             PharmsolScheduler.fillSegmentRates(schedule.infusions, from, to, rates)
-                            integrateDormandPrince45(x, parameters, rates, from, to)
+                            val segmentParams = deriveParams(from, parameters)
+                            integrateDormandPrince45(x, segmentParams, rates, from, to)
                         }
                     }
                 }
