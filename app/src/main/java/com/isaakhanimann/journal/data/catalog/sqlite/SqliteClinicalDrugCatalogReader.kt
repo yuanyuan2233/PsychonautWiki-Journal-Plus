@@ -27,149 +27,301 @@ import java.io.File
 import java.util.Locale
 
 /**
- * 四层临床药理只读分片库原生 SQLite 读取器（严格使用 SQLiteDatabase.OPEN_READONLY，不经 Room）。
- * 所有查询显式枚举列名（严禁 SELECT *），保证未来向后兼容加列时零破坏。
+ * 临床药理只读分片库原生 SQLite 读取器（严格使用 SQLiteDatabase.OPEN_READONLY，不经 Room）。
+ *
+ * 特性：
+ * - 通过 [ReadOnlySqlitePool] 读写锁保护并发查询与安全关闭，杜绝 Use-After-Close 竞态；
+ * - 支持多只读分片库按优先级叠读（如：`overlay 增量层 → 可选专题扩展包 → core 基线库`），
+ *   高优先级覆盖低优先级并尊重 `deprecated_at` 墓碑屏蔽；
+ * - L3（`manufactured_product_variant` / `package_code_mapping`）为可选兼容表，缺表时优雅跳过不报错；
+ * - 所有 `LIKE` 查询均转义通配符 + `ESCAPE '\'`，动态 `IN (...)` 自动分批防止超 999 参数上限；
+ * - 所有查询显式枚举列名（严禁 `SELECT *`），遇到脏枚举或 `SQLiteException` 经回调告警而非静默吞异常。
  */
-class SqliteClinicalDrugCatalogReader(
-    private val dbFileProvider: () -> File?
+fun interface LayeredDbFilesProvider {
+    fun resolve(): List<File>
+}
+
+class SqliteClinicalDrugCatalogReader private constructor(
+    private val dbFilesProvider: LayeredDbFilesProvider,
+    private val onDiagnosticWarning: (String) -> Unit
 ) : ClinicalDrugCatalogReader, Closeable {
 
-    private val lock = Any()
-    private var cachedPath: String? = null
-    private var cachedDb: SQLiteDatabase? = null
+    constructor(
+        dbFileProvider: () -> File?,
+        onDiagnosticWarning: (String) -> Unit = {}
+    ) : this(
+        dbFilesProvider = LayeredDbFilesProvider { listOfNotNull(dbFileProvider()) },
+        onDiagnosticWarning = onDiagnosticWarning
+    )
 
-    private fun openReadOnly(): SQLiteDatabase? {
-        val file = dbFileProvider() ?: return null
-        if (!file.isFile || file.length() == 0L) return null
-        synchronized(lock) {
-            val path = file.absolutePath
-            val existing = cachedDb
-            if (existing != null && existing.isOpen && cachedPath == path) {
-                return existing
-            }
-            runCatching { existing?.close() }
-            val opened = runCatching {
-                SQLiteDatabase.openDatabase(path, null, SQLiteDatabase.OPEN_READONLY)
-            }.getOrNull() ?: return null
-            cachedPath = path
-            cachedDb = opened
-            return opened
-        }
+    private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
+
+    private fun resolveActiveFiles(): List<File> {
+        val valid = dbFilesProvider.resolve().filter { it.isFile && it.length() > 0L }
+            .distinctBy { it.absolutePath }
+        pool.retainActiveFiles(valid)
+        return valid
     }
 
     override fun close() {
-        synchronized(lock) {
-            runCatching { cachedDb?.close() }
-            cachedDb = null
-            cachedPath = null
-        }
+        pool.close()
     }
 
     override suspend fun isReady(): Boolean = withContext(Dispatchers.IO) {
-        openReadOnly() != null
+        val files = resolveActiveFiles()
+        files.any { file ->
+            pool.withDatabase(file) { db -> db.isOpen } == true
+        }
     }
 
     override suspend fun searchFormulations(query: String, limit: Int): List<ClinicalFormulationDto> =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext emptyList()
+            val files = resolveActiveFiles()
+            if (files.isEmpty()) return@withContext emptyList()
             val trimmed = query.trim()
             val safeLimit = limit.coerceIn(1, 100)
-            if (trimmed.isEmpty()) {
-                return@withContext queryFormulations(
-                    db,
-                    "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE deprecated_at IS NULL " +
-                        "ORDER BY generic_name_zh ASC LIMIT ?",
-                    arrayOf(safeLimit.toString())
-                )
+
+            val mergedById = LinkedHashMap<String, ClinicalFormulationDto>()
+            val tombstonedIds = HashSet<String>()
+
+            for (file in files) {
+                pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")) return@withDatabase
+                    // 记录当前层中已软删（deprecated_at IS NOT NULL）的墓碑，用于屏蔽低优先级基线层
+                    db.rawQuery(
+                        "SELECT formulation_id FROM clinical_formulation WHERE deprecated_at IS NOT NULL",
+                        null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val id = c.getString(0)
+                            if (id !in mergedById) {
+                                tombstonedIds += id
+                            }
+                        }
+                    }
+
+                    val hits = if (trimmed.isEmpty()) {
+                        queryFormulations(
+                            db,
+                            "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE deprecated_at IS NULL " +
+                                "ORDER BY generic_name_zh ASC LIMIT ?",
+                            arrayOf(safeLimit.toString())
+                        )
+                    } else {
+                        searchFormulationsInSingleDb(db, trimmed, safeLimit)
+                    }
+                    for (item in hits) {
+                        if (item.formulationId !in tombstonedIds && item.formulationId !in mergedById) {
+                            mergedById[item.formulationId] = item
+                        }
+                    }
+                }
             }
-            val like = "%$trimmed%"
-            val normAlias = normalizeAlias(trimmed)
-            val sql = """
-                SELECT DISTINCT $FORMULATION_COLS_ALIASED
-                FROM clinical_formulation f
-                LEFT JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
-                LEFT JOIN active_moiety m ON m.moiety_id = fc.moiety_id
-                LEFT JOIN manufactured_product_variant v ON v.formulation_id = f.formulation_id
-                LEFT JOIN legacy_name_alias a ON (
-                    (a.target_type = 'FORMULATION' AND a.target_id = f.formulation_id)
-                    OR (a.target_type = 'MOIETY' AND a.target_id = fc.moiety_id)
-                    OR (a.target_type = 'VARIANT' AND a.target_id = v.variant_id)
-                )
-                WHERE f.deprecated_at IS NULL AND (
-                    f.generic_name_zh LIKE ? OR f.generic_name_en LIKE ?
-                    OR m.canonical_name_zh LIKE ? OR m.canonical_name_en LIKE ?
-                    OR v.brand_name_zh LIKE ? OR v.approval_number LIKE ?
-                    OR a.alias_normalized LIKE ?
-                )
-                ORDER BY f.generic_name_zh ASC
-                LIMIT ?
-            """.trimIndent()
-            queryFormulations(
-                db,
-                sql,
-                arrayOf(like, like, like, like, like, like, "%$normAlias%", safeLimit.toString())
-            )
+
+            mergedById.values
+                .sortedBy { it.genericNameZh }
+                .take(safeLimit)
         }
+
+    private fun searchFormulationsInSingleDb(
+        db: SQLiteDatabase,
+        trimmed: String,
+        safeLimit: Int
+    ): List<ClinicalFormulationDto> {
+        val escaped = SqliteReadOnlyUtils.escapeLikePattern(trimmed)
+        val like = "%$escaped%"
+        val normAlias = normalizeAlias(trimmed)
+        val escapedAlias = SqliteReadOnlyUtils.escapeLikePattern(normAlias)
+        val hasComponent = SqliteReadOnlyUtils.hasTable(db, "formulation_component") &&
+            SqliteReadOnlyUtils.hasTable(db, "active_moiety")
+        val hasVariant = SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")
+        val hasAlias = SqliteReadOnlyUtils.hasTable(db, "legacy_name_alias")
+
+        val joins = StringBuilder()
+        val predicates = ArrayList<String>()
+        val args = ArrayList<String>()
+
+        predicates += "f.generic_name_zh LIKE ? ESCAPE '\\'"
+        args += like
+        predicates += "f.generic_name_en LIKE ? ESCAPE '\\'"
+        args += like
+
+        if (hasComponent) {
+            joins.append("\nLEFT JOIN formulation_component fc ON fc.formulation_id = f.formulation_id")
+            joins.append("\nLEFT JOIN active_moiety m ON m.moiety_id = fc.moiety_id")
+            predicates += "m.canonical_name_zh LIKE ? ESCAPE '\\'"
+            args += like
+            predicates += "m.canonical_name_en LIKE ? ESCAPE '\\'"
+            args += like
+        }
+        if (hasVariant) {
+            joins.append("\nLEFT JOIN manufactured_product_variant v ON v.formulation_id = f.formulation_id")
+            predicates += "v.brand_name_zh LIKE ? ESCAPE '\\'"
+            args += like
+            predicates += "v.approval_number LIKE ? ESCAPE '\\'"
+            args += like
+        }
+        if (hasAlias && normAlias.isNotEmpty()) {
+            val aliasConds = ArrayList<String>()
+            aliasConds += "(a.target_type = 'FORMULATION' AND a.target_id = f.formulation_id)"
+            if (hasComponent) {
+                aliasConds += "(a.target_type = 'MOIETY' AND a.target_id = fc.moiety_id)"
+            }
+            if (hasVariant) {
+                aliasConds += "(a.target_type = 'VARIANT' AND a.target_id = v.variant_id)"
+            }
+            joins.append("\nLEFT JOIN legacy_name_alias a ON (${aliasConds.joinToString(" OR ")})")
+            predicates += "a.alias_normalized LIKE ? ESCAPE '\\'"
+            args += "%$escapedAlias%"
+        }
+
+        args += safeLimit.toString()
+        val sql = """
+            SELECT DISTINCT $FORMULATION_COLS_ALIASED
+            FROM clinical_formulation f$joins
+            WHERE f.deprecated_at IS NULL AND (${predicates.joinToString(" OR ")})
+            ORDER BY f.generic_name_zh ASC
+            LIMIT ?
+        """.trimIndent()
+        return queryFormulations(db, sql, args.toTypedArray())
+    }
 
     override suspend fun getFormulationDetail(formulationId: String): ClinicalFormulationDetailDto? =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext null
-            val formulation = queryFormulations(
-                db,
-                "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
-                arrayOf(formulationId)
-            ).firstOrNull() ?: return@withContext null
+            val files = resolveActiveFiles()
+            if (files.isEmpty()) return@withContext null
 
-            val components = queryComponents(db, formulationId)
+            var resolvedFormulation: ClinicalFormulationDto? = null
+            var components: List<FormulationComponentDto> = emptyList()
+            val moietiesById = LinkedHashMap<String, ActiveMoietyDto>()
+            val metabolitesById = LinkedHashMap<String, ActiveMetaboliteDto>()
+            val variantsById = LinkedHashMap<String, ManufacturedProductVariantDto>()
+
+            for (file in files) {
+                pool.withDatabase(file) { db ->
+                    if (resolvedFormulation == null && SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")) {
+                        val hit = queryFormulations(
+                            db,
+                            "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
+                            arrayOf(formulationId)
+                        ).firstOrNull()
+                        if (hit != null) {
+                            resolvedFormulation = hit
+                            if (SqliteReadOnlyUtils.hasTable(db, "formulation_component")) {
+                                components = queryComponents(db, formulationId)
+                            }
+                        }
+                    }
+                }
+                if (resolvedFormulation != null) break
+            }
+
+            val formulation = resolvedFormulation ?: return@withContext null
             val moietyIds = components.map { it.moietyId }.distinct()
-            val moieties = queryMoietiesByIds(db, moietyIds)
-            val metabolites = queryMetabolitesByParentIds(db, moietyIds)
-            val variants = queryVariants(
-                db,
-                "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
-                    "ORDER BY origin_type ASC, variant_id ASC",
-                arrayOf(formulationId)
-            )
+
+            for (file in files) {
+                pool.withDatabase(file) { db ->
+                    if (components.isEmpty() && SqliteReadOnlyUtils.hasTable(db, "formulation_component")) {
+                        val fallbackComps = queryComponents(db, formulationId)
+                        if (fallbackComps.isNotEmpty()) {
+                            components = fallbackComps
+                        }
+                    }
+                    val targetMoietyIds = if (moietyIds.isNotEmpty()) {
+                        moietyIds
+                    } else {
+                        components.map { it.moietyId }.distinct()
+                    }
+                    if (targetMoietyIds.isNotEmpty()) {
+                        if (SqliteReadOnlyUtils.hasTable(db, "active_moiety")) {
+                            for (m in queryMoietiesByIds(db, targetMoietyIds)) {
+                                moietiesById.putIfAbsent(m.moietyId, m)
+                            }
+                        }
+                        if (SqliteReadOnlyUtils.hasTable(db, "active_metabolite")) {
+                            for (met in queryMetabolitesByParentIds(db, targetMoietyIds)) {
+                                metabolitesById.putIfAbsent(met.metaboliteId, met)
+                            }
+                        }
+                    }
+                    if (SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) {
+                        val vars = queryVariants(
+                            db,
+                            "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
+                                "ORDER BY origin_type ASC, variant_id ASC",
+                            arrayOf(formulationId)
+                        )
+                        for (v in vars) {
+                            variantsById.putIfAbsent(v.variantId, v)
+                        }
+                    }
+                }
+            }
+
             ClinicalFormulationDetailDto(
                 formulation = formulation,
                 components = components,
-                moieties = moieties,
-                activeMetabolites = metabolites,
-                variants = variants
+                moieties = moietiesById.values.toList(),
+                activeMetabolites = metabolitesById.values.toList(),
+                variants = variantsById.values.toList()
             )
         }
 
     override suspend fun getVariantById(variantId: String): ManufacturedProductVariantDto? =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext null
-            queryVariants(
-                db,
-                "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE variant_id = ? LIMIT 1",
-                arrayOf(variantId)
-            ).firstOrNull()
+            for (file in resolveActiveFiles()) {
+                val hit = pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase null
+                    queryVariants(
+                        db,
+                        "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE variant_id = ? LIMIT 1",
+                        arrayOf(variantId)
+                    ).firstOrNull()
+                }
+                if (hit != null) return@withContext hit
+            }
+            null
         }
 
     override suspend fun findVariantsByFormulationId(formulationId: String): List<ManufacturedProductVariantDto> =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext emptyList()
-            queryVariants(
-                db,
-                "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
-                    "ORDER BY origin_type ASC, variant_id ASC",
-                arrayOf(formulationId)
-            )
+            val merged = LinkedHashMap<String, ManufacturedProductVariantDto>()
+            for (file in resolveActiveFiles()) {
+                pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase
+                    val vars = queryVariants(
+                        db,
+                        "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
+                            "ORDER BY origin_type ASC, variant_id ASC",
+                        arrayOf(formulationId)
+                    )
+                    for (v in vars) {
+                        merged.putIfAbsent(v.variantId, v)
+                    }
+                }
+            }
+            merged.values.toList()
         }
 
     override suspend fun findVariantsByApprovalNumber(approvalNumber: String): List<ManufacturedProductVariantDto> =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext emptyList()
             val norm = normalizeApprovalNumber(approvalNumber) ?: return@withContext emptyList()
-            queryVariants(
-                db,
-                "SELECT $VARIANT_COLS FROM manufactured_product_variant " +
-                    "WHERE approval_number_normalized = ? ORDER BY variant_id ASC",
-                arrayOf(norm)
-            )
+            val merged = LinkedHashMap<String, ManufacturedProductVariantDto>()
+            for (file in resolveActiveFiles()) {
+                pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase
+                    val vars = queryVariants(
+                        db,
+                        "SELECT $VARIANT_COLS FROM manufactured_product_variant " +
+                            "WHERE approval_number_normalized = ? ORDER BY variant_id ASC",
+                        arrayOf(norm)
+                    )
+                    for (v in vars) {
+                        merged.putIfAbsent(v.variantId, v)
+                    }
+                }
+            }
+            merged.values.toList()
         }
 
     override suspend fun findVariantsByBoxText(
@@ -178,112 +330,148 @@ class SqliteClinicalDrugCatalogReader(
         manufacturerQuery: String?,
         limit: Int
     ): List<ManufacturedProductVariantDto> = withContext(Dispatchers.IO) {
-        val db = openReadOnly() ?: return@withContext emptyList()
         val name = genericNameQuery.trim()
         if (name.isEmpty()) return@withContext emptyList()
-        val args = ArrayList<String>()
-        val where = StringBuilder(
-            "(f.generic_name_zh LIKE ? OR f.generic_name_en LIKE ? OR v.brand_name_zh LIKE ?)"
-        )
-        val likeName = "%$name%"
-        args += likeName
-        args += likeName
-        args += likeName
-        specQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            where.append(" AND v.spec_label_zh LIKE ?")
-            args += "%$it%"
+        val safeLimit = limit.coerceIn(1, 50)
+        val merged = LinkedHashMap<String, ManufacturedProductVariantDto>()
+
+        for (file in resolveActiveFiles()) {
+            pool.withDatabase(file) { db ->
+                if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant") ||
+                    !SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")
+                ) {
+                    return@withDatabase
+                }
+                val args = ArrayList<String>()
+                val where = StringBuilder(
+                    "(f.generic_name_zh LIKE ? ESCAPE '\\' OR f.generic_name_en LIKE ? ESCAPE '\\' " +
+                        "OR v.brand_name_zh LIKE ? ESCAPE '\\')"
+                )
+                val likeName = "%${SqliteReadOnlyUtils.escapeLikePattern(name)}%"
+                args += likeName
+                args += likeName
+                args += likeName
+                specQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    where.append(" AND v.spec_label_zh LIKE ? ESCAPE '\\'")
+                    args += "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                }
+                manufacturerQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    where.append(" AND v.manufacturer_zh LIKE ? ESCAPE '\\'")
+                    args += "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                }
+                args += safeLimit.toString()
+                val sql = """
+                    SELECT $VARIANT_COLS_ALIASED
+                    FROM manufactured_product_variant v
+                    INNER JOIN clinical_formulation f ON f.formulation_id = v.formulation_id
+                    WHERE $where
+                    ORDER BY v.origin_type ASC, v.variant_id ASC
+                    LIMIT ?
+                """.trimIndent()
+                for (v in queryVariants(db, sql, args.toTypedArray())) {
+                    merged.putIfAbsent(v.variantId, v)
+                }
+            }
+            if (merged.size >= safeLimit) break
         }
-        manufacturerQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            where.append(" AND v.manufacturer_zh LIKE ?")
-            args += "%$it%"
-        }
-        args += limit.coerceIn(1, 50).toString()
-        val sql = """
-            SELECT $VARIANT_COLS_ALIASED
-            FROM manufactured_product_variant v
-            INNER JOIN clinical_formulation f ON f.formulation_id = v.formulation_id
-            WHERE $where
-            ORDER BY v.origin_type ASC, v.variant_id ASC
-            LIMIT ?
-        """.trimIndent()
-        queryVariants(db, sql, args.toTypedArray())
+        merged.values.take(safeLimit)
     }
 
     override suspend fun resolvePackageCode(
         codeType: PackageCodeType,
         codePrefixOrGtin: String
     ): PackageCodeMappingDto? = withContext(Dispatchers.IO) {
-        val db = openReadOnly() ?: return@withContext null
         val code = codePrefixOrGtin.trim()
         if (code.isEmpty()) return@withContext null
-        db.rawQuery(
-            "SELECT code_type, code_prefix_or_gtin, variant_id, pack_quantity " +
-                "FROM package_code_mapping WHERE code_type = ? AND code_prefix_or_gtin = ? LIMIT 1",
-            arrayOf(codeType.name, code)
-        ).use { c ->
-            if (!c.moveToFirst()) return@withContext null
-            PackageCodeMappingDto(
-                codeType = parseEnum(c.getString(0), PackageCodeType.EAN_13),
-                codePrefixOrGtin = c.getString(1),
-                variantId = c.getString(2),
-                packQuantity = c.getDoubleOrNull(3)
-            )
+        for (file in resolveActiveFiles()) {
+            val hit = pool.withDatabase(file) { db ->
+                if (!SqliteReadOnlyUtils.hasTable(db, "package_code_mapping")) return@withDatabase null
+                db.rawQuery(
+                    "SELECT code_type, code_prefix_or_gtin, variant_id, pack_quantity " +
+                        "FROM package_code_mapping WHERE code_type = ? AND code_prefix_or_gtin = ? LIMIT 1",
+                    arrayOf(codeType.name, code)
+                ).use { c ->
+                    if (!c.moveToFirst()) return@withDatabase null
+                    PackageCodeMappingDto(
+                        codeType = parseEnum(c.getString(0), PackageCodeType.EAN_13),
+                        codePrefixOrGtin = c.getString(1),
+                        variantId = c.getString(2),
+                        packQuantity = c.getDoubleOrNull(3)
+                    )
+                }
+            }
+            if (hit != null) return@withContext hit
         }
+        null
     }
 
     override suspend fun resolveLegacySubstanceName(substanceName: String): ClinicalFormulationDto? =
         withContext(Dispatchers.IO) {
-            val db = openReadOnly() ?: return@withContext null
             val norm = normalizeAlias(substanceName)
             if (norm.isEmpty()) return@withContext null
-            val targets = db.rawQuery(
-                "SELECT target_type, target_id FROM legacy_name_alias WHERE alias_normalized = ? LIMIT 5",
-                arrayOf(norm)
-            ).use { c ->
-                val list = ArrayList<Pair<String, String>>()
-                while (c.moveToNext()) {
-                    list += c.getString(0) to c.getString(1)
-                }
-                list
-            }
-            for ((targetType, targetId) in targets) {
-                when (targetType) {
-                    "FORMULATION" -> {
-                        queryFormulations(
-                            db,
-                            "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
-                            arrayOf(targetId)
-                        ).firstOrNull()?.let { return@withContext it }
+            for (file in resolveActiveFiles()) {
+                val hit = pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "legacy_name_alias") ||
+                        !SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")
+                    ) {
+                        return@withDatabase null
                     }
-                    "VARIANT" -> {
-                        val variant = queryVariants(
-                            db,
-                            "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE variant_id = ? LIMIT 1",
-                            arrayOf(targetId)
-                        ).firstOrNull()
-                        if (variant != null) {
-                            queryFormulations(
-                                db,
-                                "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
-                                arrayOf(variant.formulationId)
-                            ).firstOrNull()?.let { return@withContext it }
+                    val targets = db.rawQuery(
+                        "SELECT target_type, target_id FROM legacy_name_alias WHERE alias_normalized = ? LIMIT 5",
+                        arrayOf(norm)
+                    ).use { c ->
+                        val list = ArrayList<Pair<String, String>>()
+                        while (c.moveToNext()) {
+                            list += c.getString(0) to c.getString(1)
+                        }
+                        list
+                    }
+                    val hasVariant = SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")
+                    val hasComponent = SqliteReadOnlyUtils.hasTable(db, "formulation_component")
+
+                    for ((targetType, targetId) in targets) {
+                        when (targetType) {
+                            "FORMULATION" -> {
+                                queryFormulations(
+                                    db,
+                                    "SELECT $FORMULATION_COLS FROM clinical_formulation " +
+                                        "WHERE formulation_id = ? AND deprecated_at IS NULL LIMIT 1",
+                                    arrayOf(targetId)
+                                ).firstOrNull()?.let { return@withDatabase it }
+                            }
+                            "VARIANT" -> if (hasVariant) {
+                                // 单次 JOIN 查询直接拿到 ClinicalFormulationDto，消除二次往返
+                                queryFormulations(
+                                    db,
+                                    """
+                                    SELECT $FORMULATION_COLS_ALIASED
+                                    FROM clinical_formulation f
+                                    INNER JOIN manufactured_product_variant v ON v.formulation_id = f.formulation_id
+                                    WHERE v.variant_id = ? AND f.deprecated_at IS NULL
+                                    LIMIT 1
+                                    """.trimIndent(),
+                                    arrayOf(targetId)
+                                ).firstOrNull()?.let { return@withDatabase it }
+                            }
+                            "MOIETY" -> if (hasComponent) {
+                                queryFormulations(
+                                    db,
+                                    """
+                                    SELECT $FORMULATION_COLS_ALIASED
+                                    FROM clinical_formulation f
+                                    INNER JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
+                                    WHERE fc.moiety_id = ? AND f.deprecated_at IS NULL
+                                    ORDER BY f.is_compound ASC, f.formulation_id ASC
+                                    LIMIT 1
+                                    """.trimIndent(),
+                                    arrayOf(targetId)
+                                ).firstOrNull()?.let { return@withDatabase it }
+                            }
                         }
                     }
-                    "MOIETY" -> {
-                        queryFormulations(
-                            db,
-                            """
-                            SELECT $FORMULATION_COLS_ALIASED
-                            FROM clinical_formulation f
-                            INNER JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
-                            WHERE fc.moiety_id = ?
-                            ORDER BY f.is_compound ASC, f.formulation_id ASC
-                            LIMIT 1
-                            """.trimIndent(),
-                            arrayOf(targetId)
-                        ).firstOrNull()?.let { return@withContext it }
-                    }
+                    null
                 }
+                if (hit != null) return@withContext hit
             }
             null
         }
@@ -293,54 +481,92 @@ class SqliteClinicalDrugCatalogReader(
         pharmaClassCodes: Set<String>,
         cypSubstrateEnzymes: Set<String>
     ): List<DrugInteractionRuleDto> = withContext(Dispatchers.IO) {
-        val db = openReadOnly() ?: return@withContext emptyList()
         if (moietyIds.isEmpty() && pharmaClassCodes.isEmpty() && cypSubstrateEnzymes.isEmpty()) {
             return@withContext emptyList()
         }
-        val sql = """
-            SELECT rule_id, subject_type, subject_id, object_type, object_id,
-                   mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
-                   is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref
-            FROM drug_interaction_rule
-        """.trimIndent()
-        val normMoieties = moietyIds.map { it.lowercase(Locale.ROOT) }.toSet()
-        val normClasses = pharmaClassCodes.map { it.uppercase(Locale.ROOT) }.toSet()
-        val normCyp = cypSubstrateEnzymes.map { it.uppercase(Locale.ROOT) }.toSet()
+        val normMoieties = moietyIds.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+        val normClasses = pharmaClassCodes.map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+        val normCyp = cypSubstrateEnzymes.map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
 
-        fun matches(type: InteractionTargetType, id: String): Boolean = when (type) {
-            InteractionTargetType.MOIETY -> id.lowercase(Locale.ROOT) in normMoieties
-            InteractionTargetType.PHARMA_CLASS -> id.uppercase(Locale.ROOT) in normClasses
-            InteractionTargetType.CYP_SUBSTRATE -> id.uppercase(Locale.ROOT) in normCyp
+        if (normMoieties.isEmpty() && normClasses.isEmpty() && normCyp.isEmpty()) {
+            return@withContext emptyList()
         }
 
-        val results = ArrayList<DrugInteractionRuleDto>()
-        db.rawQuery(sql, null).use { c ->
-            while (c.moveToNext()) {
-                val subjType = parseEnum(c.getString(1), InteractionTargetType.MOIETY)
-                val subjId = c.getString(2)
-                val objType = parseEnum(c.getString(3), InteractionTargetType.MOIETY)
-                val objId = c.getString(4)
-                if (matches(subjType, subjId) && matches(objType, objId)) {
-                    results += DrugInteractionRuleDto(
-                        ruleId = c.getString(0),
-                        subjectType = subjType,
-                        subjectId = subjId,
-                        objectType = objType,
-                        objectId = objId,
-                        mechanismType = parseEnum(c.getString(5), InteractionMechanismType.OTHER),
-                        enzymeCode = c.getStringOrNull(6),
-                        halfLifeMultiplier = c.getDoubleOrNull(7),
-                        activeMetaboliteMultiplier = c.getDoubleOrNull(8),
-                        isProdrugBlocked = c.getInt(9) == 1,
-                        severityLevel = parseEnum(c.getString(10), InteractionSeverityLevel.INFO),
-                        summaryZh = c.getString(11),
-                        detailZh = c.getStringOrNull(12),
-                        sourceRef = c.getStringOrNull(13)
-                    )
+        fun matches(type: InteractionTargetType, id: String): Boolean = when (type) {
+            InteractionTargetType.MOIETY -> id.trim().lowercase(Locale.ROOT) in normMoieties
+            InteractionTargetType.PHARMA_CLASS -> id.trim().uppercase(Locale.ROOT) in normClasses
+            InteractionTargetType.CYP_SUBSTRATE -> id.trim().uppercase(Locale.ROOT) in normCyp
+        }
+
+        // 利用 idx_dir_subject 索引按类型与主键分批下推 WHERE 条件，避免全表扫描与超 999 绑定参数上限
+        val subjectBatches = ArrayList<Pair<String, List<String>>>()
+        if (normMoieties.isNotEmpty()) {
+            val moietyCandidates = (moietyIds + normMoieties).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            moietyCandidates.chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE).forEach {
+                subjectBatches += "MOIETY" to it
+            }
+        }
+        if (normClasses.isNotEmpty()) {
+            val classCandidates = (pharmaClassCodes + normClasses).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            classCandidates.chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE).forEach {
+                subjectBatches += "PHARMA_CLASS" to it
+            }
+        }
+        if (normCyp.isNotEmpty()) {
+            val cypCandidates = (cypSubstrateEnzymes + normCyp).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            cypCandidates.chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE).forEach {
+                subjectBatches += "CYP_SUBSTRATE" to it
+            }
+        }
+
+        val mergedByRuleId = LinkedHashMap<String, DrugInteractionRuleDto>()
+        for (file in resolveActiveFiles()) {
+            pool.withDatabase(file) { db ->
+                if (!SqliteReadOnlyUtils.hasTable(db, "drug_interaction_rule")) return@withDatabase
+                for ((subjTypeName, batchIds) in subjectBatches) {
+                    val placeholders = batchIds.joinToString(",") { "?" }
+                    val sql = """
+                        SELECT rule_id, subject_type, subject_id, object_type, object_id,
+                               mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
+                               is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref
+                        FROM drug_interaction_rule
+                        WHERE subject_type = ? AND subject_id IN ($placeholders)
+                    """.trimIndent()
+                    val args = Array(batchIds.size + 1) { idx ->
+                        if (idx == 0) subjTypeName else batchIds[idx - 1]
+                    }
+                    db.rawQuery(sql, args).use { c ->
+                        while (c.moveToNext()) {
+                            val ruleId = c.getString(0)
+                            if (ruleId in mergedByRuleId) continue
+                            val subjType = parseEnum(c.getString(1), InteractionTargetType.MOIETY)
+                            val subjId = c.getString(2)
+                            val objType = parseEnum(c.getString(3), InteractionTargetType.MOIETY)
+                            val objId = c.getString(4)
+                            if (matches(subjType, subjId) && matches(objType, objId)) {
+                                mergedByRuleId[ruleId] = DrugInteractionRuleDto(
+                                    ruleId = ruleId,
+                                    subjectType = subjType,
+                                    subjectId = subjId,
+                                    objectType = objType,
+                                    objectId = objId,
+                                    mechanismType = parseEnum(c.getString(5), InteractionMechanismType.OTHER),
+                                    enzymeCode = c.getStringOrNull(6),
+                                    halfLifeMultiplier = c.getDoubleOrNull(7),
+                                    activeMetaboliteMultiplier = c.getDoubleOrNull(8),
+                                    isProdrugBlocked = c.getInt(9) == 1,
+                                    severityLevel = parseEnum(c.getString(10), InteractionSeverityLevel.INFO),
+                                    summaryZh = c.getString(11),
+                                    detailZh = c.getStringOrNull(12),
+                                    sourceRef = c.getStringOrNull(13)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-        results
+        mergedByRuleId.values.toList()
     }
 
     private fun queryFormulations(
@@ -410,34 +636,36 @@ class SqliteClinicalDrugCatalogReader(
 
     private fun queryMoietiesByIds(db: SQLiteDatabase, moietyIds: List<String>): List<ActiveMoietyDto> {
         if (moietyIds.isEmpty()) return emptyList()
-        val placeholders = moietyIds.joinToString(",") { "?" }
         val out = ArrayList<ActiveMoietyDto>(moietyIds.size)
-        db.rawQuery(
-            "SELECT moiety_id, canonical_name_zh, canonical_name_en, inn_name, atc_code, " +
-                "pharma_class_codes_json, receptor_profile_json, cyp450_profile_json, " +
-                "reference_half_life_hours, default_washout_hours, pregnancy_lactation_warning_zh, " +
-                "hepatic_renal_warning_zh, contraindication_summary_zh, deprecated_at, replaced_by_id " +
-                "FROM active_moiety WHERE moiety_id IN ($placeholders)",
-            moietyIds.toTypedArray()
-        ).use { c ->
-            while (c.moveToNext()) {
-                out += ActiveMoietyDto(
-                    moietyId = c.getString(0),
-                    canonicalNameZh = c.getString(1),
-                    canonicalNameEn = c.getStringOrNull(2),
-                    innName = c.getStringOrNull(3),
-                    atcCode = c.getStringOrNull(4),
-                    pharmaClassCodesJson = c.getString(5),
-                    receptorProfileJson = c.getString(6),
-                    cyp450ProfileJson = c.getString(7),
-                    referenceHalfLifeHours = c.getDoubleOrNull(8),
-                    defaultWashoutHours = c.getDoubleOrNull(9),
-                    pregnancyLactationWarningZh = c.getStringOrNull(10),
-                    hepaticRenalWarningZh = c.getStringOrNull(11),
-                    contraindicationSummaryZh = c.getStringOrNull(12),
-                    deprecatedAt = c.getLongOrNull(13),
-                    replacedById = c.getStringOrNull(14)
-                )
+        for (batch in moietyIds.distinct().chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE)) {
+            val placeholders = batch.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT moiety_id, canonical_name_zh, canonical_name_en, inn_name, atc_code, " +
+                    "pharma_class_codes_json, receptor_profile_json, cyp450_profile_json, " +
+                    "reference_half_life_hours, default_washout_hours, pregnancy_lactation_warning_zh, " +
+                    "hepatic_renal_warning_zh, contraindication_summary_zh, deprecated_at, replaced_by_id " +
+                    "FROM active_moiety WHERE moiety_id IN ($placeholders)",
+                batch.toTypedArray()
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out += ActiveMoietyDto(
+                        moietyId = c.getString(0),
+                        canonicalNameZh = c.getString(1),
+                        canonicalNameEn = c.getStringOrNull(2),
+                        innName = c.getStringOrNull(3),
+                        atcCode = c.getStringOrNull(4),
+                        pharmaClassCodesJson = c.getString(5),
+                        receptorProfileJson = c.getString(6),
+                        cyp450ProfileJson = c.getString(7),
+                        referenceHalfLifeHours = c.getDoubleOrNull(8),
+                        defaultWashoutHours = c.getDoubleOrNull(9),
+                        pregnancyLactationWarningZh = c.getStringOrNull(10),
+                        hepaticRenalWarningZh = c.getStringOrNull(11),
+                        contraindicationSummaryZh = c.getStringOrNull(12),
+                        deprecatedAt = c.getLongOrNull(13),
+                        replacedById = c.getStringOrNull(14)
+                    )
+                }
             }
         }
         return out
@@ -448,29 +676,31 @@ class SqliteClinicalDrugCatalogReader(
         moietyIds: List<String>
     ): List<ActiveMetaboliteDto> {
         if (moietyIds.isEmpty()) return emptyList()
-        val placeholders = moietyIds.joinToString(",") { "?" }
         val out = ArrayList<ActiveMetaboliteDto>()
-        db.rawQuery(
-            "SELECT metabolite_id, parent_moiety_id, name_zh, name_en, pathway_enzyme, " +
-                "formation_fraction, half_life_hours, tmax_hours, exposure_ratio, " +
-                "potency_weight, pharmacological_role " +
-                "FROM active_metabolite WHERE parent_moiety_id IN ($placeholders) ORDER BY metabolite_id ASC",
-            moietyIds.toTypedArray()
-        ).use { c ->
-            while (c.moveToNext()) {
-                out += ActiveMetaboliteDto(
-                    metaboliteId = c.getString(0),
-                    parentMoietyId = c.getString(1),
-                    nameZh = c.getString(2),
-                    nameEn = c.getStringOrNull(3),
-                    pathwayEnzyme = c.getStringOrNull(4),
-                    formationFraction = c.getDouble(5),
-                    halfLifeHours = c.getDouble(6),
-                    tmaxHours = c.getDoubleOrNull(7),
-                    exposureRatio = c.getDouble(8),
-                    potencyWeight = c.getDoubleOrNull(9),
-                    pharmacologicalRole = parseEnum(c.getString(10), MetaboliteRole.ACTIVE_METABOLITE)
-                )
+        for (batch in moietyIds.distinct().chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE)) {
+            val placeholders = batch.joinToString(",") { "?" }
+            db.rawQuery(
+                "SELECT metabolite_id, parent_moiety_id, name_zh, name_en, pathway_enzyme, " +
+                    "formation_fraction, half_life_hours, tmax_hours, exposure_ratio, " +
+                    "potency_weight, pharmacological_role " +
+                    "FROM active_metabolite WHERE parent_moiety_id IN ($placeholders) ORDER BY metabolite_id ASC",
+                batch.toTypedArray()
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out += ActiveMetaboliteDto(
+                        metaboliteId = c.getString(0),
+                        parentMoietyId = c.getString(1),
+                        nameZh = c.getString(2),
+                        nameEn = c.getStringOrNull(3),
+                        pathwayEnzyme = c.getStringOrNull(4),
+                        formationFraction = c.getDouble(5),
+                        halfLifeHours = c.getDouble(6),
+                        tmaxHours = c.getDoubleOrNull(7),
+                        exposureRatio = c.getDouble(8),
+                        potencyWeight = c.getDoubleOrNull(9),
+                        pharmacologicalRole = parseEnum(c.getString(10), MetaboliteRole.ACTIVE_METABOLITE)
+                    )
+                }
             }
         }
         return out
@@ -512,10 +742,27 @@ class SqliteClinicalDrugCatalogReader(
 
     private inline fun <reified T : Enum<T>> parseEnum(raw: String?, fallback: T): T {
         if (raw.isNullOrBlank()) return fallback
-        return runCatching { enumValueOf<T>(raw.trim().uppercase(Locale.ROOT)) }.getOrDefault(fallback)
+        val normalized = raw.trim().uppercase(Locale.ROOT)
+        return try {
+            enumValueOf<T>(normalized)
+        } catch (_: IllegalArgumentException) {
+            onDiagnosticWarning("只读库遇到未知枚举 ${T::class.java.simpleName}='$raw'，已回退为 ${fallback.name}")
+            fallback
+        }
     }
 
     companion object {
+        /**
+         * 创建支持多只读分片库按优先级叠读的实例（例如：`overlay 增量库 -> 可选专题扩展包 -> core 基线库`）。
+         */
+        fun forLayeredPacks(
+            dbFilesProvider: () -> List<File>,
+            onDiagnosticWarning: (String) -> Unit = {}
+        ): SqliteClinicalDrugCatalogReader = SqliteClinicalDrugCatalogReader(
+            dbFilesProvider = LayeredDbFilesProvider(dbFilesProvider),
+            onDiagnosticWarning = onDiagnosticWarning
+        )
+
         private const val FORMULATION_COLS =
             "formulation_id, generic_name_zh, generic_name_en, dosage_form, release_mechanism, route, is_compound, " +
                 "compartment_count, half_life_hours, tmax_hours, ka_hours_inv, ke_hours_inv, " +

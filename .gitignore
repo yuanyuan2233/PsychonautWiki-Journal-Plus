@@ -30,3 +30,11 @@ __pycache__/
 *.pem
 keystore.properties
 signing.properties
+
+# Read-only pharma/region binary packs (only the two tiny baseline demo packs are tracked)
+*.db
+*.db-wal
+*.db-shm
+app/src/main/assets/pharma_packs/*.db.gz
+!app/src/main/assets/pharma_packs/core-pharma-v2.db.gz
+!app/src/main/assets/pharma_packs/region-cn-shanghai-v2.db.gz

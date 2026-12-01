@@ -20,12 +20,20 @@ import base64
 import gzip
 import hashlib
 import json
+import os
 import sqlite3
+import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.serialization import (
+    Encoding,
+    PublicFormat,
+    load_pem_private_key,
+)
 
 from clinical_seed_data import (
     ACTIVE_METABOLITES,
@@ -47,12 +55,12 @@ OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
 DATA_VERSION = 1
-ISSUED_AT = "2026-12-02T00:00:00Z"
-EXPIRES_AT = "2027-12-02T00:00:00Z"
-SNAPSHOT_DATE = "2026-12-02"
-BUILT_AT_EPOCH_MILLIS = 1796169600000
+DEFAULT_DEMO_ISSUED_AT = "2026-12-02T00:00:00Z"
+DEFAULT_DEMO_EXPIRES_AT = "2027-12-02T00:00:00Z"
+DEFAULT_DEMO_SNAPSHOT_DATE = "2026-12-02"
+DEFAULT_DEMO_BUILT_AT_EPOCH_MILLIS = 1796169600000
 
-# 仅限本地 Demo/单测使用的确定性 Ed25519 测试密钥对（严禁用于真实生产环境）
+# 仅限本地 Demo/单测使用的确定性 Ed25519 测试密钥对（严禁用于真实生产环境，须显式传 --allow-demo-keys）
 DEMO_TEST_KEYS: dict[str, bytes] = {
     "demo-ed25519-primary-v1": hashlib.sha256(b"journal-v2-demo-primary-key-seed").digest(),
     "demo-ed25519-backup-v1": hashlib.sha256(b"journal-v2-demo-backup-key-seed").digest(),
@@ -73,6 +81,8 @@ def deterministic_gzip(raw_bytes: bytes, filename: str) -> bytes:
 
 
 def finalize_readonly_sqlite(conn: sqlite3.Connection, expected_user_version: int) -> None:
+    if not isinstance(expected_user_version, int) or isinstance(expected_user_version, bool) or expected_user_version < 0:
+        raise ValueError(f"expected_user_version 必须为非负整数，实际为: {expected_user_version!r}")
     fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
     if fk_errors:
         raise RuntimeError(f"外键校验失败: {fk_errors}")
@@ -80,9 +90,9 @@ def finalize_readonly_sqlite(conn: sqlite3.Connection, expected_user_version: in
     conn.execute("PRAGMA journal_mode = DELETE")
     conn.commit()
     conn.execute("VACUUM")
-    integrity = conn.execute("PRAGMA integrity_check").fetchone()
-    if not integrity or integrity[0].lower() != "ok":
-        raise RuntimeError(f"完整性校验失败: {integrity}")
+    integrity_rows = conn.execute("PRAGMA integrity_check").fetchall()
+    if not integrity_rows or len(integrity_rows) != 1 or str(integrity_rows[0][0]).lower() != "ok":
+        raise RuntimeError(f"完整性校验失败: {integrity_rows}")
     jm = conn.execute("PRAGMA journal_mode").fetchone()
     if not jm or jm[0].lower() != "delete":
         raise RuntimeError(f"journal_mode 必须为 delete，当前为: {jm}")
@@ -168,7 +178,11 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
     return len(alias_rows)
 
 
-def build_core_pharma_db(db_path: Path) -> tuple[bytes, dict[str, int]]:
+def build_core_pharma_db(
+    db_path: Path,
+    issued_at: str,
+    built_at_epoch_millis: int,
+) -> tuple[bytes, dict[str, int]]:
     ddl = CORE_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
     try:
@@ -307,8 +321,8 @@ def build_core_pharma_db(db_path: Path) -> tuple[bytes, dict[str, int]]:
             ("data_version", str(DATA_VERSION)),
             ("min_app_version", "73"),
             ("max_app_version", ""),
-            ("built_at_epoch_millis", str(BUILT_AT_EPOCH_MILLIS)),
-            ("issued_at", ISSUED_AT),
+            ("built_at_epoch_millis", str(built_at_epoch_millis)),
+            ("issued_at", issued_at),
             ("data_policy", "authoritative_pk_null_on_missing"),
         ]
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
@@ -334,6 +348,8 @@ def build_shanghai_region_db(
     db_path: Path,
     valid_formulation_ids: set[str],
     formulation_to_variant: dict[str, str],
+    snapshot_date: str,
+    built_at_epoch_millis: int,
 ) -> tuple[bytes, dict[str, int]]:
     ddl = REGION_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
@@ -348,7 +364,7 @@ def build_shanghai_region_db(
             ) VALUES (?, 'cn-shanghai', ?, ?, ?, ?, ?, 'WGS84', ?, ?, ?, ?, ?)
             """,
             [
-                (pid, name, addr, dist, lat, lng, ins, h24, phone, hours, SNAPSHOT_DATE)
+                (pid, name, addr, dist, lat, lng, ins, h24, phone, hours, snapshot_date)
                 for (pid, dist, name, addr, lat, lng, ins, h24, phone, hours) in SHANGHAI_DEMO_PHARMACIES
             ],
         )
@@ -393,7 +409,7 @@ def build_shanghai_region_db(
                     status = "IN_STOCK"
                 else:
                     status = "PRESCRIPTION_ONLY"
-                snapshot_rows.append((pid, fid, vid, None, status, SNAPSHOT_DATE))
+                snapshot_rows.append((pid, fid, vid, None, status, snapshot_date))
 
         conn.executemany(
             """
@@ -412,8 +428,8 @@ def build_shanghai_region_db(
             ("pack_schema_version", str(PACK_SCHEMA_VERSION)),
             ("data_version", str(DATA_VERSION)),
             ("min_app_version", "73"),
-            ("built_at_epoch_millis", str(BUILT_AT_EPOCH_MILLIS)),
-            ("snapshot_date", SNAPSHOT_DATE),
+            ("built_at_epoch_millis", str(built_at_epoch_millis)),
+            ("snapshot_date", snapshot_date),
             ("is_demo_sample", "true"),
         ]
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
@@ -429,9 +445,54 @@ def build_shanghai_region_db(
     return db_path.read_bytes(), counts
 
 
-def sign_manifest(payload: dict, key_id: str) -> dict:
-    seed = DEMO_TEST_KEYS[key_id]
-    priv = Ed25519PrivateKey.from_private_bytes(seed)
+def load_external_ed25519_private_key(raw_bytes: bytes) -> Ed25519PrivateKey:
+    if len(raw_bytes) == 32:
+        return Ed25519PrivateKey.from_private_bytes(raw_bytes)
+    stripped = raw_bytes.strip()
+    if stripped.startswith(b"-----BEGIN"):
+        loaded = load_pem_private_key(stripped, password=None)
+        if not isinstance(loaded, Ed25519PrivateKey):
+            raise ValueError("外部 PEM 私钥不是 Ed25519 类型")
+        return loaded
+    text = stripped.decode("ascii")
+    try:
+        decoded_b64 = base64.b64decode(text, validate=True)
+        if len(decoded_b64) == 32:
+            return Ed25519PrivateKey.from_private_bytes(decoded_b64)
+    except Exception:
+        pass
+    try:
+        decoded_hex = bytes.fromhex(text)
+        if len(decoded_hex) == 32:
+            return Ed25519PrivateKey.from_private_bytes(decoded_hex)
+    except Exception:
+        pass
+    raise ValueError("无法解析外部 Ed25519 私钥（需为 32B 原始字节 / Base64 / Hex 或 PKCS8 PEM）")
+
+
+def resolve_signing_key(args: argparse.Namespace) -> Ed25519PrivateKey:
+    if args.private_key_file:
+        return load_external_ed25519_private_key(Path(args.private_key_file).read_bytes())
+    if args.private_key_env:
+        val = os.environ.get(args.private_key_env, "")
+        if not val.strip():
+            raise RuntimeError(f"环境变量 {args.private_key_env} 未设置或为空")
+        return load_external_ed25519_private_key(val.encode("utf-8"))
+    if args.allow_demo_keys:
+        if args.key_id not in DEMO_TEST_KEYS:
+            raise RuntimeError(f"未知 Demo key_id={args.key_id}，可选：{sorted(DEMO_TEST_KEYS.keys())}")
+        print(
+            "[WARN] 正在使用本地 Demo 测试 Ed25519 私钥签名（仅限开发与单元测试，严禁用于生产发版）",
+            file=sys.stderr,
+        )
+        return Ed25519PrivateKey.from_private_bytes(DEMO_TEST_KEYS[args.key_id])
+    raise RuntimeError(
+        "拒绝静默使用内置 Demo 密钥签名：请通过 --private-key-env / --private-key-file 提供外部生产私钥，"
+        "或仅在本地测试时显式传入 --allow-demo-keys。"
+    )
+
+
+def sign_manifest(payload: dict, key_id: str, priv: Ed25519PrivateKey) -> dict:
     payload_utf8 = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=False)
     sig = priv.sign(payload_utf8.encode("utf-8"))
     return {
@@ -451,38 +512,85 @@ def print_public_keys() -> None:
         print(f"  {kid}: {base64.b64encode(pub).decode('ascii')}")
 
 
+def resolve_build_timestamps(args: argparse.Namespace) -> tuple[str, str, str, int]:
+    if args.reproducible_demo:
+        issued_at = args.issued_at or DEFAULT_DEMO_ISSUED_AT
+        expires_at = args.expires_at or DEFAULT_DEMO_EXPIRES_AT
+        snapshot_date = args.snapshot_date or DEFAULT_DEMO_SNAPSHOT_DATE
+        built_at_ms = (
+            args.built_at_epoch_millis
+            if args.built_at_epoch_millis is not None
+            else DEFAULT_DEMO_BUILT_AT_EPOCH_MILLIS
+        )
+    else:
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        issued_at = args.issued_at or now.isoformat().replace("+00:00", "Z")
+        expires_at = args.expires_at or (now + timedelta(days=365)).isoformat().replace("+00:00", "Z")
+        snapshot_date = args.snapshot_date or now.strftime("%Y-%m-%d")
+        built_at_ms = (
+            args.built_at_epoch_millis
+            if args.built_at_epoch_millis is not None
+            else int(now.timestamp() * 1000)
+        )
+    # 校验 ISO-8601 格式合法且 expires_at >= issued_at
+    issued_dt = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
+    expires_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+    if expires_dt < issued_dt:
+        raise ValueError(f"expires_at ({expires_at}) 不得早于 issued_at ({issued_at})")
+    return issued_at, expires_at, snapshot_date, built_at_ms
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="构建并签名 v2 只读临床药理与上海样例药房分片包")
-    parser.add_argument("--key-id", default="demo-ed25519-primary-v1", choices=sorted(DEMO_TEST_KEYS.keys()))
+    parser.add_argument("--key-id", default="demo-ed25519-primary-v1")
+    parser.add_argument("--private-key-env", default=None, help="外部 Ed25519 私钥所在环境变量名（32B Base64/Hex/PEM）")
+    parser.add_argument("--private-key-file", default=None, help="外部 Ed25519 私钥文件路径（32B raw/Base64/Hex/PEM）")
+    parser.add_argument("--allow-demo-keys", action="store_true", help="显式允许使用内置本地 Demo 测试密钥签名")
+    parser.add_argument("--reproducible-demo", action="store_true", help="使用固定基准时间戳以产出字节可复现 Demo 包")
+    parser.add_argument("--issued-at", default=None, help="清单签发时间 ISO-8601 UTC")
+    parser.add_argument("--expires-at", default=None, help="清单过期时间 ISO-8601 UTC")
+    parser.add_argument("--snapshot-date", default=None, help="药房快照日期 YYYY-MM-DD")
+    parser.add_argument("--built-at-epoch-millis", type=int, default=None, help="构建时间戳（毫秒）")
+    parser.add_argument("--out-dir", default=str(OUT_DIR), help="产物输出目录")
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
 
     if args.print_keys:
         print_public_keys()
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    priv_key = resolve_signing_key(args)
+    issued_at, expires_at, snapshot_date, built_at_ms = resolve_build_timestamps(args)
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
     valid_formulation_ids = {f["formulation_id"] for f in CLINICAL_FORMULATIONS}
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in PRODUCT_VARIANTS}
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
-        core_raw, core_counts = build_core_pharma_db(tmp_dir / "core-pharma-v2.db")
+        core_raw, core_counts = build_core_pharma_db(
+            tmp_dir / "core-pharma-v2.db",
+            issued_at=issued_at,
+            built_at_epoch_millis=built_at_ms,
+        )
         sh_raw, sh_counts = build_shanghai_region_db(
             tmp_dir / "region-cn-shanghai-v2.db",
             valid_formulation_ids=valid_formulation_ids,
             formulation_to_variant=formulation_to_variant,
+            snapshot_date=snapshot_date,
+            built_at_epoch_millis=built_at_ms,
         )
 
     core_gz = deterministic_gzip(core_raw, "core-pharma-v2.db")
     sh_gz = deterministic_gzip(sh_raw, "region-cn-shanghai-v2.db")
 
-    (OUT_DIR / "core-pharma-v2.db.gz").write_bytes(core_gz)
-    (OUT_DIR / "region-cn-shanghai-v2.db.gz").write_bytes(sh_gz)
+    (out_dir / "core-pharma-v2.db.gz").write_bytes(core_gz)
+    (out_dir / "region-cn-shanghai-v2.db.gz").write_bytes(sh_gz)
 
     payload = {
         "manifest_version": 1,
-        "issued_at": ISSUED_AT,
-        "expires_at": EXPIRES_AT,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
         "pack_schema_version": PACK_SCHEMA_VERSION,
         "min_app_version": 73,
         "max_app_version": None,
@@ -505,11 +613,11 @@ def main() -> None:
                 ],
                 "patches": [],
                 "golden_check": {
+                    # 核心药理库以 L1/L2/L4 为必需资产；L3 manufactured_product_variant 为可选兼容表，不再设强行数门禁
                     "min_table_rows": {
                         "active_moiety": 20,
                         "active_metabolite": 8,
                         "clinical_formulation": 20,
-                        "manufactured_product_variant": 20,
                         "drug_interaction_rule": 8,
                     },
                     "required_probe_ids": [
@@ -554,9 +662,9 @@ def main() -> None:
         ],
     }
 
-    envelope = sign_manifest(payload, args.key_id)
+    envelope = sign_manifest(payload, args.key_id, priv_key)
     manifest_text = json.dumps(envelope, ensure_ascii=False, indent=2) + "\n"
-    (OUT_DIR / "manifest.json").write_bytes(manifest_text.encode("utf-8"))
+    (out_dir / "manifest.json").write_bytes(manifest_text.encode("utf-8"))
 
     print("Built v2 read-only packs successfully:")
     print(f"  core-pharma-v2.db.gz: {len(core_gz)} B (raw {len(core_raw)} B) counts={core_counts}")

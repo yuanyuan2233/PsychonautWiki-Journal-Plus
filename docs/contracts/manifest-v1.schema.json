@@ -79,7 +79,13 @@
         "pack_id": { "type": "string", "minLength": 1 },
         "pack_type": {
           "type": "string",
-          "enum": ["CORE_PHARMA", "REGION_PHARMACY", "OCR_MODEL"]
+          "enum": [
+            "CORE_PHARMA",
+            "PHARMA_EXTENSION",
+            "PHARMA_OVERLAY",
+            "REGION_PHARMACY",
+            "OCR_MODEL"
+          ]
         },
         "city_code": { "type": ["string", "null"] },
         "data_version": { "type": "integer", "minimum": 1 },

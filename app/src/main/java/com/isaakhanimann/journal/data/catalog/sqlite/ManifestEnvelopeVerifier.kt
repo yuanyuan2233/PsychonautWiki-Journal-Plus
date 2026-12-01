@@ -1,9 +1,14 @@
 package com.isaakhanimann.journal.data.catalog.sqlite
 
 import com.google.crypto.tink.subtle.Ed25519Verify
+import com.isaakhanimann.journal.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.security.GeneralSecurityException
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.Base64
 
 @Serializable
@@ -62,55 +67,209 @@ data class GoldenCheckSpecDto(
     @SerialName("required_probe_ids") val requiredProbeIds: List<String> = emptyList()
 )
 
+/**
+ * 清单语义安全校验策略（在 Ed25519 验签通过后强制执行）。
+ */
+data class ManifestValidationPolicy(
+    val currentAppVersion: Int = BuildConfig.VERSION_CODE,
+    val expectedPackSchemaVersion: Int = DEFAULT_PACK_SCHEMA_VERSION,
+    val minAcceptedManifestVersion: Int = 1,
+    val allowedClockSkewSeconds: Long = 300L,
+    val enforceTimeWindow: Boolean = true,
+    val allowedPackTypes: Set<String> = DEFAULT_ALLOWED_PACK_TYPES,
+    val nowProvider: () -> Instant = Instant::now
+) {
+    companion object {
+        const val DEFAULT_PACK_SCHEMA_VERSION = 2
+        val DEFAULT_ALLOWED_PACK_TYPES: Set<String> = setOf(
+            "CORE_PHARMA",
+            "PHARMA_EXTENSION",
+            "PHARMA_OVERLAY",
+            "REGION_PHARMACY",
+            "OCR_MODEL"
+        )
+    }
+}
+
 sealed interface ManifestVerifyResult {
     data class Valid(
         val keyId: String,
         val payload: ManifestPayload
     ) : ManifestVerifyResult
 
-    data class Invalid(val reason: String) : ManifestVerifyResult
+    data class Invalid(
+        val reason: String,
+        val causeClassName: String? = null
+    ) : ManifestVerifyResult
 }
 
 /**
- * 单文件签名信封验签器：先用 Tink Ed25519Verify 校验 64B 裸签名，通过后才反序列化 ManifestPayload。
+ * 单文件签名信封验签器：
+ * 1. 按构建变体隔离公钥（Release 默认不信任 Demo 测试公钥）；
+ * 2. 先用 Tink Ed25519Verify 校验 64B 裸签名，精准捕获密码学异常不吞 Error；
+ * 3. 验签通过后解析 ManifestPayload，并强制校验有效期、App 版本门槛、pack_schema_version、
+ *    manifest_version 防回滚、吊销列表及 pack_type 白名单。
  */
 class ManifestEnvelopeVerifier(
-    private val keyLookup: (String) -> ByteArray? = DemoPackPublicKeys::resolveRawPublicKey
+    private val keyLookup: (String) -> ByteArray? = PackPublicKeyRegistry.defaultKeyLookup(),
+    private val defaultPolicy: ManifestValidationPolicy = ManifestValidationPolicy()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun verifyAndParse(envelopeJson: String): ManifestVerifyResult {
-        val envelope = runCatching {
+    fun verifyAndParse(
+        envelopeJson: String,
+        policy: ManifestValidationPolicy = defaultPolicy
+    ): ManifestVerifyResult {
+        val envelope = try {
             json.decodeFromString<SignedManifestEnvelope>(envelopeJson)
-        }.getOrElse {
-            return ManifestVerifyResult.Invalid("信封 JSON 解析失败：${it.message}")
+        } catch (e: SerializationException) {
+            return ManifestVerifyResult.Invalid("信封 JSON 解析失败：${e.message}", e::class.java.simpleName)
+        } catch (e: IllegalArgumentException) {
+            return ManifestVerifyResult.Invalid("信封 JSON 参数非法：${e.message}", e::class.java.simpleName)
         }
+
         if (envelope.schemaVersion != 1) {
             return ManifestVerifyResult.Invalid("不支持的信封版本：${envelope.schemaVersion}")
         }
+        if (envelope.keyId.isBlank()) {
+            return ManifestVerifyResult.Invalid("签名 key_id 不能为空")
+        }
         val pubKey = keyLookup(envelope.keyId)
-            ?: return ManifestVerifyResult.Invalid("未知签名公钥：${envelope.keyId}")
-        val sigBytes = runCatching {
+            ?: return ManifestVerifyResult.Invalid("未知或未授权的签名公钥：${envelope.keyId}")
+        if (pubKey.size != 32) {
+            return ManifestVerifyResult.Invalid("Ed25519 公钥长度非法：${pubKey.size}")
+        }
+
+        val sigBytes = try {
             Base64.getDecoder().decode(envelope.signatureBase64)
-        }.getOrElse {
-            return ManifestVerifyResult.Invalid("签名 Base64 解码失败")
+        } catch (e: IllegalArgumentException) {
+            return ManifestVerifyResult.Invalid("签名 Base64 解码失败：${e.message}", e::class.java.simpleName)
         }
         if (sigBytes.size != 64) {
             return ManifestVerifyResult.Invalid("Ed25519 签名长度非法：${sigBytes.size}")
         }
 
-        val verified = runCatching {
+        try {
             Ed25519Verify(pubKey).verify(sigBytes, envelope.payloadUtf8.toByteArray(Charsets.UTF_8))
-        }.isSuccess
-        if (!verified) {
-            return ManifestVerifyResult.Invalid("Ed25519 验签失败（keyId=${envelope.keyId}）")
+        } catch (e: GeneralSecurityException) {
+            return ManifestVerifyResult.Invalid(
+                reason = "Ed25519 验签失败（keyId=${envelope.keyId}）：${e.message ?: "签名不匹配"}",
+                causeClassName = e::class.java.simpleName
+            )
+        } catch (e: IllegalArgumentException) {
+            return ManifestVerifyResult.Invalid(
+                reason = "Ed25519 验签参数非法（keyId=${envelope.keyId}）：${e.message}",
+                causeClassName = e::class.java.simpleName
+            )
         }
 
-        val payload = runCatching {
+        val payload = try {
             json.decodeFromString<ManifestPayload>(envelope.payloadUtf8)
-        }.getOrElse {
-            return ManifestVerifyResult.Invalid("清单载荷解析失败：${it.message}")
+        } catch (e: SerializationException) {
+            return ManifestVerifyResult.Invalid("清单载荷解析失败：${e.message}", e::class.java.simpleName)
+        } catch (e: IllegalArgumentException) {
+            return ManifestVerifyResult.Invalid("清单载荷参数非法：${e.message}", e::class.java.simpleName)
         }
+
+        validatePayload(payload, policy)?.let { return it }
         return ManifestVerifyResult.Valid(keyId = envelope.keyId, payload = payload)
+    }
+
+    private fun validatePayload(
+        payload: ManifestPayload,
+        policy: ManifestValidationPolicy
+    ): ManifestVerifyResult.Invalid? {
+        if (payload.manifestVersion < 1) {
+            return ManifestVerifyResult.Invalid("manifest_version 非法：${payload.manifestVersion}")
+        }
+        if (payload.manifestVersion < policy.minAcceptedManifestVersion) {
+            return ManifestVerifyResult.Invalid(
+                "检测到清单版本回滚：实际 ${payload.manifestVersion} < 最低接受版本 ${policy.minAcceptedManifestVersion}"
+            )
+        }
+        if (payload.packSchemaVersion != policy.expectedPackSchemaVersion) {
+            return ManifestVerifyResult.Invalid(
+                "pack_schema_version 不兼容：期望 ${policy.expectedPackSchemaVersion}，实际 ${payload.packSchemaVersion}"
+            )
+        }
+        if (payload.minAppVersion < 1) {
+            return ManifestVerifyResult.Invalid("min_app_version 非法：${payload.minAppVersion}")
+        }
+        val maxAppVersion = payload.maxAppVersion
+        if (maxAppVersion != null && maxAppVersion < payload.minAppVersion) {
+            return ManifestVerifyResult.Invalid(
+                "App 版本区间非法：min_app_version=${payload.minAppVersion} > max_app_version=$maxAppVersion"
+            )
+        }
+        if (policy.currentAppVersion < payload.minAppVersion) {
+            return ManifestVerifyResult.Invalid(
+                "当前客户端版本过低：${policy.currentAppVersion} < min_app_version=${payload.minAppVersion}"
+            )
+        }
+        if (maxAppVersion != null && policy.currentAppVersion > maxAppVersion) {
+            return ManifestVerifyResult.Invalid(
+                "当前客户端版本超出清单支持上限：${policy.currentAppVersion} > max_app_version=$maxAppVersion"
+            )
+        }
+
+        val issuedAt = try {
+            Instant.parse(payload.issuedAt)
+        } catch (e: DateTimeParseException) {
+            return ManifestVerifyResult.Invalid("issued_at 时间格式非法：${payload.issuedAt}", e::class.java.simpleName)
+        }
+        val expiresAt = try {
+            Instant.parse(payload.expiresAt)
+        } catch (e: DateTimeParseException) {
+            return ManifestVerifyResult.Invalid("expires_at 时间格式非法：${payload.expiresAt}", e::class.java.simpleName)
+        }
+        if (expiresAt.isBefore(issuedAt)) {
+            return ManifestVerifyResult.Invalid("清单有效期倒挂：expires_at($expiresAt) 早于 issued_at($issuedAt)")
+        }
+        if (policy.enforceTimeWindow) {
+            val now = policy.nowProvider()
+            val skew = policy.allowedClockSkewSeconds.coerceAtLeast(0L)
+            if (now.isAfter(expiresAt)) {
+                return ManifestVerifyResult.Invalid("清单已过期：expires_at=$expiresAt，当前=$now")
+            }
+            if (issuedAt.isAfter(now.plusSeconds(skew))) {
+                return ManifestVerifyResult.Invalid("清单签发时间超前当前时钟：issued_at=$issuedAt，当前=$now")
+            }
+        }
+
+        for ((packId, revokedList) in payload.revokedVersions) {
+            if (packId.isBlank()) {
+                return ManifestVerifyResult.Invalid("revoked_versions 包含空 pack_id")
+            }
+            if (revokedList.any { it < 1 }) {
+                return ManifestVerifyResult.Invalid("revoked_versions[$packId] 包含非法版本号")
+            }
+        }
+
+        for (pack in payload.packs) {
+            if (pack.packId.isBlank()) {
+                return ManifestVerifyResult.Invalid("清单中存在空 pack_id")
+            }
+            if (pack.packType !in policy.allowedPackTypes) {
+                return ManifestVerifyResult.Invalid("不支持的 pack_type：${pack.packType}（packId=${pack.packId}）")
+            }
+            if (pack.dataVersion < 1) {
+                return ManifestVerifyResult.Invalid("pack(${pack.packId}) 的 data_version 非法：${pack.dataVersion}")
+            }
+            if (pack.artifacts.isEmpty()) {
+                return ManifestVerifyResult.Invalid("pack(${pack.packId}) 缺少可用 artifacts")
+            }
+            if (isPackVersionRevoked(payload, pack.packId, pack.dataVersion)) {
+                return ManifestVerifyResult.Invalid(
+                    "清单发布包已被吊销：packId=${pack.packId}, dataVersion=${pack.dataVersion}"
+                )
+            }
+        }
+        return null
+    }
+
+    companion object {
+        fun isPackVersionRevoked(payload: ManifestPayload, packId: String, dataVersion: Int): Boolean {
+            return dataVersion in payload.revokedVersions[packId].orEmpty()
+        }
     }
 }
