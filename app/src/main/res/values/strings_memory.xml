@@ -6,4 +6,93 @@
     <string name="memory_discreet_notification_title">Hide medication names on lock screen</string>
     <string name="memory_discreet_notification_desc">Show generic reminder text in system notifications until you open the app.</string>
     <string name="memory_non_directive_disclaimer">For personal tracking reference only. Consult your clinician or pharmacist before adjusting any schedule.</string>
+
+    <!-- 8-state medication memory labels -->
+    <string name="memory_state_scheduled">Scheduled</string>
+    <string name="memory_state_due">Due</string>
+    <string name="memory_state_snoozed">Snoozed</string>
+    <string name="memory_state_uncertain">Uncertain</string>
+    <string name="memory_state_taken_confirmed">Taken</string>
+    <string name="memory_state_missed_window">Missed Window</string>
+    <string name="memory_state_late_taken">Late Taken</string>
+    <string name="memory_state_skipped">Skipped</string>
+
+    <!-- 4-level replenishment alert labels -->
+    <string name="memory_replenish_level_ok">Sufficient</string>
+    <string name="memory_replenish_level_low_soon">Low Soon</string>
+    <string name="memory_replenish_level_low_urgent">Low Urgent</string>
+    <string name="memory_replenish_level_empty">Empty</string>
+
+    <!-- Transition trigger sources -->
+    <string name="memory_trigger_source_alarm">Reminder</string>
+    <string name="memory_trigger_source_user">User</string>
+    <string name="memory_trigger_source_boot_recovery">Recovery</string>
+    <string name="memory_trigger_source_timeout">Time Window</string>
+
+    <!-- Top pending & replenishment banner -->
+    <string name="memory_banner_summary_counts">Checks %1$d · Refill %2$d</string>
+    <string name="memory_banner_pending_header">Pending Checks (%1$d)</string>
+    <string name="memory_banner_muted_summary">%1$d muted</string>
+    <string name="memory_banner_scheduled_at">Scheduled: %1$s</string>
+    <string name="memory_banner_action_check">Verify</string>
+    <string name="memory_banner_replenish_header">Refill Reference (%1$d)</string>
+    <string name="memory_banner_stock_ratio">Remaining %1$s / %2$s (%3$d%%)</string>
+    <string name="memory_banner_days_remaining">Est. %1$s days left</string>
+    <string name="memory_banner_find_pharmacy">Find Stock</string>
+    <string name="memory_banner_expand">Expand</string>
+    <string name="memory_banner_collapse">Collapse</string>
+
+    <!-- ModalBottomSheet verification drawer -->
+    <string name="memory_dialog_loading">Loading dose record…</string>
+    <string name="memory_dialog_not_found">Dose occurrence record was not found.</string>
+    <string name="memory_dialog_scheduled_time">Scheduled: %1$s</string>
+    <string name="memory_dialog_next_scheduled_time">Next scheduled: %1$s</string>
+    <string name="memory_dialog_snoozed_until">Snoozed until %1$s</string>
+    <string name="memory_dialog_book_stock_title">Medicine Box Inventory Check</string>
+    <string name="memory_dialog_book_stock_summary">%1$d active box(es) · %2$s %3$s remaining</string>
+    <string name="memory_dialog_book_stock_batch_detail">FEFO box: %1$s %2$s (Lot: %3$s)</string>
+    <string name="memory_dialog_book_stock_no_lot">No lot</string>
+    <string name="memory_dialog_book_stock_empty">No matching active box found in inventory.</string>
+    <string name="memory_dialog_recent_consume_title">Recent deductions</string>
+    <string name="memory_dialog_recent_consume_item">%1$s · %2$s %3$s (Bal: %4$s)</string>
+    <string name="memory_dialog_action_adjust_stock">Count &amp; Adjust</string>
+    <string name="memory_dialog_safety_ref_title">Objective Timing &amp; Exposure Reference</string>
+    <string name="memory_dialog_safety_24h_item">%1$s: 24h cumulative %2$s mg</string>
+    <string name="memory_dialog_safety_24h_item_with_limit">%1$s: 24h cumulative %2$s / %3$s mg ref</string>
+    <string name="memory_dialog_safety_min_interval_hint">Reference min interval: %1$s h</string>
+    <string name="memory_dialog_late_hint_fallback">%1$d min past scheduled time. For personal reference only; consult your clinician or pharmacist.</string>
+    <string name="memory_dialog_late_hint_with_next">%1$d min past scheduled; ~%2$d min until next scheduled time. For personal reference only.</string>
+    <string name="memory_dialog_snooze_section_title">Snooze reminder</string>
+    <string name="memory_dialog_snooze_15m">+15m</string>
+    <string name="memory_dialog_snooze_30m">+30m</string>
+    <string name="memory_dialog_snooze_60m">+1h</string>
+    <string name="memory_dialog_action_confirm_on_time">Confirm Taken</string>
+    <string name="memory_dialog_action_confirm_late">Record as Late Dose</string>
+    <string name="memory_dialog_action_mark_uncertain">Not Sure</string>
+    <string name="memory_dialog_action_skip">Skip</string>
+    <string name="memory_dialog_action_revert">Undo Confirmed Dose</string>
+    <string name="memory_dialog_mute_single_label">Mute this reminder</string>
+    <string name="memory_dialog_coordinator_stub_notice">Atomic coordinator is currently in Stage 0 stub mode (%1$s); inventory-linked confirmation will activate in Stage 2.</string>
+    <string name="memory_dialog_action_rejected">Unable to update: %1$s</string>
+    <string name="memory_action_close">Close</string>
+
+    <!-- Timeline & 3-level mute -->
+    <string name="memory_timeline_filter_all">All</string>
+    <string name="memory_timeline_filter_pending">Pending</string>
+    <string name="memory_timeline_filter_uncertain">Uncertain</string>
+    <string name="memory_timeline_filter_finished">Finished</string>
+    <string name="memory_timeline_empty">No state transition records for this filter.</string>
+    <string name="memory_timeline_transition_arrow">%1$s → %2$s</string>
+    <string name="memory_timeline_initial_state">Initial → %1$s</string>
+    <string name="memory_timeline_source_label">Source: %1$s · %2$s</string>
+    <string name="memory_mute_panel_title">3-Level Reminder Mute</string>
+    <string name="memory_mute_level_occurrence">Mute this occurrence</string>
+    <string name="memory_mute_level_schedule">Mute this schedule (timed)</string>
+    <string name="memory_mute_level_profile">Global profile mute (timed)</string>
+    <string name="memory_mute_status_active_until">Muted until %1$s</string>
+    <string name="memory_mute_status_inactive">Active</string>
+    <string name="memory_mute_duration_2h">2h</string>
+    <string name="memory_mute_duration_8h">8h</string>
+    <string name="memory_mute_duration_24h">24h</string>
+    <string name="memory_mute_clear">Unmute</string>
 </resources>

@@ -6,4 +6,93 @@
     <string name="memory_discreet_notification_title">锁屏通知隐藏具体药名</string>
     <string name="memory_discreet_notification_desc">开启后系统提醒仅显示通用日程文案，点进应用才查看具体药名。</string>
     <string name="memory_non_directive_disclaimer">仅供个人记录与药代参考，不构成诊疗或用药建议，调整方案请遵医嘱。</string>
+
+    <!-- 8 态服药记忆状态 -->
+    <string name="memory_state_scheduled">待触发</string>
+    <string name="memory_state_due">待核对</string>
+    <string name="memory_state_snoozed">已推迟</string>
+    <string name="memory_state_uncertain">存疑核对</string>
+    <string name="memory_state_taken_confirmed">已服药</string>
+    <string name="memory_state_missed_window">已过窗</string>
+    <string name="memory_state_late_taken">已补服</string>
+    <string name="memory_state_skipped">已跳过</string>
+
+    <!-- 4 级补药预警状态 -->
+    <string name="memory_replenish_level_ok">余量充足</string>
+    <string name="memory_replenish_level_low_soon">即将不足</string>
+    <string name="memory_replenish_level_low_urgent">急需补药</string>
+    <string name="memory_replenish_level_empty">已用尽</string>
+
+    <!-- 状态流转触发源 -->
+    <string name="memory_trigger_source_alarm">定时提醒</string>
+    <string name="memory_trigger_source_user">手动操作</string>
+    <string name="memory_trigger_source_boot_recovery">重启恢复</string>
+    <string name="memory_trigger_source_timeout">时间窗推进</string>
+
+    <!-- 药箱顶部待核对与补药预警条 -->
+    <string name="memory_banner_summary_counts">待核对 %1$d · 补药提醒 %2$d</string>
+    <string name="memory_banner_pending_header">待确认服药（%1$d）</string>
+    <string name="memory_banner_muted_summary">已静音 %1$d 项</string>
+    <string name="memory_banner_scheduled_at">计划时间：%1$s</string>
+    <string name="memory_banner_action_check">核对</string>
+    <string name="memory_banner_replenish_header">补药参考提醒（%1$d）</string>
+    <string name="memory_banner_stock_ratio">余量 %1$s / %2$s（%3$d%%）</string>
+    <string name="memory_banner_days_remaining">预计可用约 %1$s 天</string>
+    <string name="memory_banner_find_pharmacy">去找药</string>
+    <string name="memory_banner_expand">展开</string>
+    <string name="memory_banner_collapse">收起</string>
+
+    <!-- ModalBottomSheet 核对抽屉 -->
+    <string name="memory_dialog_loading">正在加载服药记录…</string>
+    <string name="memory_dialog_not_found">未找到对应的服药计划实例。</string>
+    <string name="memory_dialog_scheduled_time">计划时间：%1$s</string>
+    <string name="memory_dialog_next_scheduled_time">下次计划：%1$s</string>
+    <string name="memory_dialog_snoozed_until">已推迟至 %1$s</string>
+    <string name="memory_dialog_book_stock_title">药盒实盘核对</string>
+    <string name="memory_dialog_book_stock_summary">在用 %1$d 盒 · 账面余量 %2$s %3$s</string>
+    <string name="memory_dialog_book_stock_batch_detail">优先扣减盒：%1$s %2$s（批号：%3$s）</string>
+    <string name="memory_dialog_book_stock_no_lot">未填批号</string>
+    <string name="memory_dialog_book_stock_empty">暂未匹配到在用药盒，可入库后自动对照实盘数量。</string>
+    <string name="memory_dialog_recent_consume_title">最近扣减流水</string>
+    <string name="memory_dialog_recent_consume_item">%1$s · %2$s %3$s（余 %4$s）</string>
+    <string name="memory_dialog_action_adjust_stock">实盘校准</string>
+    <string name="memory_dialog_safety_ref_title">非指令临床安全与间隔参考</string>
+    <string name="memory_dialog_safety_24h_item">%1$s：24 小时累计 %2$s mg</string>
+    <string name="memory_dialog_safety_24h_item_with_limit">%1$s：24 小时累计 %2$s / %3$s mg 参考上限</string>
+    <string name="memory_dialog_safety_min_interval_hint">参考最短给药间隔：%1$s 小时</string>
+    <string name="memory_dialog_late_hint_fallback">距计划时间已过 %1$d 分钟。仅供个人记录参考，调整方案请遵医嘱。</string>
+    <string name="memory_dialog_late_hint_with_next">距计划已过 %1$d 分钟，距下次计划约 %2$d 分钟。仅供个人记录参考。</string>
+    <string name="memory_dialog_snooze_section_title">稍后提醒</string>
+    <string name="memory_dialog_snooze_15m">+15分</string>
+    <string name="memory_dialog_snooze_30m">+30分</string>
+    <string name="memory_dialog_snooze_60m">+1小时</string>
+    <string name="memory_dialog_action_confirm_on_time">确认已服</string>
+    <string name="memory_dialog_action_confirm_late">记录为补服</string>
+    <string name="memory_dialog_action_mark_uncertain">记不清吃没吃</string>
+    <string name="memory_dialog_action_skip">跳过</string>
+    <string name="memory_dialog_action_revert">撤销已服</string>
+    <string name="memory_dialog_mute_single_label">本次静音</string>
+    <string name="memory_dialog_coordinator_stub_notice">跨模块原子协调器当前为 Stage 0 占位模式（%1$s），库存联动确认将在 Stage 2 联调启用。</string>
+    <string name="memory_dialog_action_rejected">操作未生效：%1$s</string>
+    <string name="memory_action_close">关闭</string>
+
+    <!-- 精简时间轴与三级静音 -->
+    <string name="memory_timeline_filter_all">全部</string>
+    <string name="memory_timeline_filter_pending">待处理</string>
+    <string name="memory_timeline_filter_uncertain">存疑</string>
+    <string name="memory_timeline_filter_finished">已结束</string>
+    <string name="memory_timeline_empty">当前筛选条件下暂无状态流转记录。</string>
+    <string name="memory_timeline_transition_arrow">%1$s → %2$s</string>
+    <string name="memory_timeline_initial_state">初始 → %1$s</string>
+    <string name="memory_timeline_source_label">来源：%1$s · %2$s</string>
+    <string name="memory_mute_panel_title">三级静音控制</string>
+    <string name="memory_mute_level_occurrence">本次静音</string>
+    <string name="memory_mute_level_schedule">本计划限时静音</string>
+    <string name="memory_mute_level_profile">成员全局限时静音</string>
+    <string name="memory_mute_status_active_until">静音至 %1$s</string>
+    <string name="memory_mute_status_inactive">正常提醒</string>
+    <string name="memory_mute_duration_2h">2小时</string>
+    <string name="memory_mute_duration_8h">8小时</string>
+    <string name="memory_mute_duration_24h">24小时</string>
+    <string name="memory_mute_clear">取消静音</string>
 </resources>
