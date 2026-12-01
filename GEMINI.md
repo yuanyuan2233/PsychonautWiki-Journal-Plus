@@ -4,7 +4,7 @@
 
 ## 一、工作区与分支边界
 
-- **主仓库位置**：`g:\Dev\repos\jounral\jounral local`（默认主分支 `main`）；同级目录的 `jounral cloud`、`jounral-fix-v13` 为独立或历史对照目录，未经明确要求不要误改。
+- **主仓库位置**：`g:\Dev\repos\journal\journal local`（默认主分支 `main`）；同级目录的 `journal cloud`、`jounral-fix-v13` 为独立或历史对照目录，未经明确要求不要误改。
 - **并发隔离**：当存在外部并行开发会话或启动 Swarm 多路修改时，必须从干净基线切出独立分支与 `worktree`（或使用 `workspace: "share"`），严禁多个会话共享同一 `main` 工作树直接 `git commit`。
 - **任务收尾清理**：分支合并回 `main` 且验证通过后，核查 `git worktree list` 与临时 `swarm-*` 分支，确认无未合流提交后及时清理，避免长期残留僵尸工作树。
 
