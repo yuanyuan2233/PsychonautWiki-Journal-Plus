@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Stage 0 frozen keys -->
     <string name="medicine_box_title">药箱</string>
     <string name="medicine_box_inbound_title">药盒入库</string>
     <string name="medicine_box_batch_detail_title">批次明细</string>
@@ -7,4 +8,173 @@
     <string name="medicine_box_action_add">入库</string>
     <string name="medicine_box_action_finder">找药</string>
     <string name="medicine_box_placeholder_hint">药箱大表单、拍药盒 OCR 主入口、辅助扫码入库与补药追踪槽位已就绪。</string>
+
+    <!-- Main list & navigation -->
+    <string name="medicine_box_action_back">返回</string>
+    <string name="medicine_box_action_search">搜索药箱</string>
+    <string name="medicine_box_action_clear">清空</string>
+    <string name="medicine_box_search_placeholder">搜索药名、批号、厂商…</string>
+    <string name="medicine_box_fab_scan_box">拍药盒</string>
+    <string name="medicine_box_filter_all">全部 %1$d</string>
+    <string name="medicine_box_filter_needs_refill">需补药 %1$d</string>
+    <string name="medicine_box_filter_expiring">临期/过期 %1$d</string>
+    <string name="medicine_box_compound_badge">复方</string>
+    <string name="medicine_box_known_mass_prefix">已知 %1$s</string>
+    <string name="medicine_box_qty_with_mass">%1$s %2$s · %3$s</string>
+    <string name="medicine_box_qty_only">%1$s %2$s</string>
+    <string name="medicine_box_batch_count">共 %1$d 盒</string>
+    <string name="medicine_box_days_left_approx">约可用 %1$d 天</string>
+    <string name="medicine_box_nearest_expiry">最近效期 %1$s</string>
+    <string name="medicine_box_expiry_unknown">未填有效期</string>
+    <string name="medicine_box_empty_title">药箱暂无在库药盒</string>
+    <string name="medicine_box_empty_subtitle">拍摄药盒正反面或扫条码即可快速入库，自动区分释药剂型并追踪效期与余量。</string>
+    <string name="medicine_box_empty_filter">当前筛选条件下暂无匹配药物。</string>
+    <string name="medicine_box_status_empty">已用尽</string>
+    <string name="medicine_box_status_low_urgent">急需补药</string>
+    <string name="medicine_box_status_low_soon">建议补药</string>
+    <string name="medicine_box_status_ok">余量充足</string>
+    <string name="medicine_box_status_snoozed">已静默</string>
+    <string name="medicine_box_expiry_expired">已过期</string>
+    <string name="medicine_box_expiry_soon_days">%1$d 天后到期</string>
+    <string name="medicine_box_expiry_today">今日到期</string>
+
+    <!-- Level 2 Group Detail (IR / ER sections) -->
+    <string name="medicine_box_group_action_policy">补药策略</string>
+    <string name="medicine_box_group_action_add_box">+ 补录新盒</string>
+    <string name="medicine_box_group_compound_components">含 %1$s</string>
+    <string name="medicine_box_group_mixed_units_hint">组内各盒计量单位不同</string>
+    <string name="medicine_box_release_ir">普通释药 (IR)</string>
+    <string name="medicine_box_release_er">缓释制剂 (ER)</string>
+    <string name="medicine_box_release_cr">控释制剂 (CR)</string>
+    <string name="medicine_box_release_ec">肠溶制剂 (EC)</string>
+    <string name="medicine_box_release_odt">口腔崩解 (ODT)</string>
+    <string name="medicine_box_release_depot">长效储库 (DEPOT)</string>
+    <string name="medicine_box_release_other">其他剂型</string>
+    <string name="medicine_box_batch_remaining_of_initial">%1$s / %2$s %3$s</string>
+    <string name="medicine_box_batch_lot_label">批号 %1$s</string>
+    <string name="medicine_box_batch_strength_label">%1$s %2$s / 单位</string>
+
+    <!-- Inbound (OCR + Barcode + Manual) -->
+    <string name="medicine_box_inbound_mode_ocr">拍药盒 OCR</string>
+    <string name="medicine_box_inbound_mode_barcode">扫条码 / GS1</string>
+    <string name="medicine_box_inbound_mode_manual">直接手填</string>
+    <string name="medicine_box_ocr_capture_primary">拍摄主信息面</string>
+    <string name="medicine_box_ocr_capture_expiry">补拍效期面</string>
+    <string name="medicine_box_ocr_pick_gallery">相册选图</string>
+    <string name="medicine_box_ocr_face_primary_hint">对准通用名、规格与国药准字/NDC</string>
+    <string name="medicine_box_ocr_face_expiry_hint">效期面模式：仅更新批号与有效期，绝不覆盖主面药名与规格</string>
+    <string name="medicine_box_ocr_model_unavailable">离线 OCR 模型包尚未就绪，可先直接手填或切换扫码入库。</string>
+    <string name="medicine_box_ocr_recognizing">正在离线识别药盒文字…</string>
+    <string name="medicine_box_ocr_no_text">未识别到清晰文字，建议调整光线重拍或直接手填。</string>
+    <string name="medicine_box_ocr_primary_done">已识别主信息面</string>
+    <string name="medicine_box_ocr_expiry_done">已合并效期面（仅更新批号与效期）</string>
+    <string name="medicine_box_camera_permission_needed">需要相机权限才能拍药盒或扫描条码。</string>
+    <string name="medicine_box_camera_grant_permission">授予相机权限</string>
+    <string name="medicine_box_camera_unavailable">当前设备无可用相机，请改用相册选图或直接手填。</string>
+    <string name="medicine_box_camera_torch_toggle">切换补光灯</string>
+    <string name="medicine_box_barcode_title">辅助条码 / GS1 扫码</string>
+    <string name="medicine_box_barcode_hint">支持中国 20 位药品追溯码、69 码 EAN-13、UPC-A 与 GS1 DataMatrix。</string>
+    <string name="medicine_box_barcode_paused">已识别条码</string>
+    <string name="medicine_box_barcode_resume">重新扫描</string>
+    <string name="medicine_box_barcode_raw_label">条码 / 追溯码原文</string>
+    <string name="medicine_box_barcode_resolve">解析条码</string>
+    <string name="medicine_box_barcode_resolved_hint">已识别为 %1$s</string>
+    <string name="medicine_box_self_learning_badge">已从历史药盒自动回填</string>
+    <string name="medicine_box_l2_candidates_title">L2 临床制剂匹配建议</string>
+    <string name="medicine_box_l2_bound_hint">已绑定制剂：%1$s</string>
+    <string name="medicine_box_l2_clear_selection">改为手填名称</string>
+    <string name="medicine_box_field_drug_name_cn">通用名 / 药品名称</string>
+    <string name="medicine_box_field_drug_name_global">Generic / Brand 药名</string>
+    <string name="medicine_box_field_approval_cn">国药准字 / 进口注册证号</string>
+    <string name="medicine_box_field_ndc_global">NDC / 产品代码</string>
+    <string name="medicine_box_field_origin">来源类型</string>
+    <string name="medicine_box_origin_domestic">国产</string>
+    <string name="medicine_box_origin_imported">进口</string>
+    <string name="medicine_box_origin_unknown">未区分</string>
+    <string name="medicine_box_field_quantity">入库数量</string>
+    <string name="medicine_box_field_qty_unit">数量单位</string>
+    <string name="medicine_box_field_strength">单片/单支含量</string>
+    <string name="medicine_box_field_strength_unit">含量单位</string>
+    <string name="medicine_box_field_expiry">有效期至</string>
+    <string name="medicine_box_field_expiry_pick">选年月</string>
+    <string name="medicine_box_field_lot">产品批号</string>
+    <string name="medicine_box_field_more_section">更多低频可选信息（生产企业、药房、备注）</string>
+    <string name="medicine_box_field_manufacturer">生产企业</string>
+    <string name="medicine_box_field_brand_name">商品名</string>
+    <string name="medicine_box_field_pharmacy">购药药房</string>
+    <string name="medicine_box_field_note">备注</string>
+    <string name="medicine_box_field_release_mechanism">释药类型</string>
+    <string name="medicine_box_action_save_inbound">确认入库</string>
+    <string name="medicine_box_inbound_saving">正在入库…</string>
+
+    <!-- Expiry Year-Month Picker -->
+    <string name="medicine_box_expiry_picker_title">选择有效期年月</string>
+    <string name="medicine_box_expiry_picker_year">年份</string>
+    <string name="medicine_box_expiry_picker_exact_day">精确到日（可选，默认取该月最后一天）</string>
+    <string name="medicine_box_expiry_picker_preview">有效期至：%1$s</string>
+    <string name="medicine_box_expiry_picker_confirm">确定</string>
+    <string name="medicine_box_expiry_picker_cancel">取消</string>
+    <string name="medicine_box_expiry_picker_clear">清空效期</string>
+
+    <!-- Batch Detail -->
+    <string name="medicine_box_batch_not_found">未找到该药盒批次记录。</string>
+    <string name="medicine_box_batch_archived_badge">已归档</string>
+    <string name="medicine_box_batch_current_qty">当前余量</string>
+    <string name="medicine_box_batch_initial_qty">初始数量</string>
+    <string name="medicine_box_batch_total_mass">剩余活性总量</string>
+    <string name="medicine_box_batch_code_type">入库通道</string>
+    <string name="medicine_box_batch_trace_code">追溯码 / 条码</string>
+    <string name="medicine_box_batch_action_adjust">校准余量</string>
+    <string name="medicine_box_batch_action_discard">过期废弃</string>
+    <string name="medicine_box_batch_adjust_title">校准当前余量</string>
+    <string name="medicine_box_batch_adjust_new_qty">盘点后的实际余量</string>
+    <string name="medicine_box_batch_adjust_reason">校准说明（可选）</string>
+    <string name="medicine_box_batch_discard_title">确认废弃并归档该盒？</string>
+    <string name="medicine_box_batch_discard_message">剩余数量将被清零并在不可变账本中记录一条废弃流水，之后不再参与扣减。</string>
+    <string name="medicine_box_batch_ledger_title">不可变库存流水</string>
+    <string name="medicine_box_batch_ledger_empty">暂无库存变动流水。</string>
+    <string name="medicine_box_batch_ledger_balance">结余 %1$s</string>
+    <string name="medicine_box_tx_purchase">入库</string>
+    <string name="medicine_box_tx_consume">服药扣减</string>
+    <string name="medicine_box_tx_adjust">余量校准</string>
+    <string name="medicine_box_tx_discard">过期废弃</string>
+    <string name="medicine_box_tx_revert">冲销回退</string>
+
+    <!-- Refill Policy -->
+    <string name="medicine_box_policy_preview_title">补药预警实时预览</string>
+    <string name="medicine_box_policy_preview_ratio">当前余量 %1$s / 基准 %2$s %3$s（%4$d%%）</string>
+    <string name="medicine_box_policy_select_group">目标药物分组</string>
+    <string name="medicine_box_policy_baseline_title">百分比分母基准</string>
+    <string name="medicine_box_policy_baseline_active">在库批次初始总量</string>
+    <string name="medicine_box_policy_baseline_target">自定义目标备药量</string>
+    <string name="medicine_box_policy_target_qty">目标备药数量</string>
+    <string name="medicine_box_policy_low_percent">低库存百分比阈值（%）</string>
+    <string name="medicine_box_policy_low_days">提前补药天数</string>
+    <string name="medicine_box_policy_lookback_days">PRN 消耗回溯窗口（天）</string>
+    <string name="medicine_box_policy_low_abs_qty">绝对低库存阈值（可选）</string>
+    <string name="medicine_box_policy_expiry_warn_days">临期预警提前天数</string>
+    <string name="medicine_box_policy_notify_enabled">开启补药提醒</string>
+    <string name="medicine_box_policy_mute_title">临时静默</string>
+    <string name="medicine_box_policy_mute_none">正常提醒</string>
+    <string name="medicine_box_policy_mute_3d">静默 3 天</string>
+    <string name="medicine_box_policy_mute_7d">静默 7 天</string>
+    <string name="medicine_box_policy_mute_14d">静默 14 天</string>
+    <string name="medicine_box_policy_muted_until">已静默至 %1$s</string>
+    <string name="medicine_box_policy_save">保存补药策略</string>
+
+    <!-- Validation errors -->
+    <string name="medicine_box_err_empty_drug_name">请输入药名或选择 L2 临床制剂。</string>
+    <string name="medicine_box_err_invalid_qty">请输入大于 0 的有效数量。</string>
+    <string name="medicine_box_err_empty_unit">请填写数量单位（如片、粒）。</string>
+    <string name="medicine_box_err_invalid_strength">单片含量必须大于 0。</string>
+    <string name="medicine_box_err_empty_strength_unit">填写含量时必须同时指定含量单位（如 mg）。</string>
+    <string name="medicine_box_err_invalid_expiry">有效期日期格式无效。</string>
+    <string name="medicine_box_err_invalid_adjust_qty">请输入大于或等于 0 的有效余量。</string>
+    <string name="medicine_box_err_policy_target_key">请先选择需要配置策略的药物分组。</string>
+    <string name="medicine_box_err_policy_target_qty">自定义目标备药量必须大于 0。</string>
+    <string name="medicine_box_err_policy_low_percent">低库存百分比必须在 0 到 100 之间。</string>
+    <string name="medicine_box_err_policy_low_days">提前补药天数必须在 0 到 365 之间。</string>
+    <string name="medicine_box_err_policy_lookback_days">回溯窗口必须在 1 到 365 天之间。</string>
+    <string name="medicine_box_err_policy_low_abs_qty">绝对低库存阈值必须大于或等于 0。</string>
+    <string name="medicine_box_err_policy_expiry_warn">临期预警天数必须在 0 到 365 之间。</string>
 </resources>
