@@ -25,6 +25,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.isaakhanimann.journal.data.datapack.RegionProfile
 import com.isaakhanimann.journal.ui.tabs.journal.experience.components.SavedTimeDisplayOption
 import com.isaakhanimann.journal.ui.tabs.settings.AppLanguage
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +51,9 @@ class UserPreferences @Inject constructor(private val dataStore: DataStore<Prefe
         val KEY_IS_TIMELINE_HIDDEN = booleanPreferencesKey("KEY_IS_TIMELINE_HIDDEN")
         val KEY_APP_LANGUAGE = stringPreferencesKey("key_app_language")
         val KEY_ROUTINE_CATCH_UP_DAYS = intPreferencesKey("key_routine_catch_up_days")
+        val KEY_REGION_PROFILE = stringPreferencesKey("key_region_profile")
+        val KEY_DISCREET_NOTIFICATIONS = booleanPreferencesKey("key_discreet_notifications")
+        val KEY_PURE_OFFLINE_MODE = booleanPreferencesKey("key_pure_offline_mode")
     }
 
     suspend fun saveTimeDisplayOption(value: SavedTimeDisplayOption) {
@@ -161,6 +165,40 @@ class UserPreferences @Inject constructor(private val dataStore: DataStore<Prefe
     val routineCatchUpDaysFlow: Flow<Int> = dataStore.data
         .map { preferences ->
             (preferences[PreferencesKeys.KEY_ROUTINE_CATCH_UP_DAYS] ?: DEFAULT_ROUTINE_CATCH_UP_DAYS).coerceIn(1, 30)
+        }
+
+    suspend fun saveRegionProfile(profile: RegionProfile) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_REGION_PROFILE] = profile.name
+        }
+    }
+
+    val regionProfileFlow: Flow<RegionProfile> = dataStore.data
+        .map { preferences ->
+            val raw = preferences[PreferencesKeys.KEY_REGION_PROFILE]
+            RegionProfile.entries.firstOrNull { it.name == raw } ?: RegionProfile.AUTO
+        }
+
+    suspend fun saveDiscreetNotificationsEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_DISCREET_NOTIFICATIONS] = enabled
+        }
+    }
+
+    val isDiscreetNotificationsEnabledFlow: Flow<Boolean> = dataStore.data
+        .map { preferences ->
+            preferences[PreferencesKeys.KEY_DISCREET_NOTIFICATIONS] ?: false
+        }
+
+    suspend fun savePureOfflineModeEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[PreferencesKeys.KEY_PURE_OFFLINE_MODE] = enabled
+        }
+    }
+
+    val isPureOfflineModeEnabledFlow: Flow<Boolean> = dataStore.data
+        .map { preferences ->
+            preferences[PreferencesKeys.KEY_PURE_OFFLINE_MODE] ?: false
         }
 
     companion object {

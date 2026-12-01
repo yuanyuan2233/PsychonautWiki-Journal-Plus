@@ -77,7 +77,7 @@ class SqliteRegionPharmacyReader(
         }
 
         val joinClause = if (!formulationId.isNullOrBlank()) {
-            where.append(" AND s.formulation_id = ?")
+            where.append(" AND s.formulation_id = ? AND s.stock_status != 'OUT_OF_STOCK'")
             args += formulationId
             "INNER JOIN pharmacy_product_snapshot s ON s.pharmacy_id = p.pharmacy_id"
         } else {
