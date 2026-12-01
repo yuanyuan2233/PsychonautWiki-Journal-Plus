@@ -17,6 +17,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.expm1
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -43,25 +44,31 @@ object PharmsolAnalyticalKernels {
     private val SQRT_3 = sqrt(3.0)
 
     /**
-     * 安全计算 (exp(-a*t) - exp(-b*t)) / (b - a)，在 b ≈ a 时取精确极限 t * exp(-a*t)。
+     * 安全且无灾难性抵消地计算 (exp(-a*t) - exp(-b*t)) / (b - a)。
+     *
+     * 恒等变换：exp(-a*t) * (1 - exp(-(b-a)*t)) / (b-a) = -exp(-a*t) * expm1(-(b-a)*t) / (b-a)，
+     * 即使在近重根 |b - a| = 1e-7 ~ 1e-14 时仍保留完整 IEEE-754 双精度有效数字；
+     * 当 |b - a| < 1e-12 时取精确洛必达极限 t * exp(-0.5*(a+b)*t)。
      */
     private fun expDiffOverDiff(a: Double, b: Double, t: Double): Double {
+        if (t == 0.0) return 0.0
         val diff = b - a
-        return if (abs(diff) < SINGULARITY_EPS) {
+        return if (abs(diff) < 1e-12) {
             t * exp(-0.5 * (a + b) * t)
         } else {
-            (exp(-a * t) - exp(-b * t)) / diff
+            -exp(-a * t) * expm1(-diff * t) / diff
         }
     }
 
     /**
-     * 安全计算 (1 - exp(-k*t)) / k，在 k ≈ 0 时取精确极限 t。
+     * 安全且无灾难性抵消地计算 (1 - exp(-k*t)) / k = -expm1(-k*t) / k。
      */
     private fun oneMinusExpOverK(k: Double, t: Double): Double {
-        return if (abs(k) < SINGULARITY_EPS) {
+        if (t == 0.0) return 0.0
+        return if (abs(k) < 1e-12) {
             t
         } else {
-            (1.0 - exp(-k * t)) / k
+            -expm1(-k * t) / k
         }
     }
 

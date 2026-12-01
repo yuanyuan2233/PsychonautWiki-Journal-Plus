@@ -20,6 +20,16 @@ enum class SameTimeOrder(val rank: Int) {
 }
 
 /**
+ * 同一时间戳下观测事件与给药事件的先后约定：
+ * - [PRE_DOSE]：观测排在给药之前（LAPKB/pharmsol 默认，用于谷浓度采样）；
+ * - [POST_DOSE]：给药排在观测之前（用于推注后瞬间 C(0+) 采样）。
+ */
+enum class DoseTimeConvention {
+    PRE_DOSE,
+    POST_DOSE
+}
+
+/**
  * 药代事件原语（对齐 LAPKB/pharmsol Event）。
  */
 sealed interface PharmsolEvent {
@@ -141,7 +151,8 @@ object PharmsolScheduler {
         nOutputs: Int,
         lag: (input: Int, time: Double, params: DoubleArray) -> Double = { _, _, _ -> 0.0 },
         bioavailability: (input: Int, time: Double, params: DoubleArray) -> Double = { _, _, _ -> 1.0 },
-        params: DoubleArray
+        params: DoubleArray,
+        doseTimeConvention: DoseTimeConvention = DoseTimeConvention.PRE_DOSE
     ): PreparedSchedule {
         val steps = ArrayList<PreparedStep>(events.size)
         val infusions = ArrayList<PreparedInfusion>()
@@ -200,20 +211,31 @@ object PharmsolScheduler {
 
         steps.sortWith(
             compareBy<PreparedStep> { it.time }
-                .thenBy { it.sameTimeOrder.rank }
+                .thenBy { step ->
+                    when (doseTimeConvention) {
+                        DoseTimeConvention.PRE_DOSE -> step.sameTimeOrder.rank
+                        DoseTimeConvention.POST_DOSE -> when (step.sameTimeOrder) {
+                            SameTimeOrder.BOLUS -> 0
+                            SameTimeOrder.INFUSION -> 1
+                            SameTimeOrder.OBSERVATION -> 2
+                        }
+                    }
+                }
         )
         return PreparedSchedule(steps = steps, infusions = infusions)
     }
 
     /**
-     * 在区间 `[start, end]` 内收集全部落入开区间的输注起止断点并去重，确保每段 `[from, to]` 输注速率恒定。
+     * 在区间 `[start, end]` 内收集全部落入开区间的输注起止断点及协变量跳变断点并去重，
+     * 确保每段 `[from, to]` 输注速率与分段常数协变量均恒定。
      */
     fun buildSegmentBreakpoints(
         start: Double,
         end: Double,
-        infusions: List<PreparedInfusion>
+        infusions: List<PreparedInfusion>,
+        extraBreakpoints: DoubleArray = DoubleArray(0)
     ): DoubleArray {
-        val raw = ArrayList<Double>(infusions.size * 2 + 2)
+        val raw = ArrayList<Double>(infusions.size * 2 + extraBreakpoints.size + 2)
         raw += start
         raw += end
         for (inf in infusions) {
@@ -222,6 +244,11 @@ object PharmsolScheduler {
             }
             if (inf.end > start && inf.end < end) {
                 raw += inf.end
+            }
+        }
+        for (bp in extraBreakpoints) {
+            if (bp > start && bp < end) {
+                raw += bp
             }
         }
         raw.sort()
