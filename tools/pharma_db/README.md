@@ -18,8 +18,8 @@ python tools/pharma_db/build_pharma_packs.py --allow-demo-keys --reproducible-de
 
 ```bash
 python tools/pharma_db/build_pharma_packs.py \
-  --key-id prod-ed25519-v1 \
-  --private-key-env PHARMA_PACK_ED25519_PRIVATE_KEY \
+  --key-id prod-ed25519-primary-v1 \
+  --private-key-file "$HOME/.ssh/journal_pharma_pack_prod_v1_ed25519.pem" \
   --out-dir work/pharma_packs_release
 ```
 

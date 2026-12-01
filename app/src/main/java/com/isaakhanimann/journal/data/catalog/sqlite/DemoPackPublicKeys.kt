@@ -25,8 +25,12 @@ object DemoPackPublicKeys {
  * - Debug 构建或单测环境可回退至 [DemoPackPublicKeys]。
  */
 object PackPublicKeyRegistry {
-    /** 生产环境 Ed25519 32B 裸公钥（Base64），正式发布前由发版管线注入 */
-    val productionRawPublicKeysBase64: Map<String, String> = emptyMap()
+    const val PRODUCTION_PRIMARY_KEY_ID = "prod-ed25519-primary-v1"
+
+    /** 生产环境 Ed25519 32B 裸公钥（Base64），对应离线私钥保管于发布机 ~/.ssh/ */
+    val productionRawPublicKeysBase64: Map<String, String> = mapOf(
+        PRODUCTION_PRIMARY_KEY_ID to "2qfxD1AJ62O5iK+FFdz2+j8MqN1CAh5Qa0H5PA+l2sM="
+    )
 
     fun resolveForBuild(
         keyId: String,
