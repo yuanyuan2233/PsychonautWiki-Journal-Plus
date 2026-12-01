@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drug_finder_title">找药与常去药房</string>
+    <string name="drug_finder_draft_title">脱敏记录草稿</string>
+    <string name="drug_finder_search_hint">搜索物质或具体剂型</string>
+    <string name="drug_finder_sort_distance">距离最近</string>
+    <string name="drug_finder_sort_price">参考价最低</string>
+    <string name="drug_finder_placeholder_hint">按具体剂型查物质、离线定位/区县参考点比距离、常去药房收藏、外部地图导航与本地包导入槽位已就绪。</string>
+</resources>

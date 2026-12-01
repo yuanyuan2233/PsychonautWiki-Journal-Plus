@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="medicine_box_title">药箱</string>
+    <string name="medicine_box_inbound_title">药盒入库</string>
+    <string name="medicine_box_batch_detail_title">批次明细</string>
+    <string name="medicine_box_policy_title">补药策略</string>
+    <string name="medicine_box_action_add">入库</string>
+    <string name="medicine_box_action_finder">找药</string>
+    <string name="medicine_box_placeholder_hint">药箱大表单、拍药盒 OCR 主入口、辅助扫码入库与补药追踪槽位已就绪。</string>
+</resources>

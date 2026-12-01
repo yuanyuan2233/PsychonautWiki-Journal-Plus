@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_safer_section_title">Harm Reduction &amp; Safety</string>
+    <string name="settings_safer_card_title">Safer Use Guides</string>
+    <string name="settings_datapack_section_title">Data Packs &amp; Offline Mode</string>
+    <string name="settings_datapack_manage_title">Data Packs &amp; Local Import</string>
+    <string name="settings_datapack_outbox_title">Local Draft Outbox</string>
+    <string name="settings_strict_offline_title">Strict Offline Mode</string>
+    <string name="settings_region_profile_title">Region Preset</string>
+    <string name="settings_region_profile_auto">Follow System</string>
+    <string name="settings_region_profile_cn">Mainland China (CN)</string>
+    <string name="settings_region_profile_global">International (Global)</string>
+</resources>

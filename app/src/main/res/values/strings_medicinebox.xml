@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="medicine_box_title">Medicine Box</string>
+    <string name="medicine_box_inbound_title">Add Medication Box</string>
+    <string name="medicine_box_batch_detail_title">Batch Details</string>
+    <string name="medicine_box_policy_title">Refill Policy</string>
+    <string name="medicine_box_action_add">Add Box</string>
+    <string name="medicine_box_action_finder">Pharmacies</string>
+    <string name="medicine_box_placeholder_hint">Inventory groups, OCR box capture, barcode scan, and refill tracking will be mounted here.</string>
+</resources>

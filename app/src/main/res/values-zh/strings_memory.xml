@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_pending_section_title">服药核对与补药提醒</string>
+    <string name="memory_check_dialog_title">核对服药记忆</string>
+    <string name="memory_timeline_title">状态流转时间线</string>
+    <string name="memory_discreet_notification_title">锁屏通知隐藏具体药名</string>
+    <string name="memory_discreet_notification_desc">开启后系统提醒仅显示通用日程文案，点进应用才查看具体药名。</string>
+    <string name="memory_non_directive_disclaimer">仅供个人记录与药代参考，不构成诊疗或用药建议，调整方案请遵医嘱。</string>
+</resources>
