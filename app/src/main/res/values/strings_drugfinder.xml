@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drug_finder_title">Pharmacies &amp; Directory</string>
+    <string name="drug_finder_draft_title">Local Entry Draft</string>
+    <string name="drug_finder_search_hint">Search substance or formulation</string>
+    <string name="drug_finder_sort_distance">Nearest</string>
+    <string name="drug_finder_sort_price">Lowest Reference Price</string>
+    <string name="drug_finder_placeholder_hint">Substance lookup, Haversine distance comparison, saved pharmacies, external navigation, and local directory import will be mounted here.</string>
+</resources>

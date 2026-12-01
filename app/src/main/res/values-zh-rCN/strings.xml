@@ -6,6 +6,7 @@
     <string name="nav_journal">日记</string>
     <string name="nav_drugs">物质</string>
     <string name="nav_safer">安全</string>
+    <string name="nav_medicine_box">药箱</string>
     <string name="nav_settings">设置</string>
 
     <!-- Disclaimer / Accept Conditions -->

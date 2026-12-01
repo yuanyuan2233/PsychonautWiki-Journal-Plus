@@ -37,6 +37,7 @@ import com.isaakhanimann.journal.RoutineDeepLinkRequest
 import com.isaakhanimann.journal.ui.main.navigation.graphs.ExperienceRoute
 import com.isaakhanimann.journal.ui.main.navigation.graphs.RoutineRecordsRoute
 import com.isaakhanimann.journal.ui.main.navigation.graphs.journalGraph
+import com.isaakhanimann.journal.ui.main.navigation.graphs.medicineBoxGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.saferGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.searchGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.settingsGraph
@@ -126,6 +127,7 @@ fun MainScreen(
                 journalGraph(navController)
                 statsGraph(navController)
                 searchGraph(navController)
+                medicineBoxGraph(navController)
                 saferGraph(navController)
                 settingsGraph(navController)
             }

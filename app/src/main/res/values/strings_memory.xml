@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_pending_section_title">Medication &amp; Refill Check</string>
+    <string name="memory_check_dialog_title">Verify Dose Memory</string>
+    <string name="memory_timeline_title">Memory State Timeline</string>
+    <string name="memory_discreet_notification_title">Hide medication names on lock screen</string>
+    <string name="memory_discreet_notification_desc">Show generic reminder text in system notifications until you open the app.</string>
+    <string name="memory_non_directive_disclaimer">For personal tracking reference only. Consult your clinician or pharmacist before adjusting any schedule.</string>
+</resources>

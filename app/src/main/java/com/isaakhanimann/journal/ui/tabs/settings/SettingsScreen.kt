@@ -92,6 +92,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.ui.VERSION_NAME
 import com.isaakhanimann.journal.ui.tabs.journal.experience.components.CardWithTitle
+import com.isaakhanimann.journal.ui.tabs.settings.datapack.DataPackSettingsSectionSlot
+import com.isaakhanimann.journal.ui.tabs.settings.safer.SaferSettingsCardSlot
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
 import com.isaakhanimann.journal.ui.utils.getStringOfPattern
 import kotlinx.coroutines.launch
@@ -130,6 +132,9 @@ fun SettingsScreen(
     navigateToCustomUnits: () -> Unit,
     navigateToDonate: () -> Unit,
     navigateToRoutineSchedules: () -> Unit = {},
+    navigateToSaferUse: () -> Unit = {},
+    navigateToDataPackManage: () -> Unit = {},
+    navigateToAnonymousOutbox: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LaunchedEffect(viewModel, context) {
@@ -148,6 +153,9 @@ fun SettingsScreen(
         navigateToCustomUnits = navigateToCustomUnits,
         navigateToDonate = navigateToDonate,
         navigateToRoutineSchedules = navigateToRoutineSchedules,
+        navigateToSaferUse = navigateToSaferUse,
+        navigateToDataPackManage = navigateToDataPackManage,
+        navigateToAnonymousOutbox = navigateToAnonymousOutbox,
         deleteEverything = viewModel::deleteEverything,
         importFile = viewModel::importFile,
         exportFile = viewModel::exportFile,
@@ -187,6 +195,9 @@ fun SettingsScreen(
     appLanguage: AppLanguage,
     saveAppLanguage: (AppLanguage) -> Unit,
     navigateToRoutineSchedules: () -> Unit = {},
+    navigateToSaferUse: () -> Unit = {},
+    navigateToDataPackManage: () -> Unit = {},
+    navigateToAnonymousOutbox: () -> Unit = {},
     updateCheckState: UpdateCheckUiState = UpdateCheckUiState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
@@ -365,6 +376,11 @@ fun SettingsScreen(
                     )
                 }
             }
+            SaferSettingsCardSlot(onNavigateToSaferUse = navigateToSaferUse)
+            DataPackSettingsSectionSlot(
+                onNavigateToDataPackManage = navigateToDataPackManage,
+                onNavigateToAnonymousOutbox = navigateToAnonymousOutbox
+            )
             CardWithTitle(title = stringResource(R.string.settings_section_app_data), innerPaddingHorizontal = 0.dp) {
                 var isShowingExportDialog by remember { mutableStateOf(false) }
                 SettingsButton(imageVector = Icons.Outlined.FileUpload, text = stringResource(R.string.settings_export_file)) {

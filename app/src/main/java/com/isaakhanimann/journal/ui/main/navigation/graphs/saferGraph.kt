@@ -60,6 +60,11 @@ fun NavGraphBuilder.saferGraph(navController: NavHostController) {
                 },
                 navigateToReagentTestingScreen = {
                     navController.navigate(ReagentTestingRoute)
+                },
+                navigateBack = if (navController.previousBackStackEntry != null) {
+                    { navController.popBackStack() }
+                } else {
+                    null
                 }
             )
         }

@@ -41,11 +41,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.isaakhanimann.journal.data.room.DatabaseOpenState
+import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.main.MainScreen
+import com.isaakhanimann.journal.ui.rescue.RescueEntry
 import com.isaakhanimann.journal.ui.tabs.settings.AppLanguage
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.theme.JournalTheme
@@ -79,6 +83,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var substanceRepository: SubstanceRepository
+
+    @Inject
+    lateinit var databaseOpenStateHolder: DatabaseOpenStateHolder
 
     private var routineDeepLinkState by mutableStateOf<RoutineDeepLinkRequest?>(null)
     private var isLanguageLoaded = false
@@ -137,10 +144,21 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        MainScreen(
-                            routineDeepLink = routineDeepLinkState,
-                            onConsumeRoutineDeepLink = { routineDeepLinkState = null }
-                        )
+                        when (val dbState = databaseOpenStateHolder.state.collectAsStateWithLifecycle().value) {
+                            DatabaseOpenState.Healthy -> {
+                                MainScreen(
+                                    routineDeepLink = routineDeepLinkState,
+                                    onConsumeRoutineDeepLink = { routineDeepLinkState = null }
+                                )
+                            }
+                            is DatabaseOpenState.Failed -> {
+                                RescueEntry(
+                                    reason = dbState.reason,
+                                    bakFilePath = dbState.bakFilePath,
+                                    onRetryOpen = { databaseOpenStateHolder.reportHealthy() }
+                                )
+                            }
+                        }
                     }
                 }
             }

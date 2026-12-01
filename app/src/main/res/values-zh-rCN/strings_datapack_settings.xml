@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_safer_section_title">安全与减害指南</string>
+    <string name="settings_safer_card_title">安全用药指南</string>
+    <string name="settings_datapack_section_title">数据包与纯离线设置</string>
+    <string name="settings_datapack_manage_title">数据包管理与本地导入</string>
+    <string name="settings_datapack_outbox_title">本地脱敏草稿箱</string>
+    <string name="settings_strict_offline_title">纯离线模式</string>
+    <string name="settings_region_profile_title">区域习惯预设</string>
+    <string name="settings_region_profile_auto">跟随系统地区</string>
+    <string name="settings_region_profile_cn">中国大陆（CN）</string>
+    <string name="settings_region_profile_global">国际通用（Global）</string>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rescue_title">数据库故障救援模式</string>
+    <string name="rescue_desc">本地数据库暂时无法安全打开，你可以导出原始快照文件进行备份自救，或尝试重新打开。</string>
+    <string name="rescue_retry_btn">重试打开数据库</string>
+    <string name="import_skip_report_title">备份导入兼容与跳过报告</string>
+    <string name="import_skip_report_ok">知道了</string>
+</resources>

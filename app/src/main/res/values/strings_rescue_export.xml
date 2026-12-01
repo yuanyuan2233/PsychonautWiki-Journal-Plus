@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rescue_title">Database Rescue Mode</string>
+    <string name="rescue_desc">The local database could not be opened safely. You can export a raw backup snapshot or retry opening.</string>
+    <string name="rescue_retry_btn">Retry Open Database</string>
+    <string name="import_skip_report_title">Import Compatibility Summary</string>
+    <string name="import_skip_report_ok">Understood</string>
+</resources>

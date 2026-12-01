@@ -6,6 +6,7 @@
     <string name="nav_journal">Journal</string>
     <string name="nav_drugs">Drugs</string>
     <string name="nav_safer">Safer</string>
+    <string name="nav_medicine_box">Medicine Box</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Disclaimer / Accept Conditions -->
