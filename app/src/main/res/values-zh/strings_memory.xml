@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 C 专属文案：服药记忆与核对（Stage 0 骨架） -->
+    <string name="memory_check_dialog_title">服药记忆核对</string>
+    <string name="memory_check_dialog_placeholder">服药记忆核对与盘点确认模块待接入。</string>
+    <string name="memory_timeline_placeholder">服药状态流转时间线。</string>
+    <string name="memory_action_close">关闭</string>
+</resources>

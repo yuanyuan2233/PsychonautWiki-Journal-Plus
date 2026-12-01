@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 B 专属文案：药箱与库存管理（Stage 0 骨架） -->
+    <string name="medicinebox_title">Medicine Box</string>
+    <string name="medicinebox_inbound_title">Add Medication Batch</string>
+    <string name="medicinebox_batch_detail_title">Batch Details</string>
+    <string name="medicinebox_policy_title">Replenishment Policy</string>
+    <string name="medicinebox_stub_placeholder">Medicine box inventory module is ready for integration.</string>
+</resources>

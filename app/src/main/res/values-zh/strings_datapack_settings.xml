@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 F 专属文案：设置页安全指南入口与云端数据包管理（Stage 0 骨架） -->
+    <string name="settings_safer_card_title">安全指南</string>
+    <string name="settings_safer_card_subtitle">减害信息、剂量分级与试剂检测参考</string>
+    <string name="settings_datapack_section_title">离线与数据包</string>
+    <string name="settings_datapack_manage_title">云端数据包管理</string>
+    <string name="settings_anonymous_outbox_title">匿名草稿箱</string>
+    <string name="settings_datapack_stub_placeholder">云端数据包管理模块待接入。</string>
+    <string name="settings_outbox_stub_placeholder">匿名上报草稿箱模块待接入。</string>
+</resources>

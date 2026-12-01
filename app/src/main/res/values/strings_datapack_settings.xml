@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 F 专属文案：设置页安全指南入口与云端数据包管理（Stage 0 骨架） -->
+    <string name="settings_safer_card_title">Safer Use Guide</string>
+    <string name="settings_safer_card_subtitle">Harm reduction, dosage classification and reagent testing</string>
+    <string name="settings_datapack_section_title">Offline &amp; Data Packs</string>
+    <string name="settings_datapack_manage_title">Data Pack Management</string>
+    <string name="settings_anonymous_outbox_title">Anonymous Draft Outbox</string>
+    <string name="settings_datapack_stub_placeholder">Cloud data pack management is ready for integration.</string>
+    <string name="settings_outbox_stub_placeholder">Anonymous contribution outbox is ready for integration.</string>
+</resources>

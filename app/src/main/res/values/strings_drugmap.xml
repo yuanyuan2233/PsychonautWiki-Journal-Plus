@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 D 专属文案：药物地图与匿名药房上报（Stage 0 骨架） -->
+    <string name="drugmap_title">Drug Map</string>
+    <string name="drugmap_contribution_title">Anonymous Supply Report</string>
+    <string name="drugmap_stub_placeholder">Drug map module is ready for integration.</string>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 分支 E 专属文案：数据库救援与导出 v2（Stage 0 骨架） -->
+    <string name="rescue_title">数据库故障救援</string>
+    <string name="rescue_retry_action">重试打开</string>
+    <string name="import_skip_report_title">导入降级跳过报告</string>
+    <string name="import_skip_report_ok">知道了</string>
+</resources>
