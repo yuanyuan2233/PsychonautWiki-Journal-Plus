@@ -1,0 +1,97 @@
+package com.isaakhanimann.journal.data.coordinator
+
+import com.isaakhanimann.journal.data.room.v2.BatchCodeType
+import com.isaakhanimann.journal.data.room.v2.ExpirySource
+import com.isaakhanimann.journal.data.room.v2.UserProfile
+import java.time.Instant
+
+data class InboundBatchRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val groupKey: String,
+    val formulationId: String? = null,
+    val variantId: String? = null,
+    val legacyName: String? = null,
+    val originType: String = "UNKNOWN",
+    val snapshotJson: String? = null,
+    val codeType: BatchCodeType = BatchCodeType.OCR_BOX,
+    val traceCode: String? = null,
+    val lotNumber: String? = null,
+    val expiryEpochDay: Long? = null,
+    val expirySource: ExpirySource = ExpirySource.MANUAL,
+    val initialQty: Double,
+    val qtyUnit: String,
+    val strengthPerUnit: Double? = null,
+    val strengthUnit: String? = null,
+    val pharmacyId: String? = null,
+    val pharmacyName: String? = null,
+    val note: String? = null
+)
+
+data class ConfirmDoseRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val scheduleId: Int,
+    val formulationId: String? = null,
+    val legacySubstanceName: String,
+    val doseUnitsToDeduct: Double? = null,
+    val actionTime: Instant = Instant.now(),
+    val note: String? = null
+)
+
+data class LateTakeDoseRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val scheduleId: Int,
+    val formulationId: String? = null,
+    val legacySubstanceName: String,
+    val doseUnitsToDeduct: Double? = null,
+    val actionTime: Instant = Instant.now(),
+    val acknowledgedReferenceWarning: Boolean = false,
+    val note: String? = null
+)
+
+data class RevertDoseRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val reason: String? = null,
+    val actionTime: Instant = Instant.now()
+)
+
+data class AdjustBatchRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val batchId: Long,
+    val targetCurrentQty: Double,
+    val reason: String? = null,
+    val actionTime: Instant = Instant.now()
+)
+
+data class DiscardBatchRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val batchId: Long,
+    val reason: String? = null,
+    val actionTime: Instant = Instant.now()
+)
+
+sealed interface CoordinatorActionResult {
+    data class Success(
+        val affectedRecordId: Long? = null,
+        val summary: String? = null
+    ) : CoordinatorActionResult
+
+    data class Rejected(val reason: String) : CoordinatorActionResult
+}
+
+/**
+ * 跨领域原子事务协调器契约：
+ * - 统一协调 Ingestion / RoutineOccurrence / MemoryStateTransition / InventoryBatch / InventoryTransaction；
+ * - 严格遵守 RoutineSchedulerManager.runWithSyncLock 不可重入约束（锁内严禁重入调用其公开重调度入口）；
+ * - FEFO 扣减必须自动跳过已过期或已归档药盒并支持跨盒扣减与 REVERT 完整冲销。
+ */
+interface MedicationActionCoordinator {
+    suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult
+    suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult
+    suspend fun confirmLateTakeDose(request: LateTakeDoseRequest): CoordinatorActionResult
+    suspend fun revertConfirmedDose(request: RevertDoseRequest): CoordinatorActionResult
+    suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult
+    suspend fun discardExpiredBatch(request: DiscardBatchRequest): CoordinatorActionResult
+}
