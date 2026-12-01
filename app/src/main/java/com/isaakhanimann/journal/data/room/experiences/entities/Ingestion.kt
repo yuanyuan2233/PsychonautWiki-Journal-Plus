@@ -52,7 +52,9 @@ import java.time.Instant
         Index(value = ["customUnitId"]),
         Index(value = ["routineScheduleId"]),
         Index(value = ["substanceName", "time"]),
-        Index(value = ["time"])
+        Index(value = ["time"]),
+        Index(value = ["profileId"]),
+        Index(value = ["conceptId"])
     ]
 )
 data class Ingestion(
@@ -75,5 +77,10 @@ data class Ingestion(
     @ColumnInfo(defaultValue = "1")
     var isConfirmed: Boolean = true,
     var routineScheduleId: Int? = null,
-    var scheduledEpochMillis: Long? = null
+    var scheduledEpochMillis: Long? = null,
+    @ColumnInfo(defaultValue = "'self'")
+    val profileId: String = "self",
+    val conceptId: String? = null,
+    val variantId: String? = null,
+    val inventoryDeductedUnits: Double? = null
 )

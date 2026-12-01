@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.room.experiences.entities
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -17,7 +18,9 @@ import java.time.Instant
         )
     ],
     indices = [
-        Index(value = ["customUnitId"])
+        Index(value = ["customUnitId"]),
+        Index(value = ["profileId"]),
+        Index(value = ["conceptId"])
     ]
 )
 data class MedicationSchedule(
@@ -43,7 +46,12 @@ data class MedicationSchedule(
     val customHalfLifeHours: Double? = null,
     val note: String? = null,
     val createdAt: Instant = Instant.now(),
-    val updatedAt: Instant = Instant.now()
+    val updatedAt: Instant = Instant.now(),
+    @ColumnInfo(defaultValue = "'self'")
+    val profileId: String = "self",
+    val conceptId: String? = null,
+    val preferredVariantId: String? = null,
+    val reminderMutedUntilEpochMillis: Long? = null
 ) {
     fun decodedSlots(): List<ScheduleTimeSlot> = ScheduleSlotCodec.decodeSlots(timeSlotsJson)
 
