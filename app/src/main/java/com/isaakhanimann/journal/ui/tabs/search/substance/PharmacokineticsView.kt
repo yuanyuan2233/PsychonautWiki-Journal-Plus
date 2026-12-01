@@ -1001,6 +1001,11 @@ private fun DualTrackPkChartSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            PkModelMethodologyNotice(
+                methodologies = setOf(sim.modelMethodology),
+                isZh = isZh
+            )
         }
     }
 }

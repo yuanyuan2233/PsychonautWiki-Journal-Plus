@@ -37,7 +37,8 @@ enum class ClinicalPkRole {
     PRODRUG,
     EXTENDED_RELEASE,
     DEPOT_FLIP_FLOP,
-    IRREVERSIBLE_INHIBITOR
+    IRREVERSIBLE_INHIBITOR,
+    ZERO_ORDER
 }
 
 /**
@@ -140,6 +141,11 @@ data class ActiveMetaboliteDto(
     val halfLifeHours: Double,
     val tmaxHours: Double? = null,
     val exposureRatio: Double = 1.0,
+    /**
+     * 临床房室口径（新增药物）专用的独立药理效价权重（与 formationFraction 严格解耦）。
+     * 为 null 时在临床口径回退为 exposureRatio，保证既有调用方零破坏兼容。
+     */
+    val potencyWeight: Double? = null,
     val pharmacologicalRole: MetaboliteRole = MetaboliteRole.ACTIVE_METABOLITE
 )
 

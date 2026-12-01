@@ -94,7 +94,7 @@ CREATE TABLE IF NOT EXISTS clinical_formulation (
     food_effect TEXT NOT NULL DEFAULT 'UNKNOWN'
         CHECK (food_effect IN ('NONE', 'TAKE_WITH_FOOD', 'EMPTY_STOMACH', 'HIGH_FAT_INCREASES', 'UNKNOWN')),
     pk_role TEXT NOT NULL DEFAULT 'STANDARD'
-        CHECK (pk_role IN ('STANDARD', 'PRODRUG', 'EXTENDED_RELEASE', 'DEPOT_FLIP_FLOP', 'IRREVERSIBLE_INHIBITOR')),
+        CHECK (pk_role IN ('STANDARD', 'PRODRUG', 'EXTENDED_RELEASE', 'DEPOT_FLIP_FLOP', 'IRREVERSIBLE_INHIBITOR', 'ZERO_ORDER')),
 
     -- 临床安全边界（供记忆状态机与复方 24h 累计守卫使用，均为非指令性参考）
     max_single_dose_mg REAL,

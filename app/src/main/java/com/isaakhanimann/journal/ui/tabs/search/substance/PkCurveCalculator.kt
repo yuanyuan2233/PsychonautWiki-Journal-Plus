@@ -4,6 +4,7 @@
 
 package com.isaakhanimann.journal.ui.tabs.search.substance
 
+import com.isaakhanimann.journal.data.pharma.engine.PkModelMethodology
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import com.isaakhanimann.journal.data.substances.EnzymaticDdiFinding
@@ -34,6 +35,7 @@ data class PkSimulationResult(
     val dosingIntervalHours: Double?,
     val steadyStateHoursEstimate: Double?,
     val series: List<PkCurveSeries>,
+    val modelMethodology: PkModelMethodology = PkModelMethodology.LEGACY_EQUIVALENT_V1,
 )
 
 data class PkPoint(
@@ -94,6 +96,7 @@ data class SubstanceLivePkProfile(
     val peakActiveEquivalentMg: Double? = null,
     val unadjustedTotalActivePoints: List<PkPoint> = emptyList(),
     val ddiFindings: List<EnzymaticDdiFinding> = emptyList(),
+    val modelMethodology: PkModelMethodology = PkModelMethodology.LEGACY_EQUIVALENT_V1,
 )
 
 data class ExperienceLivePkSimulation(
