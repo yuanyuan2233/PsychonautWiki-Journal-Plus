@@ -136,4 +136,70 @@ class JournalExportCompatibilityTest {
             decoded.routineOccurrences.first().status
         )
     }
+
+    @Test
+    fun exportV2DefaultsToVersion2RejectsFutureMinReaderAndSanitizesSensitiveFields() {
+        val t0 = Instant.ofEpochMilli(1_760_000_000_000L)
+        val v2Export = JournalExport(
+            experiences = listOf(
+                ExperienceSerializable(
+                    title = "Sensitive Check",
+                    text = "note",
+                    creationDate = t0,
+                    sortDate = t0,
+                    location = LocationSerializable("Home", latitude = 31.2304, longitude = 121.4737)
+                )
+            ),
+            inventoryBatches = listOf(
+                InventoryBatchSerializable(
+                    uid = "batch-1",
+                    groupKey = "frm:apap",
+                    traceCode = "81234567890123456789",
+                    initialQty = 20.0,
+                    currentQty = 18.0,
+                    qtyUnit = "片",
+                    pharmacyId = "sh_demo_01",
+                    pharmacyName = "样例药房"
+                )
+            ),
+            memoryStateTransitions = listOf(
+                MemoryStateTransitionSerializable(
+                    uid = "tr-1",
+                    scheduleId = 1,
+                    occurrenceId = 1,
+                    toState = "TAKEN_CONFIRMED",
+                    eventType = "CONFIRM",
+                    triggerSource = "USER",
+                    warningSnapshotJson = """{"alert":"high_risk"}"""
+                )
+            ),
+            savedPharmacies = listOf(
+                SavedPharmacySerializable(
+                    uid = "ph-1",
+                    pharmacyId = "sh_demo_01",
+                    cityCode = "cn-shanghai",
+                    name = "样例医保药房",
+                    address = "上海市静安区",
+                    lat = 31.23,
+                    lng = 121.47,
+                    isMedInsurance = true
+                )
+            )
+        )
+
+        val encoded = Json.encodeToString(v2Export)
+        assertTrue("导出 JSON 应显式包含 exportVersion=2", encoded.contains("\"exportVersion\":2"))
+        assertTrue("导出 JSON 应显式包含 minReaderVersion=2", encoded.contains("\"minReaderVersion\":2"))
+        assertTrue(v2Export.isReadableByCurrentVersion())
+
+        val futureExport = json.decodeFromString<JournalExport>("""{"exportVersion":3,"minReaderVersion":3,"experiences":[]}""")
+        assertFalse("高于当前支持上限的 minReaderVersion 应被拒绝", futureExport.isReadableByCurrentVersion())
+
+        val sanitized = v2Export.sanitizedForSharing()
+        assertTrue("脱敏副本应移除收藏药房", sanitized.savedPharmacies.isEmpty())
+        assertNull("脱敏副本应清除追溯码", sanitized.inventoryBatches.first().traceCode)
+        assertNull("脱敏副本应清除临床告警快照", sanitized.memoryStateTransitions.first().warningSnapshotJson)
+        assertNull("脱敏副本应清除精确纬度", sanitized.experiences.first().location?.latitude)
+        assertNull("脱敏副本应清除精确经度", sanitized.experiences.first().location?.longitude)
+    }
 }
