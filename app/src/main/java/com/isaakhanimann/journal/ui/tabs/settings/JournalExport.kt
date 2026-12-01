@@ -33,6 +33,8 @@ import java.time.Instant
 
 @Serializable
 data class JournalExport(
+    val exportVersion: Int = 1,
+    val minReaderVersion: Int = 1,
     val experiences: List<ExperienceSerializable> = emptyList(),
     val substanceCompanions: List<SubstanceCompanion> = emptyList(),
     val customSubstances: List<CustomSubstance> = emptyList(),
@@ -40,7 +42,13 @@ data class JournalExport(
     val toleranceCustomizations: List<ToleranceCustomizationExport> = emptyList(),
     val medicationSchedules: List<MedicationScheduleSerializable> = emptyList(),
     val routineOccurrences: List<RoutineOccurrenceSerializable> = emptyList(),
-    val pkCustomizations: List<PkCustomizationExport> = emptyList()
+    val pkCustomizations: List<PkCustomizationExport> = emptyList(),
+    val userProfiles: List<UserProfileSerializable> = emptyList(),
+    val inventoryBatches: List<InventoryBatchSerializable> = emptyList(),
+    val inventoryTransactions: List<InventoryTransactionSerializable> = emptyList(),
+    val replenishmentPolicies: List<ReplenishmentPolicySerializable> = emptyList(),
+    val memoryStateTransitions: List<MemoryStateTransitionSerializable> = emptyList(),
+    val savedPharmacies: List<SavedPharmacySerializable> = emptyList()
 ) {
     fun isEmpty(): Boolean {
         return experiences.isEmpty() &&
@@ -50,7 +58,13 @@ data class JournalExport(
             toleranceCustomizations.isEmpty() &&
             medicationSchedules.isEmpty() &&
             routineOccurrences.isEmpty() &&
-            pkCustomizations.isEmpty()
+            pkCustomizations.isEmpty() &&
+            userProfiles.isEmpty() &&
+            inventoryBatches.isEmpty() &&
+            inventoryTransactions.isEmpty() &&
+            replenishmentPolicies.isEmpty() &&
+            memoryStateTransitions.isEmpty() &&
+            savedPharmacies.isEmpty()
     }
 }
 
@@ -127,7 +141,12 @@ data class IngestionSerializable(
     var customUnitId: Int? = null,
     var isConfirmed: Boolean = true,
     var routineScheduleId: Int? = null,
-    var scheduledEpochMillis: Long? = null
+    var scheduledEpochMillis: Long? = null,
+    val exportId: Int? = null,
+    val profileId: String = "self",
+    val formulationId: String? = null,
+    val variantId: String? = null,
+    val snapshotJson: String? = null
 )
 
 @Serializable
@@ -153,17 +172,142 @@ data class MedicationScheduleSerializable(
     val customHalfLifeHours: Double? = null,
     val note: String? = null,
     @Serializable(with = InstantSerializer::class) val createdAt: Instant = Instant.now(),
-    @Serializable(with = InstantSerializer::class) val updatedAt: Instant = Instant.now()
+    @Serializable(with = InstantSerializer::class) val updatedAt: Instant = Instant.now(),
+    val profileId: String = "self",
+    val formulationId: String? = null,
+    val variantId: String? = null,
+    val timeAnchorMode: String = "LOCAL_WALL_CLOCK"
 )
 
 @Serializable
 data class RoutineOccurrenceSerializable(
+    val id: Int = 0,
     val scheduleId: Int,
     val slotId: String,
     val scheduledEpochMillis: Long,
     val status: RoutineOccurrenceStatus,
     val ingestionId: Int? = null,
-    @Serializable(with = InstantSerializer::class) val handledAt: Instant = Instant.now()
+    @Serializable(with = InstantSerializer::class) val handledAt: Instant = Instant.now(),
+    val memoryState: String = "DUE",
+    val snoozeUntil: Long? = null,
+    val alarmDeliveredAt: Long? = null,
+    val graceWindowEnd: Long? = null,
+    val reminderMuted: Boolean = false,
+    val stateVersion: Int = 0
+)
+
+@Serializable
+data class UserProfileSerializable(
+    val id: String,
+    val displayName: String,
+    val avatarColor: String? = null,
+    val isDefault: Boolean = false,
+    val isArchived: Boolean = false,
+    val createdAt: Long = 0L,
+    val metaJson: String? = null
+)
+
+@Serializable
+data class InventoryBatchSerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val profileId: String = "self",
+    val groupKey: String,
+    val formulationId: String? = null,
+    val variantId: String? = null,
+    val legacyName: String? = null,
+    val originType: String = "UNKNOWN",
+    val snapshotJson: String? = null,
+    val codeType: String = "OCR_BOX",
+    val traceCode: String? = null,
+    val lotNumber: String? = null,
+    val expiryEpochDay: Long? = null,
+    val expirySource: String = "MANUAL",
+    val traceSyncState: String = "NOT_NEEDED",
+    val initialQty: Double,
+    val currentQty: Double,
+    val qtyUnit: String,
+    val strengthPerUnit: Double? = null,
+    val strengthUnit: String? = null,
+    val pharmacyId: String? = null,
+    val pharmacyName: String? = null,
+    val isArchived: Boolean = false,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val metaJson: String? = null
+)
+
+@Serializable
+data class InventoryTransactionSerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val profileId: String = "self",
+    val batchId: Long,
+    val ingestionId: Int? = null,
+    val txType: String,
+    val deltaQty: Double,
+    val balanceAfter: Double,
+    val reasonCode: String? = null,
+    val note: String? = null,
+    val createdAt: Long = 0L,
+    val metaJson: String? = null
+)
+
+@Serializable
+data class ReplenishmentPolicySerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val profileId: String = "self",
+    val targetScope: String = "GROUP",
+    val targetKey: String,
+    val baselineMode: String = "ACTIVE_BATCHES_INITIAL",
+    val targetQty: Double? = null,
+    val lowPercent: Double = 20.0,
+    val lowDays: Int = 7,
+    val lookbackDays: Int = 30,
+    val lowAbsQty: Double? = null,
+    val expiryWarnDays: Int = 30,
+    val notifyEnabled: Boolean = true,
+    val mutedUntil: Long? = null,
+    val updatedAt: Long = 0L,
+    val metaJson: String? = null
+)
+
+@Serializable
+data class MemoryStateTransitionSerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val profileId: String = "self",
+    val scheduleId: Int,
+    val occurrenceId: Int,
+    val ingestionId: Int? = null,
+    val inventoryTxId: Long? = null,
+    val fromState: String? = null,
+    val toState: String,
+    val eventType: String,
+    val triggerSource: String,
+    val warningSnapshotJson: String? = null,
+    val createdAt: Long = 0L,
+    val isArchived: Boolean = false,
+    val metaJson: String? = null
+)
+
+@Serializable
+data class SavedPharmacySerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val pharmacyId: String,
+    val cityCode: String,
+    val name: String,
+    val address: String,
+    val lat: Double,
+    val lng: Double,
+    val coordCrs: String = "WGS84",
+    val isMedInsurance: Boolean = false,
+    val note: String? = null,
+    val lastPurchasedAt: Long? = null,
+    val createdAt: Long = 0L,
+    val metaJson: String? = null
 )
 
 @Serializable

@@ -23,6 +23,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.isaakhanimann.journal.data.room.v2.UserProfile
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import java.time.Instant
 
@@ -52,7 +53,9 @@ import java.time.Instant
         Index(value = ["customUnitId"]),
         Index(value = ["routineScheduleId"]),
         Index(value = ["substanceName", "time"]),
-        Index(value = ["time"])
+        Index(value = ["time"]),
+        Index(value = ["profileId", "time"]),
+        Index(value = ["formulationId", "time"])
     ]
 )
 data class Ingestion(
@@ -75,5 +78,10 @@ data class Ingestion(
     @ColumnInfo(defaultValue = "1")
     var isConfirmed: Boolean = true,
     var routineScheduleId: Int? = null,
-    var scheduledEpochMillis: Long? = null
+    var scheduledEpochMillis: Long? = null,
+    @ColumnInfo(defaultValue = "'self'")
+    var profileId: String = UserProfile.DEFAULT_ID,
+    var formulationId: String? = null,
+    var variantId: String? = null,
+    var snapshotJson: String? = null
 )
