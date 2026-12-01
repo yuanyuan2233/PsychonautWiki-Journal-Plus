@@ -124,7 +124,9 @@ data class ActiveMoietyDto(
     val defaultWashoutHours: Double? = null,
     val pregnancyLactationWarningZh: String? = null,
     val hepaticRenalWarningZh: String? = null,
-    val contraindicationSummaryZh: String? = null
+    val contraindicationSummaryZh: String? = null,
+    val deprecatedAt: Long? = null,
+    val replacedById: String? = null
 )
 
 /**
@@ -180,7 +182,9 @@ data class ClinicalFormulationDto(
     val maxSingleDoseMg: Double? = null,
     val maxDailyDoseMg: Double? = null,
     val minIntervalHours: Double? = null,
-    val riskBannerZh: String? = null
+    val riskBannerZh: String? = null,
+    val deprecatedAt: Long? = null,
+    val replacedById: String? = null
 )
 
 /**
@@ -213,7 +217,9 @@ data class ManufacturedProductVariantDto(
     val quantityUnitZh: String,
     val unitsPerPack: Double? = null,
     val strengthPerUnit: Double? = null,
-    val strengthUnit: String? = null
+    val strengthUnit: String? = null,
+    val deprecatedAt: Long? = null,
+    val replacedById: String? = null
 )
 
 /**

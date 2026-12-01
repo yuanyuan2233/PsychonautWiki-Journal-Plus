@@ -26,9 +26,16 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
+import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
+import com.isaakhanimann.journal.data.room.v2.InventoryDao
+import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
+import com.isaakhanimann.journal.data.room.v2.SavedPharmacyDao
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -52,13 +59,48 @@ object AppModule {
 
     @Singleton
     @Provides
+    fun provideUserProfileDao(appDatabase: AppDatabase): UserProfileDao =
+        appDatabase.userProfileDao()
+
+    @Singleton
+    @Provides
+    fun provideInventoryDao(appDatabase: AppDatabase): InventoryDao =
+        appDatabase.inventoryDao()
+
+    @Singleton
+    @Provides
+    fun provideMemoryTransitionDao(appDatabase: AppDatabase): MemoryTransitionDao =
+        appDatabase.memoryTransitionDao()
+
+    @Singleton
+    @Provides
+    fun provideSavedPharmacyDao(appDatabase: AppDatabase): SavedPharmacyDao =
+        appDatabase.savedPharmacyDao()
+
+    @Singleton
+    @Provides
+    fun provideAnonymousContributionOutboxDao(appDatabase: AppDatabase): AnonymousContributionOutboxDao =
+        appDatabase.anonymousContributionOutboxDao()
+
+    @Singleton
+    @Provides
     fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase =
         Room.databaseBuilder(
             context,
             AppDatabase::class.java,
             "experiences_db"
         )
-            .addMigrations(AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11)
+            .addMigrations(
+                AppDatabase.MIGRATION_9_10,
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
+            )
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    super.onOpen(db)
+                    db.execSQL(AppDatabase.SEED_DEFAULT_PROFILE_SQL)
+                }
+            })
             .build()
 
     @Singleton

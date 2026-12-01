@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS active_moiety (
     default_washout_hours REAL,
     pregnancy_lactation_warning_zh TEXT,
     hepatic_renal_warning_zh TEXT,
-    contraindication_summary_zh TEXT
+    contraindication_summary_zh TEXT,
+    deprecated_at INTEGER,
+    replaced_by_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_am_atc
@@ -57,6 +59,7 @@ CREATE TABLE IF NOT EXISTS active_metabolite (
     half_life_hours REAL NOT NULL,
     tmax_hours REAL,
     exposure_ratio REAL NOT NULL DEFAULT 1.0,
+    potency_weight REAL,
     pharmacological_role TEXT NOT NULL DEFAULT 'ACTIVE_METABOLITE'
         CHECK (pharmacological_role IN ('ACTIVE_METABOLITE', 'PRODRUG_ACTIVE', 'TOXIC_METABOLITE')),
     FOREIGN KEY (parent_moiety_id) REFERENCES active_moiety(moiety_id) ON DELETE CASCADE
@@ -101,7 +104,9 @@ CREATE TABLE IF NOT EXISTS clinical_formulation (
     max_daily_dose_mg REAL,
     min_interval_hours REAL,
 
-    risk_banner_zh TEXT
+    risk_banner_zh TEXT,
+    deprecated_at INTEGER,
+    replaced_by_id TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_cf_generic_zh
@@ -141,6 +146,8 @@ CREATE TABLE IF NOT EXISTS manufactured_product_variant (
     units_per_pack REAL,
     strength_per_unit REAL,
     strength_unit TEXT,
+    deprecated_at INTEGER,
+    replaced_by_id TEXT,
     FOREIGN KEY (formulation_id) REFERENCES clinical_formulation(formulation_id) ON DELETE CASCADE
 );
 

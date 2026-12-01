@@ -26,6 +26,10 @@ android {
         schemaDirectory("$projectDir/schemas")
     }
 
+    sourceSets {
+        getByName("androidTest").assets.srcDirs("$projectDir/schemas")
+    }
+
     signingConfigs {
         create("release") {
             fun resolveSigningParam(name: String): String? =
@@ -87,6 +91,7 @@ android {
             "Substances.original.json",
             "substances_zh_dict.json"
         )
+        noCompress += listOf("gz", "db", "sig")
     }
 
     compileOptions {
@@ -132,6 +137,8 @@ dependencies {
     annotationProcessor(libs.androidx.room.compiler)
     kapt(libs.androidx.room.compiler)
     implementation(libs.androidx.room.ktx)
+    androidTestImplementation(libs.androidx.room.testing)
+    implementation(libs.tink.android)
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

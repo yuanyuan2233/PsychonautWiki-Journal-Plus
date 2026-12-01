@@ -1,9 +1,12 @@
 package com.isaakhanimann.journal.data.room.experiences.entities
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
+import com.isaakhanimann.journal.data.room.v2.UserProfile
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import java.time.Instant
 
@@ -17,7 +20,8 @@ import java.time.Instant
         )
     ],
     indices = [
-        Index(value = ["customUnitId"])
+        Index(value = ["customUnitId"]),
+        Index(value = ["profileId", "isEnabled"])
     ]
 )
 data class MedicationSchedule(
@@ -43,7 +47,13 @@ data class MedicationSchedule(
     val customHalfLifeHours: Double? = null,
     val note: String? = null,
     val createdAt: Instant = Instant.now(),
-    val updatedAt: Instant = Instant.now()
+    val updatedAt: Instant = Instant.now(),
+    @ColumnInfo(defaultValue = "'self'")
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val formulationId: String? = null,
+    val variantId: String? = null,
+    @ColumnInfo(defaultValue = "'LOCAL_WALL_CLOCK'")
+    val timeAnchorMode: TimeAnchorMode = TimeAnchorMode.LOCAL_WALL_CLOCK
 ) {
     fun decodedSlots(): List<ScheduleTimeSlot> = ScheduleSlotCodec.decodeSlots(timeSlotsJson)
 

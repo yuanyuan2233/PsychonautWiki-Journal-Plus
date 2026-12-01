@@ -37,10 +37,22 @@ import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenc
 import com.isaakhanimann.journal.data.room.experiences.entities.ShulginRating
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.room.experiences.entities.TimedNote
+import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutbox
+import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
+import com.isaakhanimann.journal.data.room.v2.InventoryBatch
+import com.isaakhanimann.journal.data.room.v2.InventoryDao
+import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
+import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
+import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
+import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
+import com.isaakhanimann.journal.data.room.v2.SavedPharmacy
+import com.isaakhanimann.journal.data.room.v2.SavedPharmacyDao
+import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 
 @TypeConverters(InstantConverter::class, ColorConverter::class, RoutineTypeConverters::class)
 @Database(
-    version = 11,
+    version = 12,
     entities = [
         Experience::class,
         Ingestion::class,
@@ -50,7 +62,14 @@ import com.isaakhanimann.journal.data.room.experiences.entities.TimedNote
         TimedNote::class,
         CustomUnit::class,
         MedicationSchedule::class,
-        RoutineOccurrence::class
+        RoutineOccurrence::class,
+        UserProfile::class,
+        InventoryBatch::class,
+        InventoryTransaction::class,
+        InventoryReplenishmentPolicy::class,
+        MemoryStateTransition::class,
+        SavedPharmacy::class,
+        AnonymousContributionOutbox::class
     ],
     autoMigrations = [
         AutoMigration (from = 1, to = 2),
@@ -66,6 +85,11 @@ import com.isaakhanimann.journal.data.room.experiences.entities.TimedNote
 abstract class AppDatabase : RoomDatabase() {
     abstract fun experienceDao(): ExperienceDao
     abstract fun routineDao(): RoutineDao
+    abstract fun userProfileDao(): UserProfileDao
+    abstract fun inventoryDao(): InventoryDao
+    abstract fun memoryTransitionDao(): MemoryTransitionDao
+    abstract fun savedPharmacyDao(): SavedPharmacyDao
+    abstract fun anonymousContributionOutboxDao(): AnonymousContributionOutboxDao
 
     companion object {
         val MIGRATION_9_10 = object : Migration(9, 10) {
@@ -191,6 +215,259 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `onsetHours` REAL")
                 db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `peakHours` REAL")
                 db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `totalDurationHours` REAL")
+            }
+        }
+
+        const val SEED_DEFAULT_PROFILE_SQL =
+            "INSERT OR IGNORE INTO `UserProfile` " +
+                "(`id`, `displayName`, `avatarColor`, `isDefault`, `isArchived`, `createdAt`, `metaJson`) " +
+                "VALUES ('self', '本人', NULL, 1, 0, 0, NULL)"
+
+        /**
+         * v11 -> v12 纯追加、零表重建迁移（全程纯 SQL 字面量，严禁引用 App 枚举或 DAO）。
+         */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // 1. 新增 7 张独立表与索引
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `UserProfile` (" +
+                        "`id` TEXT NOT NULL, " +
+                        "`displayName` TEXT NOT NULL, " +
+                        "`avatarColor` TEXT, " +
+                        "`isDefault` INTEGER NOT NULL DEFAULT 0, " +
+                        "`isArchived` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`metaJson` TEXT, " +
+                        "PRIMARY KEY(`id`))"
+                )
+                db.execSQL(SEED_DEFAULT_PROFILE_SQL)
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `InventoryBatch` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`profileId` TEXT NOT NULL DEFAULT 'self', " +
+                        "`groupKey` TEXT NOT NULL, " +
+                        "`formulationId` TEXT, " +
+                        "`variantId` TEXT, " +
+                        "`legacyName` TEXT, " +
+                        "`originType` TEXT NOT NULL DEFAULT 'UNKNOWN', " +
+                        "`snapshotJson` TEXT, " +
+                        "`codeType` TEXT NOT NULL DEFAULT 'OCR_BOX', " +
+                        "`traceCode` TEXT, " +
+                        "`lotNumber` TEXT, " +
+                        "`expiryEpochDay` INTEGER, " +
+                        "`expirySource` TEXT NOT NULL DEFAULT 'MANUAL', " +
+                        "`traceSyncState` TEXT NOT NULL DEFAULT 'NOT_NEEDED', " +
+                        "`initialQty` REAL NOT NULL, " +
+                        "`currentQty` REAL NOT NULL, " +
+                        "`qtyUnit` TEXT NOT NULL, " +
+                        "`strengthPerUnit` REAL, " +
+                        "`strengthUnit` TEXT, " +
+                        "`pharmacyId` TEXT, " +
+                        "`pharmacyName` TEXT, " +
+                        "`isArchived` INTEGER NOT NULL DEFAULT 0, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "`metaJson` TEXT)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_InventoryBatch_uid` ON `InventoryBatch` (`uid`)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryBatch_profileId_isArchived_groupKey` " +
+                        "ON `InventoryBatch` (`profileId`, `isArchived`, `groupKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryBatch_profileId_formulationId_isArchived_expiryEpochDay` " +
+                        "ON `InventoryBatch` (`profileId`, `formulationId`, `isArchived`, `expiryEpochDay`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryBatch_profileId_codeType_traceCode` " +
+                        "ON `InventoryBatch` (`profileId`, `codeType`, `traceCode`)"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `InventoryTransaction` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`profileId` TEXT NOT NULL DEFAULT 'self', " +
+                        "`batchId` INTEGER NOT NULL, " +
+                        "`ingestionId` INTEGER, " +
+                        "`txType` TEXT NOT NULL, " +
+                        "`deltaQty` REAL NOT NULL, " +
+                        "`balanceAfter` REAL NOT NULL, " +
+                        "`reasonCode` TEXT, " +
+                        "`note` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`metaJson` TEXT, " +
+                        "FOREIGN KEY(`batchId`) REFERENCES `InventoryBatch`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`ingestionId`) REFERENCES `Ingestion`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_InventoryTransaction_uid` ON `InventoryTransaction` (`uid`)")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryTransaction_batchId_createdAt` " +
+                        "ON `InventoryTransaction` (`batchId`, `createdAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryTransaction_ingestionId` " +
+                        "ON `InventoryTransaction` (`ingestionId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_InventoryTransaction_profileId_createdAt` " +
+                        "ON `InventoryTransaction` (`profileId`, `createdAt`)"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `InventoryReplenishmentPolicy` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`profileId` TEXT NOT NULL DEFAULT 'self', " +
+                        "`targetScope` TEXT NOT NULL DEFAULT 'GROUP', " +
+                        "`targetKey` TEXT NOT NULL, " +
+                        "`baselineMode` TEXT NOT NULL DEFAULT 'ACTIVE_BATCHES_INITIAL', " +
+                        "`targetQty` REAL, " +
+                        "`lowPercent` REAL NOT NULL DEFAULT 20.0, " +
+                        "`lowDays` INTEGER NOT NULL DEFAULT 7, " +
+                        "`lookbackDays` INTEGER NOT NULL DEFAULT 30, " +
+                        "`lowAbsQty` REAL, " +
+                        "`expiryWarnDays` INTEGER NOT NULL DEFAULT 30, " +
+                        "`notifyEnabled` INTEGER NOT NULL DEFAULT 1, " +
+                        "`mutedUntil` INTEGER, " +
+                        "`updatedAt` INTEGER NOT NULL, " +
+                        "`metaJson` TEXT)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_InventoryReplenishmentPolicy_uid` " +
+                        "ON `InventoryReplenishmentPolicy` (`uid`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_InventoryReplenishmentPolicy_profileId_targetScope_targetKey` " +
+                        "ON `InventoryReplenishmentPolicy` (`profileId`, `targetScope`, `targetKey`)"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `MemoryStateTransition` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`profileId` TEXT NOT NULL DEFAULT 'self', " +
+                        "`scheduleId` INTEGER NOT NULL, " +
+                        "`occurrenceId` INTEGER NOT NULL, " +
+                        "`ingestionId` INTEGER, " +
+                        "`inventoryTxId` INTEGER, " +
+                        "`fromState` TEXT, " +
+                        "`toState` TEXT NOT NULL, " +
+                        "`eventType` TEXT NOT NULL, " +
+                        "`triggerSource` TEXT NOT NULL, " +
+                        "`warningSnapshotJson` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`isArchived` INTEGER NOT NULL DEFAULT 0, " +
+                        "`metaJson` TEXT, " +
+                        "FOREIGN KEY(`scheduleId`) REFERENCES `MedicationSchedule`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`occurrenceId`) REFERENCES `RoutineOccurrence`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " +
+                        "FOREIGN KEY(`ingestionId`) REFERENCES `Ingestion`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL , " +
+                        "FOREIGN KEY(`inventoryTxId`) REFERENCES `InventoryTransaction`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_MemoryStateTransition_uid` " +
+                        "ON `MemoryStateTransition` (`uid`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MemoryStateTransition_scheduleId` " +
+                        "ON `MemoryStateTransition` (`scheduleId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MemoryStateTransition_occurrenceId_createdAt` " +
+                        "ON `MemoryStateTransition` (`occurrenceId`, `createdAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MemoryStateTransition_ingestionId` " +
+                        "ON `MemoryStateTransition` (`ingestionId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MemoryStateTransition_inventoryTxId` " +
+                        "ON `MemoryStateTransition` (`inventoryTxId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MemoryStateTransition_createdAt_isArchived` " +
+                        "ON `MemoryStateTransition` (`createdAt`, `isArchived`)"
+                )
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `SavedPharmacy` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`pharmacyId` TEXT NOT NULL, " +
+                        "`cityCode` TEXT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`address` TEXT NOT NULL, " +
+                        "`lat` REAL NOT NULL, " +
+                        "`lng` REAL NOT NULL, " +
+                        "`coordCrs` TEXT NOT NULL DEFAULT 'WGS84', " +
+                        "`isMedInsurance` INTEGER NOT NULL DEFAULT 0, " +
+                        "`note` TEXT, " +
+                        "`lastPurchasedAt` INTEGER, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`metaJson` TEXT)"
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_SavedPharmacy_uid` ON `SavedPharmacy` (`uid`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_SavedPharmacy_pharmacyId` ON `SavedPharmacy` (`pharmacyId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_SavedPharmacy_cityCode` ON `SavedPharmacy` (`cityCode`)")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `AnonymousContributionOutbox` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`reportType` TEXT NOT NULL, " +
+                        "`targetKey` TEXT, " +
+                        "`payloadJson` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL DEFAULT 'DRAFT', " +
+                        "`retryCount` INTEGER NOT NULL DEFAULT 0, " +
+                        "`lastError` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_AnonymousContributionOutbox_uid` " +
+                        "ON `AnonymousContributionOutbox` (`uid`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_AnonymousContributionOutbox_status_updatedAt` " +
+                        "ON `AnonymousContributionOutbox` (`status`, `updatedAt`)"
+                )
+
+                // 2. 3 张旧表纯追加列（无表重建、无跨表 SQL 外键）
+                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT 'self'")
+                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `formulationId` TEXT")
+                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `variantId` TEXT")
+                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `snapshotJson` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_Ingestion_profileId_time` ON `Ingestion` (`profileId`, `time`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_Ingestion_formulationId_time` ON `Ingestion` (`formulationId`, `time`)")
+
+                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT 'self'")
+                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `formulationId` TEXT")
+                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `variantId` TEXT")
+                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `timeAnchorMode` TEXT NOT NULL DEFAULT 'LOCAL_WALL_CLOCK'")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_MedicationSchedule_profileId_isEnabled` " +
+                        "ON `MedicationSchedule` (`profileId`, `isEnabled`)"
+                )
+
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `memoryState` TEXT NOT NULL DEFAULT 'DUE'")
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `snoozeUntil` INTEGER")
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `alarmDeliveredAt` INTEGER")
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `graceWindowEnd` INTEGER")
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `reminderMuted` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `stateVersion` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_RoutineOccurrence_memoryState` ON `RoutineOccurrence` (`memoryState`)")
+
+                // 3. 幂等回填旧 RoutineOccurrence.status -> memoryState
+                db.execSQL(
+                    "UPDATE `RoutineOccurrence` " +
+                        "SET `memoryState` = CASE `status` " +
+                        "WHEN 'CONFIRMED' THEN 'TAKEN_CONFIRMED' " +
+                        "WHEN 'SKIPPED' THEN 'SKIPPED' " +
+                        "ELSE 'DUE' END " +
+                        "WHERE `memoryState` = 'DUE'"
+                )
             }
         }
     }

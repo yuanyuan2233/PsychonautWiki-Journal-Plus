@@ -14,6 +14,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedu
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
+import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithIngestions
 import com.isaakhanimann.journal.data.room.experiences.relations.IngestionWithCompanionAndCustomUnit
 import kotlinx.coroutines.flow.Flow
@@ -86,6 +87,26 @@ interface RoutineDao {
         ingestionId: Int?,
         handledAt: Instant
     )
+
+    @Query(
+        "UPDATE RoutineOccurrence SET memoryState = :memoryState, status = :status, " +
+            "snoozeUntil = :snoozeUntil, alarmDeliveredAt = :alarmDeliveredAt, " +
+            "graceWindowEnd = :graceWindowEnd, stateVersion = stateVersion + 1, handledAt = :handledAt " +
+            "WHERE id = :id AND stateVersion = :expectedVersion"
+    )
+    suspend fun updateOccurrenceMemoryState(
+        id: Int,
+        expectedVersion: Int,
+        memoryState: MedicationMemoryState,
+        status: RoutineOccurrenceStatus,
+        snoozeUntil: Long?,
+        alarmDeliveredAt: Long?,
+        graceWindowEnd: Long?,
+        handledAt: Instant
+    ): Int
+
+    @Query("UPDATE RoutineOccurrence SET reminderMuted = :muted WHERE id = :id")
+    suspend fun setOccurrenceReminderMuted(id: Int, muted: Boolean)
 
     @Query("DELETE FROM RoutineOccurrence WHERE scheduleId = :scheduleId")
     suspend fun deleteOccurrencesForSchedule(scheduleId: Int)
