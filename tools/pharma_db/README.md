@@ -2,16 +2,28 @@
 
 本目录负责幂等构建与签名 `app/src/main/assets/pharma_packs/` 下的 v2 只读 SQLite 分片包：
 
-1. `core-pharma-v2.db.gz`：严格遵循 `docs/contracts/core-pharma-schema-v2.sql` 的四层临床药理只读库（21 个活性成分、8 条活性/毒性代谢物含解耦 `fm` 与 `potency_weight`、20 个剂型级临床制剂覆盖 1/2 室与 `IR`/`ER`/`CR`/`EC`/`DEPOT`、20 个国产/进口上市品种与国药准字归一化索引、20 位流转码前 7 位/69 码/GS1 GTIN 映射、8 条 L4 成分与药理类相互作用规则，以及基于 `Substances.json` 自动桥接的 `legacy_name_alias`）。
+1. `core-pharma-v2.db.gz`：严格遵循 `docs/contracts/core-pharma-schema-v2.sql` 的轻量核心临床药理只读库（以 L1 活性成分/代谢物 + L2 剂型级制剂 PK 与安全边界 + L4 相互作用 + 别名桥表为核心资产；L3 `manufactured_product_variant` 仅作可选兼容保留，不作为强门禁重资产）。
 2. `region-cn-shanghai-v2.db.gz`：严格遵循 `docs/contracts/region-pharmacy-schema-v2.sql` 的上海市（`cn-shanghai`）20 条测试样例药房库，所有 `formulation_id` / `variant_id` 均经跨包一致性校验。
-3. `manifest.json`：严格遵循 `docs/contracts/manifest-v1.schema.json` 的单文件 Ed25519 签名信封（强制 UTF-8 + LF）。
+3. `manifest.json`：严格遵循 `docs/contracts/manifest-v1.schema.json` 的单文件 Ed25519 签名信封（强制 UTF-8 + LF；支持 `CORE_PHARMA`、`PHARMA_EXTENSION`、`PHARMA_OVERLAY`、`REGION_PHARMACY`、`OCR_MODEL`）。
 
 ## 运行方式
 
-在仓库根目录执行：
+在仓库根目录执行（本地可复现 Demo 包必须显式声明 `--allow-demo-keys --reproducible-demo`）：
 
 ```bash
-python tools/pharma_db/build_pharma_packs.py --print-keys
+python tools/pharma_db/build_pharma_packs.py --allow-demo-keys --reproducible-demo --print-keys
 ```
 
-> 说明：脚本内嵌的两组确定性 Ed25519 密钥对（`demo-ed25519-primary-v1` / `demo-ed25519-backup-v1`）**仅限本地 Demo 与单元测试**，严禁用于生产签名。
+生产发版签名必须通过环境变量或外部私钥文件注入（严禁使用内置 Demo 密钥）：
+
+```bash
+python tools/pharma_db/build_pharma_packs.py \
+  --key-id prod-ed25519-v1 \
+  --private-key-env PHARMA_PACK_ED25519_PRIVATE_KEY \
+  --out-dir work/pharma_packs_release
+```
+
+## 仓库体积纪律
+
+- 仅 `core-pharma-v2.db.gz`（~41 KB）与 `region-cn-shanghai-v2.db.gz`（~6 KB）两份极小 Demo 基线包随仓库保留用于离线单测与冷启动兜底；
+- 后续扩展包（如常用中成药自选包 `pharma-ext-tcm-common`、增量 `overlay` 或多城市药房包）一律输出至 `work/` 或外部国内直连托管源 / SAF 导入包，**严禁提交进 Git 仓库**。

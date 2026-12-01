@@ -1,10 +1,10 @@
 package com.isaakhanimann.journal.data.catalog.sqlite
 
 import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import java.io.Closeable
 import java.io.File
 
 @Serializable
@@ -36,10 +36,19 @@ data class PharmacyProductSnapshotDto(
 
 /**
  * 城市药房只读分片库原生 SQLite 读取器（对应 region-pharmacy-schema-v2.sql，严格 OPEN_READONLY）。
+ * 与 [SqliteClinicalDrugCatalogReader] 统一采用 [ReadOnlySqlitePool] 读写锁连接池，
+ * 避免频繁 open/close I/O 开销并根治并发 Use-After-Close 竞态。
  */
 class SqliteRegionPharmacyReader(
-    private val regionDbProvider: (cityCode: String) -> File?
-) {
+    private val regionDbProvider: (cityCode: String) -> File?,
+    private val onDiagnosticWarning: (String) -> Unit = {}
+) : Closeable {
+
+    private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
+
+    override fun close() {
+        pool.close()
+    }
 
     suspend fun listPharmacies(
         cityCode: String,
@@ -58,8 +67,10 @@ class SqliteRegionPharmacyReader(
         if (medInsuranceOnly) where.append(" AND p.is_med_insurance = 1")
         if (open24hOnly) where.append(" AND p.is_24h = 1")
         query?.trim()?.takeIf { it.isNotEmpty() }?.let { q ->
-            where.append(" AND (p.name LIKE ? OR p.address LIKE ? OR p.district LIKE ?)")
-            val like = "%$q%"
+            where.append(
+                " AND (p.name LIKE ? ESCAPE '\\' OR p.address LIKE ? ESCAPE '\\' OR p.district LIKE ? ESCAPE '\\')"
+            )
+            val like = "%${SqliteReadOnlyUtils.escapeLikePattern(q)}%"
             args += like
             args += like
             args += like
@@ -85,9 +96,7 @@ class SqliteRegionPharmacyReader(
             LIMIT ?
         """.trimIndent()
 
-        var db: SQLiteDatabase? = null
-        try {
-            db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        pool.withDatabase(dbFile) { db ->
             val out = ArrayList<PharmacyPoiDto>()
             db.rawQuery(sql, args.toTypedArray()).use { c ->
                 while (c.moveToNext()) {
@@ -109,9 +118,7 @@ class SqliteRegionPharmacyReader(
                 }
             }
             out
-        } finally {
-            runCatching { db?.close() }
-        }
+        }.orEmpty()
     }
 
     suspend fun getSnapshotsForPharmacy(
@@ -121,9 +128,7 @@ class SqliteRegionPharmacyReader(
         val dbFile = regionDbProvider(cityCode) ?: return@withContext emptyList()
         if (!dbFile.isFile || dbFile.length() == 0L) return@withContext emptyList()
 
-        var db: SQLiteDatabase? = null
-        try {
-            db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        pool.withDatabase(dbFile) { db ->
             val out = ArrayList<PharmacyProductSnapshotDto>()
             db.rawQuery(
                 "SELECT pharmacy_id, formulation_id, variant_id, ref_price_cents, stock_status, snapshot_date " +
@@ -142,9 +147,7 @@ class SqliteRegionPharmacyReader(
                 }
             }
             out
-        } finally {
-            runCatching { db?.close() }
-        }
+        }.orEmpty()
     }
 
     private fun Cursor.getStringOrNull(idx: Int): String? = if (isNull(idx)) null else getString(idx)
