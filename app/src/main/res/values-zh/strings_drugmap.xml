@@ -1,7 +1,57 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 分支 D 专属文案：药物地图与匿名药房上报（Stage 0 骨架） -->
+    <!-- 分支 D 专属文案：药物地图与脱敏药房上报 -->
     <string name="drugmap_title">药物地图</string>
     <string name="drugmap_contribution_title">脱敏上报草稿</string>
     <string name="drugmap_stub_placeholder">药物地图与药房检索模块待接入。</string>
+
+    <string name="drugmap_offline_banner">纯离线模式已开启：已硬阻断在线底图与云端拉包，仍可浏览本地已缓存的上海市网点列表。</string>
+    <string name="drugmap_showcase_banner">当前展示上海市（cn-shanghai）例图与 4 家实录参考点位（尚未安装离线区域分片包）。</string>
+    <string name="drugmap_city_guide_title">选择城市 / 定位速查</string>
+    <string name="drugmap_city_shanghai">上海市（cn-shanghai）</string>
+    <string name="drugmap_action_use_shanghai_example">使用上海市例图</string>
+    <string name="drugmap_action_download_city_pack">下载城市分片包</string>
+    <string name="drugmap_action_coarse_location">单次定位速查</string>
+
+    <string name="drugmap_search_placeholder">搜索药房/医院、区县或药品</string>
+    <string name="drugmap_filter_insurance">医保定点</string>
+    <string name="drugmap_filter_24h">24h营业</string>
+    <string name="drugmap_filter_concept_clear">清除药品筛选</string>
+    <string name="drugmap_toggle_list_view">列表</string>
+    <string name="drugmap_toggle_map_view">地图</string>
+    <string name="drugmap_empty_result">未找到符合条件的药房或网点。</string>
+
+    <string name="drugmap_badge_insurance">医保定点</string>
+    <string name="drugmap_badge_24h">24h</string>
+    <string name="drugmap_badge_saved">已收藏</string>
+
+    <string name="drugmap_detail_snapshot_date">数据快照日期：%1$s</string>
+    <string name="drugmap_detail_address">地址：%1$s</string>
+    <string name="drugmap_detail_phone">电话：%1$s</string>
+    <string name="drugmap_detail_hours">服务时间：%1$s</string>
+    <string name="drugmap_detail_hints_title">药品供给提示</string>
+    <string name="drugmap_detail_no_hints">暂无该网点的药品供给提示记录。</string>
+    <string name="drugmap_action_save_pharmacy">收藏常去药房</string>
+    <string name="drugmap_action_unsave_pharmacy">取消收藏</string>
+    <string name="drugmap_action_copy_drug_info">复制通用名 / 国药准字</string>
+    <string name="drugmap_copied_toast">已复制到剪贴板</string>
+    <string name="drugmap_action_open_nhsa">国家医保服务平台找药</string>
+    <string name="drugmap_action_report_supply">脱敏上报 / 规格纠错</string>
+
+    <string name="drugmap_privacy_zero_pii_banner">零个人身份与服药记录采集：仅生成匿名 UUID 与按天粗化日期，不采集 profileId 与精确时间戳。</string>
+    <string name="drugmap_contribution_type_sighting">药房有货目击</string>
+    <string name="drugmap_contribution_type_correction">药品规格纠错</string>
+    <string name="drugmap_field_pharmacy_name">药房 / 医疗机构名称</string>
+    <string name="drugmap_field_generic_name">药品通用名</string>
+    <string name="drugmap_field_approval_number">国药准字 / 注册证号（选填）</string>
+    <string name="drugmap_field_spec_label">包装 / 规格纠错说明</string>
+    <string name="drugmap_field_note">客观补充说明（勿填个人隐私）</string>
+    <string name="drugmap_availability_in_stock">目击有货</string>
+    <string name="drugmap_availability_rx">需凭处方</string>
+    <string name="drugmap_availability_psych_ii">精二管控</string>
+    <string name="drugmap_availability_out_of_stock">实际无货</string>
+    <string name="drugmap_action_save_draft">仅存草稿</string>
+    <string name="drugmap_action_submit_queue">写入脱敏出站箱</string>
+    <string name="drugmap_outbox_status_summary">本地出站箱记录数：%1$d</string>
+    <string name="drugmap_draft_saved_notice">已写入 UUID %1$s（状态：%2$s，按天纪日：%3$d）</string>
 </resources>

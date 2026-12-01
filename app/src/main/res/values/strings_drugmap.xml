@@ -1,7 +1,57 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 分支 D 专属文案：药物地图与匿名药房上报（Stage 0 骨架） -->
+    <!-- Branch D strings: Drug Map & Desensitized Supply Reporting -->
     <string name="drugmap_title">Drug Map</string>
     <string name="drugmap_contribution_title">Anonymous Supply Report</string>
     <string name="drugmap_stub_placeholder">Drug map module is ready for integration.</string>
+
+    <string name="drugmap_offline_banner">Pure Offline mode is active: online basemaps and cloud pack downloads are blocked; cached local data remains browsable.</string>
+    <string name="drugmap_showcase_banner">Showing Shanghai (cn-shanghai) example map and 4 confirmed reference sites (no regional pack installed yet).</string>
+    <string name="drugmap_city_guide_title">Select City / Quick Locate</string>
+    <string name="drugmap_city_shanghai">Shanghai (cn-shanghai)</string>
+    <string name="drugmap_action_use_shanghai_example">Use Shanghai Example</string>
+    <string name="drugmap_action_download_city_pack">Download City Pack</string>
+    <string name="drugmap_action_coarse_location">Coarse Location</string>
+
+    <string name="drugmap_search_placeholder">Search pharmacy, district, or drug</string>
+    <string name="drugmap_filter_insurance">Medical Insurance</string>
+    <string name="drugmap_filter_24h">24h Open</string>
+    <string name="drugmap_filter_concept_clear">Clear Drug Filter</string>
+    <string name="drugmap_toggle_list_view">List</string>
+    <string name="drugmap_toggle_map_view">Map</string>
+    <string name="drugmap_empty_result">No matching pharmacies or sites found.</string>
+
+    <string name="drugmap_badge_insurance">Insurance</string>
+    <string name="drugmap_badge_24h">24h</string>
+    <string name="drugmap_badge_saved">Saved</string>
+
+    <string name="drugmap_detail_snapshot_date">Snapshot date: %1$s</string>
+    <string name="drugmap_detail_address">Address: %1$s</string>
+    <string name="drugmap_detail_phone">Phone: %1$s</string>
+    <string name="drugmap_detail_hours">Hours: %1$s</string>
+    <string name="drugmap_detail_hints_title">Supply Hints</string>
+    <string name="drugmap_detail_no_hints">No cached supply hints for this site yet.</string>
+    <string name="drugmap_action_save_pharmacy">Save Pharmacy</string>
+    <string name="drugmap_action_unsave_pharmacy">Remove Saved</string>
+    <string name="drugmap_action_copy_drug_info">Copy Generic / Approval No.</string>
+    <string name="drugmap_copied_toast">Copied to clipboard</string>
+    <string name="drugmap_action_open_nhsa">NHSA Medicine Lookup</string>
+    <string name="drugmap_action_report_supply">Report Sighting / Correction</string>
+
+    <string name="drugmap_privacy_zero_pii_banner">Zero personal identity and zero medication record collection: no profileId or exact millisecond timestamp is recorded.</string>
+    <string name="drugmap_contribution_type_sighting">Stock Sighting</string>
+    <string name="drugmap_contribution_type_correction">Spec Correction</string>
+    <string name="drugmap_field_pharmacy_name">Pharmacy / Hospital Name</string>
+    <string name="drugmap_field_generic_name">Generic Drug Name</string>
+    <string name="drugmap_field_approval_number">Approval Number (optional)</string>
+    <string name="drugmap_field_spec_label">Package / Spec Correction</string>
+    <string name="drugmap_field_note">Objective Note (no personal info)</string>
+    <string name="drugmap_availability_in_stock">In Stock</string>
+    <string name="drugmap_availability_rx">Rx Required</string>
+    <string name="drugmap_availability_psych_ii">Psychotropic II</string>
+    <string name="drugmap_availability_out_of_stock">Out of Stock</string>
+    <string name="drugmap_action_save_draft">Save Draft</string>
+    <string name="drugmap_action_submit_queue">Write to Outbox</string>
+    <string name="drugmap_outbox_status_summary">Local outbox items: %1$d</string>
+    <string name="drugmap_draft_saved_notice">Saved UUID %1$s (status: %2$s, epochDay: %3$d)</string>
 </resources>
