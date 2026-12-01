@@ -7,7 +7,10 @@ import com.isaakhanimann.journal.data.catalog.InteractionMechanismType
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.catalog.InteractionTargetType
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -38,7 +41,9 @@ data class InteractionEvaluationFinding(
 data class InteractionEvaluationReport(
     val findings: List<InteractionEvaluationFinding>,
     /** 按目标 moietyId 聚合后的净 PK 动力学修正因子（可直接喂给 ClinicalPkSimulator） */
-    val kineticModifiersByMoiety: Map<String, PkKineticModifier>
+    val kineticModifiersByMoiety: Map<String, PkKineticModifier>,
+    /** JSON 酶谱/药理分类解析异常告警（避免静默漏报） */
+    val parseWarnings: List<String> = emptyList()
 )
 
 /**
@@ -56,7 +61,9 @@ enum class SafetyGuardFlagType {
     MIN_INTERVAL_VIOLATION,
     SINGLE_DOSE_EXCEEDED,
     DAILY_CUMULATIVE_EXCEEDED,
-    DUPLICATE_ACTIVE_MOIETY
+    DUPLICATE_ACTIVE_MOIETY,
+    INVALID_DOSE_INPUT,
+    UNCONVERTIBLE_UNIT_WARNING
 }
 
 data class SafetyGuardAlert(
@@ -82,38 +89,73 @@ data class ClinicalSafetyGuardReport(
 object ClinicalInteractionAndSafetyEngine {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private const val WINDOW_HOURS = 24.0
 
-    fun parsePharmaClasses(moiety: ActiveMoietyDto): Set<String> {
-        return runCatching {
-            json.decodeFromString<List<String>>(moiety.pharmaClassCodesJson)
-                .map { it.trim().uppercase() }
+    fun parsePharmaClasses(moiety: ActiveMoietyDto): Set<String> =
+        parsePharmaClassesWithWarning(moiety).first
+
+    fun parseCyp450Profile(moiety: ActiveMoietyDto): Cyp450Profile =
+        parseCyp450ProfileWithWarning(moiety).first
+
+    private fun parsePharmaClassesWithWarning(moiety: ActiveMoietyDto): Pair<Set<String>, String?> {
+        if (moiety.pharmaClassCodesJson.isBlank()) return emptySet<String>() to null
+        return try {
+            val parsed = json.decodeFromString<List<String>>(moiety.pharmaClassCodesJson)
+                .map { it.trim().uppercase(Locale.ROOT) }
                 .filter { it.isNotEmpty() }
                 .toSet()
-        }.getOrDefault(emptySet())
+            parsed to null
+        } catch (e: SerializationException) {
+            emptySet<String>() to "活性成分 ${moiety.moietyId} 的 pharmaClassCodesJson 解析失败：${e.message}"
+        } catch (e: IllegalArgumentException) {
+            emptySet<String>() to "活性成分 ${moiety.moietyId} 的 pharmaClassCodesJson 非法：${e.message}"
+        }
     }
 
-    fun parseCyp450Profile(moiety: ActiveMoietyDto): Cyp450Profile {
-        return runCatching {
-            json.decodeFromString<Cyp450Profile>(moiety.cyp450ProfileJson)
-        }.getOrDefault(Cyp450Profile())
+    private fun parseCyp450ProfileWithWarning(moiety: ActiveMoietyDto): Pair<Cyp450Profile, String?> {
+        if (moiety.cyp450ProfileJson.isBlank()) return Cyp450Profile() to null
+        return try {
+            json.decodeFromString<Cyp450Profile>(moiety.cyp450ProfileJson) to null
+        } catch (e: SerializationException) {
+            Cyp450Profile() to "活性成分 ${moiety.moietyId} 的 cyp450ProfileJson 解析失败：${e.message}"
+        } catch (e: IllegalArgumentException) {
+            Cyp450Profile() to "活性成分 ${moiety.moietyId} 的 cyp450ProfileJson 非法：${e.message}"
+        }
     }
 
     /**
      * 基于 L1 结构化 CYP 图谱与 L4 规则评估并发活性成分间的相互作用与 PK 动态修正因子。
+     *
+     * @param prodrugMoietyIds 可选：明确标注为前药的活性成分 ID 集合（用于 CYP 强抑制剂自动推理时精准判断是否触发前药阻断）。
      */
     fun evaluateInteractions(
         activeMoieties: List<ActiveMoietyDto>,
-        rules: List<DrugInteractionRuleDto>
+        rules: List<DrugInteractionRuleDto>,
+        prodrugMoietyIds: Set<String> = emptySet()
     ): InteractionEvaluationReport {
         val uniqueMoieties = activeMoieties.distinctBy { it.moietyId }
-        if (uniqueMoieties.size < 2) {
-            return InteractionEvaluationReport(emptyList(), emptyMap())
+        val parseWarnings = ArrayList<String>()
+        val classesByMoiety = LinkedHashMap<String, Set<String>>(uniqueMoieties.size)
+        val cypByMoiety = LinkedHashMap<String, Cyp450Profile>(uniqueMoieties.size)
+
+        for (moiety in uniqueMoieties) {
+            val (classes, classWarn) = parsePharmaClassesWithWarning(moiety)
+            val (cyp, cypWarn) = parseCyp450ProfileWithWarning(moiety)
+            classesByMoiety[moiety.moietyId] = classes
+            cypByMoiety[moiety.moietyId] = cyp
+            classWarn?.let { parseWarnings += it }
+            cypWarn?.let { parseWarnings += it }
         }
 
-        val classesByMoiety = uniqueMoieties.associate { it.moietyId to parsePharmaClasses(it) }
-        val cypByMoiety = uniqueMoieties.associate { it.moietyId to parseCyp450Profile(it) }
+        if (uniqueMoieties.size < 2) {
+            return InteractionEvaluationReport(emptyList(), emptyMap(), parseWarnings)
+        }
+
+        val normalizedProdrugIds = prodrugMoietyIds.map { it.trim().lowercase(Locale.ROOT) }.toSet()
         val findings = ArrayList<InteractionEvaluationFinding>()
         val seenKeys = HashSet<String>()
+        // 记录已被 L4 显式规则覆盖的 (perpetrator, victim, enzyme, mechanismFamily)，防止 Step 2 自动推理双重叠乘
+        val coveredExplicitCypKeys = HashSet<String>()
 
         // 1. 规则表匹配（支持 MOIETY / PHARMA_CLASS / CYP_SUBSTRATE）
         for (rule in rules) {
@@ -125,15 +167,24 @@ object ClinicalInteractionAndSafetyEngine {
 
                     val key = "${rule.ruleId}:${subj.moietyId}:${obj.moietyId}"
                     if (seenKeys.add(key)) {
+                        val safeHlMult = rule.halfLifeMultiplier?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+                        val safeMetMult = rule.activeMetaboliteMultiplier?.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
+                        val normEnz = rule.enzymeCode?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+                        if (normEnz != null) {
+                            val family = cypMechanismFamily(rule.mechanismType)
+                            if (family != null) {
+                                coveredExplicitCypKeys += "${subj.moietyId}:${obj.moietyId}:$normEnz:$family"
+                            }
+                        }
                         findings += InteractionEvaluationFinding(
                             ruleId = rule.ruleId,
                             subjectMoietyId = subj.moietyId,
                             objectMoietyId = obj.moietyId,
                             mechanismType = rule.mechanismType,
-                            enzymeCode = rule.enzymeCode,
+                            enzymeCode = normEnz,
                             severityLevel = rule.severityLevel,
-                            halfLifeMultiplier = rule.halfLifeMultiplier ?: 1.0,
-                            activeMetaboliteMultiplier = rule.activeMetaboliteMultiplier ?: 1.0,
+                            halfLifeMultiplier = safeHlMult,
+                            activeMetaboliteMultiplier = safeMetMult,
                             isProdrugBlocked = rule.isProdrugBlocked,
                             summaryZh = rule.summaryZh
                         )
@@ -142,14 +193,23 @@ object ClinicalInteractionAndSafetyEngine {
             }
         }
 
-        // 2. 结构化 L1 CYP450 引擎自动推理（即使 L4 未手写该两药配对，也能从酶谱自动识别抑制/诱导）
+        // 2. 结构化 L1 CYP450 引擎自动推理（若 L4 已针对同一对成分与酶定义显式规则，则跳过避免双重叠乘）
         for (perpetrator in uniqueMoieties) {
             val perpCyp = cypByMoiety[perpetrator.moietyId] ?: continue
             for (victim in uniqueMoieties) {
                 if (perpetrator.moietyId == victim.moietyId) continue
                 val vicSubstrates = cypByMoiety[victim.moietyId]?.substrates
-                    ?.map { it.uppercase() }?.toSet().orEmpty()
+                    ?.map { it.trim().uppercase(Locale.ROOT) }
+                    ?.filter { it.isNotEmpty() }
+                    ?.toSet()
+                    .orEmpty()
                 if (vicSubstrates.isEmpty()) continue
+
+                val victimIsProdrug = isKnownProdrug(
+                    moiety = victim,
+                    pharmaClasses = classesByMoiety[victim.moietyId].orEmpty(),
+                    explicitProdrugIds = normalizedProdrugIds
+                )
 
                 fun emitCyp(
                     enzyme: String,
@@ -160,8 +220,12 @@ object ClinicalInteractionAndSafetyEngine {
                     prodrugBlocked: Boolean,
                     desc: String
                 ) {
-                    val normEnz = enzyme.uppercase()
-                    if (normEnz !in vicSubstrates) return
+                    val normEnz = enzyme.trim().uppercase(Locale.ROOT)
+                    if (normEnz.isEmpty() || normEnz !in vicSubstrates) return
+                    val family = cypMechanismFamily(mechanism)
+                    if (family != null && "${perpetrator.moietyId}:${victim.moietyId}:$normEnz:$family" in coveredExplicitCypKeys) {
+                        return
+                    }
                     val key = "auto_cyp:$normEnz:${perpetrator.moietyId}:${victim.moietyId}:$mechanism"
                     if (seenKeys.add(key)) {
                         findings += InteractionEvaluationFinding(
@@ -180,10 +244,30 @@ object ClinicalInteractionAndSafetyEngine {
                 }
 
                 perpCyp.strongInhibitors.forEach {
-                    emitCyp(it, InteractionMechanismType.PK_CYP_INHIBITION, InteractionSeverityLevel.UNSAFE, 2.5, 0.3, true, "强抑制")
+                    emitCyp(
+                        enzyme = it,
+                        mechanism = if (victimIsProdrug) {
+                            InteractionMechanismType.PK_PRODRUG_BLOCK
+                        } else {
+                            InteractionMechanismType.PK_CYP_INHIBITION
+                        },
+                        severity = InteractionSeverityLevel.UNSAFE,
+                        hlMult = if (victimIsProdrug) 1.0 else 2.5,
+                        metMult = if (victimIsProdrug) 0.3 else 0.7,
+                        prodrugBlocked = victimIsProdrug,
+                        desc = "强抑制"
+                    )
                 }
                 perpCyp.moderateInhibitors.forEach {
-                    emitCyp(it, InteractionMechanismType.PK_CYP_INHIBITION, InteractionSeverityLevel.CAUTION, 1.6, 0.5, false, "中度抑制")
+                    emitCyp(
+                        enzyme = it,
+                        mechanism = InteractionMechanismType.PK_CYP_INHIBITION,
+                        severity = InteractionSeverityLevel.CAUTION,
+                        hlMult = 1.6,
+                        metMult = if (victimIsProdrug) 0.5 else 0.85,
+                        prodrugBlocked = false,
+                        desc = "中度抑制"
+                    )
                 }
                 perpCyp.strongInducers.forEach {
                     emitCyp(it, InteractionMechanismType.PK_CYP_INDUCTION, InteractionSeverityLevel.UNSAFE, 0.5, 1.3, false, "强诱导")
@@ -214,70 +298,156 @@ object ClinicalInteractionAndSafetyEngine {
         val sortedFindings = findings.sortedByDescending { it.severityLevel.ordinal }
         return InteractionEvaluationReport(
             findings = sortedFindings,
-            kineticModifiersByMoiety = modifiers
+            kineticModifiersByMoiety = modifiers,
+            parseWarnings = parseWarnings
         )
     }
 
     /**
-     * 临床安全守卫：针对一次拟服药（如补服 LATE_TAKEN 或常规录入），检查：
-     * 1. 同制剂/同成分最短给药间隔（minIntervalHours）；
-     * 2. 单次最大剂量参考上限（maxSingleDoseMg）；
-     * 3. 跨不同复方/不同药盒的同活性成分 24h 累计剂量参考上限（maxDailyDoseMg）与重复成分提醒。
+     * 临床安全守卫：针对一次拟服药（如补服 LATE_TAKEN、补录历史记录或常规录入），检查：
+     * 1. 同成分最短给药间隔（minIntervalHours，跨全历史双向计算，支持 > 24h 长间隔与补录）；
+     * 2. 单次最大剂量参考上限（maxSingleDoseMg，与复方主成分口径保持一致）；
+     * 3. 跨不同复方/不同药盒的同活性成分 24h 滑动窗口峰值累计剂量参考上限（maxDailyDoseMg）与重复成分提醒；
+     * 4. 非有限剂量输入（NaN/Infinity/负值）与非毫克不可换算单位的显式守卫告警。
      */
     fun evaluateSafetyGuard(
         candidate: HistoricalExposureRecord,
         recentHistory: List<HistoricalExposureRecord>
     ): ClinicalSafetyGuardReport {
         val alerts = ArrayList<SafetyGuardAlert>()
-        val windowStart = candidate.timeHours - 24.0
-        val inWindow = recentHistory.filter { it.timeHours in windowStart..candidate.timeHours }
+        val candForm = candidate.formulationDetail.formulation
 
-        val candidateComponents = extractMoietyMgMap(candidate)
-        val cumulative24h = LinkedHashMap<String, Double>()
-        val historicalMoietySources = HashMap<String, MutableSet<String>>()
+        if (!candidate.timeHours.isFinite()) {
+            alerts += SafetyGuardAlert(
+                flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
+                moietyId = resolvePrimaryMoietyId(candidate),
+                messageZh = "${candForm.genericNameZh}给药时间数值异常，无法完成安全窗口核算（非指令性参考）",
+                actualValue = 0.0,
+                referenceLimit = 0.0
+            )
+            return ClinicalSafetyGuardReport(
+                alerts = alerts,
+                cumulative24hMgByMoiety = emptyMap(),
+                minElapsedHoursSinceSameMoiety = null
+            )
+        }
+
+        val candidateExtraction = extractMoietyExposure(candidate)
+        if (candidateExtraction.invalidReasons.isNotEmpty()) {
+            alerts += SafetyGuardAlert(
+                flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
+                moietyId = resolvePrimaryMoietyId(candidate),
+                messageZh = "${candForm.genericNameZh}剂量输入无效（${candidateExtraction.invalidReasons.joinToString("；")}），请核对后再记录（非指令性参考）",
+                actualValue = Double.NaN,
+                referenceLimit = candForm.maxSingleDoseMg ?: 0.0
+            )
+        }
+        for (unconv in candidateExtraction.unconvertibleComponents) {
+            alerts += SafetyGuardAlert(
+                flagType = SafetyGuardFlagType.UNCONVERTIBLE_UNIT_WARNING,
+                moietyId = unconv.moietyId,
+                messageZh = "${candForm.genericNameZh}组分单位「${unconv.rawUnit ?: "未知"}」无法自动等价换算为 mg，未纳入毫克极量累计（非指令性参考）",
+                actualValue = unconv.rawValue,
+                referenceLimit = 0.0
+            )
+        }
+
+        val candidateMoietyMg = candidateExtraction.mgByMoiety
+        val candidateAllMoieties = candidateExtraction.presentMoieties
+
+        // 解析历史有效记录（过滤非有限时间与非法输入，避免 NaN/Infinity 污染累计值）
+        val validHistory = recentHistory.mapNotNull { hist ->
+            if (!hist.timeHours.isFinite()) return@mapNotNull null
+            val extracted = extractMoietyExposure(hist)
+            hist to extracted
+        }
+
+        // 1. 双向全历史最短间隔检查（不受 24h 窗口截断，覆盖 minIntervalHours > 24h 及历史补录）
         var minElapsedSameMoiety: Double? = null
-
-        for (hist in inWindow) {
-            val histMap = extractMoietyMgMap(hist)
-            for ((moietyId, mg) in histMap) {
-                cumulative24h[moietyId] = (cumulative24h[moietyId] ?: 0.0) + mg
-                historicalMoietySources.getOrPut(moietyId) { LinkedHashSet() } += hist.formulationDetail.formulation.formulationId
-                if (moietyId in candidateComponents) {
-                    val elapsed = candidate.timeHours - hist.timeHours
-                    if (minElapsedSameMoiety == null || elapsed < minElapsedSameMoiety) {
-                        minElapsedSameMoiety = elapsed
-                    }
-                }
+        var minElapsedMoietyId: String? = null
+        for ((hist, histExt) in validHistory) {
+            val overlap = histExt.presentMoieties.intersect(candidateAllMoieties)
+            if (overlap.isEmpty()) continue
+            val elapsed = abs(candidate.timeHours - hist.timeHours)
+            if (minElapsedSameMoiety == null || elapsed < minElapsedSameMoiety) {
+                minElapsedSameMoiety = elapsed
+                minElapsedMoietyId = overlap.first()
             }
         }
 
-        // 累加本次拟服剂量
-        for ((moietyId, mg) in candidateComponents) {
-            cumulative24h[moietyId] = (cumulative24h[moietyId] ?: 0.0) + mg
+        // 2. 包含 candidate.timeHours 的所有 24h 滑动窗口峰值累计（同时覆盖当前录入与历史补录）
+        val nearWindowRecords = validHistory.filter { (hist, _) ->
+            abs(candidate.timeHours - hist.timeHours) <= WINDOW_HOURS
+        }
+        val cumulative24h = LinkedHashMap<String, Double>()
+        val historicalMoietySources = HashMap<String, MutableSet<String>>()
+        val knownSingleAgentDailyLimits = HashMap<String, Double>()
+
+        fun recordSingleAgentLimit(detail: ClinicalFormulationDetailDto, primaryMoietyId: String?) {
+            val form = detail.formulation
+            val maxDaily = form.maxDailyDoseMg?.takeIf { it.isFinite() && it > 0.0 } ?: return
+            if (!form.isCompound && detail.components.size <= 1 && primaryMoietyId != null) {
+                val prev = knownSingleAgentDailyLimits[primaryMoietyId]
+                if (prev == null || maxDaily < prev) {
+                    knownSingleAgentDailyLimits[primaryMoietyId] = maxDaily
+                }
+            }
+        }
+        recordSingleAgentLimit(candidate.formulationDetail, resolvePrimaryMoietyId(candidate))
+
+        val allRelevantMoieties = LinkedHashSet<String>()
+        allRelevantMoieties += candidateAllMoieties
+        for ((hist, histExt) in nearWindowRecords) {
+            allRelevantMoieties += histExt.presentMoieties
+            recordSingleAgentLimit(hist.formulationDetail, resolvePrimaryMoietyId(hist))
+            for (moietyId in histExt.presentMoieties) {
+                historicalMoietySources.getOrPut(moietyId) { LinkedHashSet() } +=
+                    hist.formulationDetail.formulation.formulationId
+            }
         }
 
-        val candForm = candidate.formulationDetail.formulation
+        // 针对每个活性成分计算包含 candidate.timeHours 的所有 24h 窗口中的最大累计剂量
+        for (moietyId in allRelevantMoieties) {
+            val candMg = candidateMoietyMg[moietyId] ?: 0.0
+            val events = ArrayList<Pair<Double, Double>>(nearWindowRecords.size + 1)
+            events += candidate.timeHours to candMg
+            for ((hist, histExt) in nearWindowRecords) {
+                val mg = histExt.mgByMoiety[moietyId] ?: 0.0
+                if (mg > 0.0) {
+                    events += hist.timeHours to mg
+                }
+            }
+            val peak24h = max24hWindowSumCovering(candidate.timeHours, events)
+            if (peak24h > 0.0 || moietyId in candidateMoietyMg) {
+                cumulative24h[moietyId] = peak24h
+            }
+        }
 
-        // 检查 1：最短给药间隔
-        candForm.minIntervalHours?.takeIf { it > 0.0 }?.let { minInterval ->
+        // 检查 1：最短给药间隔（精准归因到触发最小间隔的活性成分）
+        candForm.minIntervalHours?.takeIf { it.isFinite() && it > 0.0 }?.let { minInterval ->
             if (minElapsedSameMoiety != null && minElapsedSameMoiety < minInterval) {
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.MIN_INTERVAL_VIOLATION,
-                    moietyId = candidateComponents.keys.firstOrNull(),
-                    messageZh = "${candForm.genericNameZh}距上次含相同成分用药仅 ${"%.1f".format(minElapsedSameMoiety)} 小时，低于参考最短间隔 ${"%.1f".format(minInterval)} 小时（非指令性参考）",
+                    moietyId = minElapsedMoietyId ?: resolvePrimaryMoietyId(candidate),
+                    messageZh = "${candForm.genericNameZh}距相邻含相同成分用药仅 ${"%.1f".format(minElapsedSameMoiety)} 小时，低于参考最短间隔 ${"%.1f".format(minInterval)} 小时（非指令性参考）",
                     actualValue = minElapsedSameMoiety,
                     referenceLimit = minInterval
                 )
             }
         }
 
-        // 检查 2：单次最大剂量参考
-        candForm.maxSingleDoseMg?.takeIf { it > 0.0 }?.let { maxSingle ->
-            val singleMg = candidateComponents.values.sum()
-            if (singleMg > maxSingle + 1e-6) {
+        // 检查 2：单次最大剂量参考（与复方主成分口径一致，不再把复方多成分异构毫克直接求和比对主成分上限）
+        val primaryMoietyId = resolvePrimaryMoietyId(candidate)
+        candForm.maxSingleDoseMg?.takeIf { it.isFinite() && it > 0.0 }?.let { maxSingle ->
+            val singleMg = if (candForm.isCompound || candidate.formulationDetail.components.size > 1) {
+                primaryMoietyId?.let { candidateMoietyMg[it] }
+            } else {
+                candidateMoietyMg.values.takeIf { it.isNotEmpty() }?.sum()
+            }
+            if (singleMg != null && singleMg.isFinite() && singleMg > maxSingle + 1e-6) {
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.SINGLE_DOSE_EXCEEDED,
-                    moietyId = candidateComponents.keys.firstOrNull(),
+                    moietyId = primaryMoietyId,
                     messageZh = "${candForm.genericNameZh}本次剂量 ${"%.1f".format(singleMg)} mg 高于常规单次参考上限 ${"%.1f".format(maxSingle)} mg（非指令性参考）",
                     actualValue = singleMg,
                     referenceLimit = maxSingle
@@ -286,11 +456,22 @@ object ClinicalInteractionAndSafetyEngine {
         }
 
         // 检查 3：跨复方同活性成分重复预警 & 24h 累计剂量参考上限
-        for ((moietyId, _) in candidateComponents) {
+        val isCompoundCandidate = candForm.isCompound || candidate.formulationDetail.components.size > 1
+        for (moietyId in candidateAllMoieties) {
             val prevFormulations = historicalMoietySources[moietyId].orEmpty()
             val otherFormulations = prevFormulations.filter { it != candForm.formulationId }
             val moietyName = candidate.formulationDetail.moieties
                 .firstOrNull { it.moietyId == moietyId }?.canonicalNameZh ?: moietyId
+
+            val effectiveDailyLimit: Double? = when {
+                !isCompoundCandidate -> candForm.maxDailyDoseMg?.takeIf { it.isFinite() && it > 0.0 }
+                moietyId == primaryMoietyId -> {
+                    val candLimit = candForm.maxDailyDoseMg?.takeIf { it.isFinite() && it > 0.0 }
+                    val singleLimit = knownSingleAgentDailyLimits[moietyId]
+                    listOfNotNull(candLimit, singleLimit).minOrNull()
+                }
+                else -> knownSingleAgentDailyLimits[moietyId]
+            }
 
             if (otherFormulations.isNotEmpty()) {
                 alerts += SafetyGuardAlert(
@@ -298,13 +479,13 @@ object ClinicalInteractionAndSafetyEngine {
                     moietyId = moietyId,
                     messageZh = "24 小时内多个不同制剂均含活性成分「$moietyName」，请注意核对重复叠加剂量（非指令性参考）",
                     actualValue = cumulative24h[moietyId] ?: 0.0,
-                    referenceLimit = candForm.maxDailyDoseMg ?: 0.0
+                    referenceLimit = effectiveDailyLimit ?: 0.0
                 )
             }
 
-            candForm.maxDailyDoseMg?.takeIf { it > 0.0 }?.let { maxDaily ->
+            effectiveDailyLimit?.let { maxDaily ->
                 val total24h = cumulative24h[moietyId] ?: 0.0
-                if (total24h > maxDaily + 1e-6) {
+                if (total24h.isFinite() && total24h > maxDaily + 1e-6) {
                     alerts += SafetyGuardAlert(
                         flagType = SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED,
                         moietyId = moietyId,
@@ -323,20 +504,173 @@ object ClinicalInteractionAndSafetyEngine {
         )
     }
 
-    private fun extractMoietyMgMap(record: HistoricalExposureRecord): Map<String, Double> {
+    private data class UnconvertibleComponentInfo(
+        val moietyId: String,
+        val rawValue: Double,
+        val rawUnit: String?
+    )
+
+    private data class MoietyExposureExtraction(
+        val mgByMoiety: Map<String, Double>,
+        val presentMoieties: Set<String>,
+        val invalidReasons: List<String>,
+        val unconvertibleComponents: List<UnconvertibleComponentInfo>
+    )
+
+    private fun extractMoietyExposure(record: HistoricalExposureRecord): MoietyExposureExtraction {
         val components = record.formulationDetail.components
+        val invalidReasons = ArrayList<String>()
+        val unconvertible = ArrayList<UnconvertibleComponentInfo>()
+        val mgMap = LinkedHashMap<String, Double>()
+        val present = LinkedHashSet<String>()
+
         if (components.isNotEmpty()) {
-            val map = LinkedHashMap<String, Double>(components.size)
-            for (comp in components) {
-                val baseMg = comp.strengthMgEquivalent ?: comp.strengthValue ?: 0.0
-                val mg = max(0.0, baseMg * record.doseMultiplier)
-                map[comp.moietyId] = (map[comp.moietyId] ?: 0.0) + mg
+            val multiplier = record.doseMultiplier
+            val multiplierValid = multiplier.isFinite() && multiplier >= 0.0
+            if (!multiplierValid) {
+                invalidReasons += "给药份数非有效非负数（$multiplier）"
             }
-            return map
+            for (comp in components.sortedBy { it.sortOrder }) {
+                present += comp.moietyId
+                if (!multiplierValid) continue
+
+                val baseMg = resolveComponentMgEquivalent(
+                    strengthMgEquivalent = comp.strengthMgEquivalent,
+                    strengthValue = comp.strengthValue,
+                    strengthUnit = comp.strengthUnit
+                )
+                when (baseMg) {
+                    is MgConversionResult.Valid -> {
+                        val product = baseMg.mg * multiplier
+                        if (!product.isFinite() || product < 0.0) {
+                            invalidReasons += "组分 ${comp.moietyId} 剂量计算溢出"
+                        } else {
+                            mgMap[comp.moietyId] = (mgMap[comp.moietyId] ?: 0.0) + max(0.0, product)
+                        }
+                    }
+                    is MgConversionResult.InvalidNumeric -> {
+                        invalidReasons += "组分 ${comp.moietyId} 含量数值非法（${baseMg.rawValue}）"
+                    }
+                    is MgConversionResult.UnconvertibleUnit -> {
+                        unconvertible += UnconvertibleComponentInfo(
+                            moietyId = comp.moietyId,
+                            rawValue = baseMg.rawValue,
+                            rawUnit = baseMg.unit
+                        )
+                    }
+                    MgConversionResult.Missing -> Unit
+                }
+            }
+            return MoietyExposureExtraction(mgMap, present, invalidReasons, unconvertible)
         }
-        val fallbackMoiety = record.formulationDetail.moieties.firstOrNull()?.moietyId
+
+        // 无 components 明细时的回退路径：保留全部已知 moieties，避免多活性成分丢失
+        val moieties = record.formulationDetail.moieties
+        if (moieties.isNotEmpty()) {
+            moieties.forEach { present += it.moietyId }
+        } else {
+            present += record.formulationDetail.formulation.formulationId
+        }
+
+        val fallback = record.fallbackDoseMg
+        if (!fallback.isFinite() || fallback < 0.0) {
+            invalidReasons += "回退剂量数值非法（$fallback）"
+        } else if (present.size == 1) {
+            mgMap[present.first()] = fallback
+        } else if (fallback > 0.0) {
+            // 多成分缺少组分表时仅将回退总毫克归属首位主成分，但其余成分仍留在 present 中触发重复成分与最短间隔守卫
+            mgMap[present.first()] = fallback
+        }
+        return MoietyExposureExtraction(mgMap, present, invalidReasons, unconvertible)
+    }
+
+    private sealed interface MgConversionResult {
+        data class Valid(val mg: Double) : MgConversionResult
+        data class InvalidNumeric(val rawValue: Double) : MgConversionResult
+        data class UnconvertibleUnit(val rawValue: Double, val unit: String?) : MgConversionResult
+        data object Missing : MgConversionResult
+    }
+
+    private fun resolveComponentMgEquivalent(
+        strengthMgEquivalent: Double?,
+        strengthValue: Double?,
+        strengthUnit: String?
+    ): MgConversionResult {
+        if (strengthMgEquivalent != null) {
+            return if (strengthMgEquivalent.isFinite() && strengthMgEquivalent >= 0.0) {
+                MgConversionResult.Valid(strengthMgEquivalent)
+            } else {
+                MgConversionResult.InvalidNumeric(strengthMgEquivalent)
+            }
+        }
+        if (strengthValue == null) return MgConversionResult.Missing
+        if (!strengthValue.isFinite() || strengthValue < 0.0) {
+            return MgConversionResult.InvalidNumeric(strengthValue)
+        }
+        val normUnit = strengthUnit?.trim()?.lowercase(Locale.ROOT)
+        return when (normUnit) {
+            "mg", "毫克" -> MgConversionResult.Valid(strengthValue)
+            "g", "克" -> MgConversionResult.Valid(strengthValue * 1000.0)
+            "mcg", "ug", "µg", "μg", "微克" -> MgConversionResult.Valid(strengthValue / 1000.0)
+            else -> MgConversionResult.UnconvertibleUnit(strengthValue, strengthUnit)
+        }
+    }
+
+    private fun resolvePrimaryMoietyId(record: HistoricalExposureRecord): String? {
+        return record.formulationDetail.components.minByOrNull { it.sortOrder }?.moietyId
+            ?: record.formulationDetail.moieties.firstOrNull()?.moietyId
             ?: record.formulationDetail.formulation.formulationId
-        return mapOf(fallbackMoiety to max(0.0, record.fallbackDoseMg))
+    }
+
+    /**
+     * 计算所有包含 [anchorTimeHours] 的 24 小时闭区间窗口内的最大累计毫克数。
+     * 当所有历史事件均早于 anchorTimeHours 时，自动等价于 [anchorTimeHours - 24, anchorTimeHours]。
+     */
+    private fun max24hWindowSumCovering(
+        anchorTimeHours: Double,
+        events: List<Pair<Double, Double>>
+    ): Double {
+        if (events.isEmpty()) return 0.0
+        val sorted = events.sortedBy { it.first }
+        var maxSum = 0.0
+        // 候选窗口起点：每个事件时刻 t_i（覆盖 [t_i, t_i + 24]）以及 anchor - 24（覆盖 [anchor - 24, anchor]）
+        val candidateStarts = ArrayList<Double>(sorted.size + 1)
+        candidateStarts += anchorTimeHours - WINDOW_HOURS
+        for ((t, _) in sorted) {
+            if (t <= anchorTimeHours && anchorTimeHours <= t + WINDOW_HOURS + 1e-9) {
+                candidateStarts += t
+            }
+        }
+        for (start in candidateStarts) {
+            val end = start + WINDOW_HOURS
+            if (anchorTimeHours < start - 1e-9 || anchorTimeHours > end + 1e-9) continue
+            var sum = 0.0
+            for ((t, mg) in sorted) {
+                if (t >= start - 1e-9 && t <= end + 1e-9) {
+                    sum += mg
+                }
+            }
+            if (sum > maxSum) {
+                maxSum = sum
+            }
+        }
+        return maxSum
+    }
+
+    private fun cypMechanismFamily(mechanismType: InteractionMechanismType): String? = when (mechanismType) {
+        InteractionMechanismType.PK_CYP_INHIBITION,
+        InteractionMechanismType.PK_PRODRUG_BLOCK -> "INHIBITION"
+        InteractionMechanismType.PK_CYP_INDUCTION -> "INDUCTION"
+        else -> null
+    }
+
+    private fun isKnownProdrug(
+        moiety: ActiveMoietyDto,
+        pharmaClasses: Set<String>,
+        explicitProdrugIds: Set<String>
+    ): Boolean {
+        if (moiety.moietyId.lowercase(Locale.ROOT) in explicitProdrugIds) return true
+        return pharmaClasses.any { it == "PRODRUG" || it.endsWith("_PRODRUG") || it.contains("PRODRUG") }
     }
 
     private fun matchesTarget(
@@ -346,12 +680,12 @@ object ClinicalInteractionAndSafetyEngine {
         classesByMoiety: Map<String, Set<String>>,
         cypByMoiety: Map<String, Cyp450Profile>
     ): Boolean {
-        val normTarget = targetId.trim().uppercase()
+        val normTarget = targetId.trim().uppercase(Locale.ROOT)
         return when (type) {
             InteractionTargetType.MOIETY -> moiety.moietyId.equals(targetId, ignoreCase = true)
             InteractionTargetType.PHARMA_CLASS -> normTarget in classesByMoiety[moiety.moietyId].orEmpty()
             InteractionTargetType.CYP_SUBSTRATE -> {
-                val subs = cypByMoiety[moiety.moietyId]?.substrates?.map { it.uppercase() }.orEmpty()
+                val subs = cypByMoiety[moiety.moietyId]?.substrates?.map { it.trim().uppercase(Locale.ROOT) }.orEmpty()
                 normTarget in subs
             }
         }

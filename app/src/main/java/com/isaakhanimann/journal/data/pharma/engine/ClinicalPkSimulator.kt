@@ -86,7 +86,9 @@ data class ClinicalPkSimulationResult(
     val effectiveHalfLifeHours: Double,
     val washoutHours: Double,
     val points: List<ClinicalPkPoint>,
-    val methodology: PkModelMethodology = PkModelMethodology.CLINICAL_COMPARTMENT_V2
+    val methodology: PkModelMethodology = PkModelMethodology.CLINICAL_COMPARTMENT_V2,
+    /** 全部消除参数缺失/无效时是否触发了 4.0h 默认半衰期回退 */
+    val usedDefaultHalfLifeFallback: Boolean = false
 )
 
 /**
@@ -164,23 +166,34 @@ object ClinicalPkSimulator {
     }
 
     /**
+     * 解析制剂基础消除速率常数 ke（1/h），并显式返回是否触发了 4.0h 默认半衰期回退。
+     */
+    fun resolveBaseKeWithFallbackFlag(
+        formulation: ClinicalFormulationDto,
+        primaryMoiety: ActiveMoietyDto? = null
+    ): Pair<Double, Boolean> {
+        formulation.keHoursInv?.takeIf { it > 0.0 && it.isFinite() }?.let { return it to false }
+        val cl = formulation.clearanceLPerH?.takeIf { it > 0.0 && it.isFinite() }
+        val vc = formulation.vdCentralL?.takeIf { it > 0.0 && it.isFinite() }
+        if (cl != null && vc != null) {
+            return (cl / vc) to false
+        }
+        val hl = formulation.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: primaryMoiety?.referenceHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+        return if (hl != null) {
+            (LN_2 / hl) to false
+        } else {
+            (LN_2 / 4.0) to true
+        }
+    }
+
+    /**
      * 解析制剂基础消除速率常数 ke（1/h）。
      */
     fun resolveBaseKe(
         formulation: ClinicalFormulationDto,
         primaryMoiety: ActiveMoietyDto? = null
-    ): Double {
-        formulation.keHoursInv?.takeIf { it > 0.0 && it.isFinite() }?.let { return it }
-        val cl = formulation.clearanceLPerH?.takeIf { it > 0.0 && it.isFinite() }
-        val vc = formulation.vdCentralL?.takeIf { it > 0.0 && it.isFinite() }
-        if (cl != null && vc != null) {
-            return cl / vc
-        }
-        val hl = formulation.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
-            ?: primaryMoiety?.referenceHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
-            ?: 4.0
-        return LN_2 / hl
-    }
+    ): Double = resolveBaseKeWithFallbackFlag(formulation, primaryMoiety).first
 
     /**
      * 执行临床制剂多剂次仿真。
@@ -199,17 +212,20 @@ object ClinicalPkSimulator {
         methodology: PkModelMethodology = PkModelMethodology.CLINICAL_COMPARTMENT_V2,
         zeroOrderReferenceDoseMg: Double? = null
     ): ClinicalPkSimulationResult {
-        val baseKe = resolveBaseKe(formulation, primaryMoiety)
-        val effectiveKe = (baseKe * kineticModifier.keMultiplier).coerceAtLeast(1e-6)
+        val (baseKe, usedDefaultHlFallback) = resolveBaseKeWithFallbackFlag(formulation, primaryMoiety)
+        val effectiveKe = (baseKe * kineticModifier.keMultiplier).takeIf { it.isFinite() }?.coerceAtLeast(1e-6) ?: 1e-6
         val vdCentral = formulation.vdCentralL?.takeIf { it > 0.0 && it.isFinite() } ?: 1.0
-        val bioFraction = (formulation.bioavailabilityFraction ?: defaultBioavailability(formulation.route))
+        val bioFraction = (formulation.bioavailabilityFraction?.takeIf { it.isFinite() }
+            ?: defaultBioavailability(formulation.route))
             .coerceIn(0.01, 1.0)
         val isIv = formulation.route.equals("INTRAVENOUS", ignoreCase = true) ||
             formulation.route.equals("IV", ignoreCase = true)
+        val safeReleaseDurationHours = formulation.releaseDurationHours
+            .takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val usesZeroOrderRelease = !isIv &&
             (formulation.releaseMechanism == ReleaseMechanism.ER ||
                 formulation.releaseMechanism == ReleaseMechanism.CR) &&
-            formulation.releaseDurationHours > 0.0
+            safeReleaseDurationHours > 0.0
         val hasAbsorptionCompartment = !isIv && !usesZeroOrderRelease
         val allowFlipFlop = formulation.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP ||
             formulation.releaseMechanism == ReleaseMechanism.DEPOT
@@ -225,18 +241,26 @@ object ClinicalPkSimulator {
             null
         }
 
-        val validMetabolites = activeMetabolites.filter { it.halfLifeHours > 0.0 && it.halfLifeHours.isFinite() }
-        val lagTime = if (isIv) 0.0 else formulation.lagTimeHours.coerceAtLeast(0.0)
+        val validDoses = doses.filter {
+            it.timeHours.isFinite() &&
+                it.doseMg.isFinite() &&
+                it.doseMg > 0.0 &&
+                it.infusionDurationHours.isFinite() &&
+                it.infusionDurationHours >= 0.0
+        }
+        val validSampleTimes = sampleTimesHours.filter { it.isFinite() }
+        val validMetabolites = activeMetabolites.filter { it.halfLifeHours.isFinite() && it.halfLifeHours > 0.0 }
+        val lagTime = if (isIv) 0.0 else (formulation.lagTimeHours.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0)
         val effectiveBio = if (isIv) 1.0 else bioFraction
         val hasNonIvProlongedIntake = hasAbsorptionCompartment &&
-            doses.any { it.doseMg > 0.0 && it.doseMg.isFinite() && it.infusionDurationHours > 0.0 }
+            validDoses.any { it.infusionDurationHours > 0.0 }
 
         val events = buildPharmsolEvents(
-            doses = doses,
-            sampleTimesHours = sampleTimesHours,
+            doses = validDoses,
+            sampleTimesHours = validSampleTimes,
             isIv = isIv,
             usesZeroOrderRelease = usesZeroOrderRelease,
-            releaseDurationHours = formulation.releaseDurationHours,
+            releaseDurationHours = safeReleaseDurationHours,
             hasAbsorptionCompartment = hasAbsorptionCompartment
         )
 
@@ -245,15 +269,15 @@ object ClinicalPkSimulator {
             .filter { it.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE }
             .maxOfOrNull { it.halfLifeHours } ?: 0.0
         val overallEffectiveHl = max(effectiveParentHl, maxActiveMetHl)
-        val washoutHours = primaryMoiety?.defaultWashoutHours?.takeIf { it > 0.0 }
+        val washoutHours = primaryMoiety?.defaultWashoutHours?.takeIf { it.isFinite() && it > 0.0 }
             ?: (overallEffectiveHl * 5.0)
 
         // 路径 A：零级 / 米氏饱和消除（如乙醇 Alcohol）
         if (formulation.pkRole == ClinicalPkRole.ZERO_ORDER) {
             val points = simulateZeroOrderParent(
                 formulation = formulation,
-                doses = doses,
-                sampleTimesHours = sampleTimesHours,
+                doses = validDoses,
+                sampleTimesHours = validSampleTimes,
                 events = events,
                 ka = resolvedKa,
                 baseKe = baseKe,
@@ -274,7 +298,8 @@ object ClinicalPkSimulator {
                 effectiveHalfLifeHours = overallEffectiveHl,
                 washoutHours = washoutHours,
                 points = points,
-                methodology = methodology
+                methodology = methodology,
+                usedDefaultHalfLifeFallback = usedDefaultHlFallback
             )
         }
 
@@ -305,7 +330,7 @@ object ClinicalPkSimulator {
             val merged = attachLegacyEquivalentMetabolites(
                 parentPoints = parentPoints,
                 formulation = formulation,
-                doses = doses,
+                doses = validDoses,
                 baseKe = baseKe,
                 vdCentral = vdCentral,
                 lagTime = lagTime,
@@ -320,7 +345,8 @@ object ClinicalPkSimulator {
                 effectiveHalfLifeHours = overallEffectiveHl,
                 washoutHours = washoutHours,
                 points = merged,
-                methodology = methodology
+                methodology = methodology,
+                usedDefaultHalfLifeFallback = usedDefaultHlFallback
             )
         }
 
@@ -355,7 +381,8 @@ object ClinicalPkSimulator {
                 effectiveHalfLifeHours = overallEffectiveHl,
                 washoutHours = washoutHours,
                 points = points,
-                methodology = methodology
+                methodology = methodology,
+                usedDefaultHalfLifeFallback = usedDefaultHlFallback
             )
         }
 
@@ -380,7 +407,8 @@ object ClinicalPkSimulator {
             effectiveHalfLifeHours = overallEffectiveHl,
             washoutHours = washoutHours,
             points = points,
-            methodology = methodology
+            methodology = methodology,
+            usedDefaultHalfLifeFallback = usedDefaultHlFallback
         )
     }
 
@@ -392,9 +420,17 @@ object ClinicalPkSimulator {
         releaseDurationHours: Double,
         hasAbsorptionCompartment: Boolean
     ): List<PharmsolEvent> {
+        val safeReleaseDuration = releaseDurationHours.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
         val events = ArrayList<PharmsolEvent>(doses.size + sampleTimesHours.size)
         for (dose in doses) {
-            if (dose.doseMg <= 0.0 || !dose.doseMg.isFinite()) continue
+            if (!dose.timeHours.isFinite() ||
+                !dose.doseMg.isFinite() ||
+                dose.doseMg <= 0.0 ||
+                !dose.infusionDurationHours.isFinite() ||
+                dose.infusionDurationHours < 0.0
+            ) {
+                continue
+            }
             when {
                 isIv && dose.infusionDurationHours > 0.0 -> {
                     events += PharmsolEvent.Infusion(
@@ -413,8 +449,8 @@ object ClinicalPkSimulator {
                     )
                 }
 
-                usesZeroOrderRelease -> {
-                    val effectiveDuration = max(releaseDurationHours, dose.infusionDurationHours)
+                usesZeroOrderRelease && safeReleaseDuration > 0.0 -> {
+                    val effectiveDuration = max(safeReleaseDuration, dose.infusionDurationHours)
                     events += PharmsolEvent.Infusion(
                         time = dose.timeHours,
                         amount = dose.doseMg,
@@ -442,7 +478,9 @@ object ClinicalPkSimulator {
             }
         }
         for (t in sampleTimesHours) {
-            events += PharmsolEvent.Observation(time = t, outeq = 0)
+            if (t.isFinite()) {
+                events += PharmsolEvent.Observation(time = t, outeq = 0)
+            }
         }
         return events
     }
@@ -505,7 +543,7 @@ object ClinicalPkSimulator {
 
         val predictions = solver.simulate(events, params)
         return predictions.map { pred ->
-            val parentConc = pred.prediction.coerceAtLeast(0.0)
+            val parentConc = pred.prediction.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
             ClinicalPkPoint(
                 timeHours = pred.time,
                 parentConcentration = parentConc,
@@ -517,7 +555,7 @@ object ClinicalPkSimulator {
     }
 
     /**
-     * 非静脉途径存在持续摄入区间（如口服慢饮 2h）时的同构 ODE 求解器：
+     * 非静脉途径存在持续摄入区间（如口服慢饮 2h）时的同构 ODE 求解器（完整支持 1/2/3 室）：
      * 恒定速率注入 gut 室，再按一阶吸收常数 ka 流入 central 室。
      */
     private fun simulateParentOdeWithGutInfusion(
@@ -531,8 +569,13 @@ object ClinicalPkSimulator {
     ): List<ClinicalPkPoint> {
         val kcp = formulation.kcpHoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
         val kpc = formulation.kpcHoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
-        val hasPeripheral = formulation.compartmentCount >= 2 && kcp > 0.0 && kpc > 0.0
-        val nStates = if (hasPeripheral) 3 else 2
+        val k13 = formulation.k13HoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val k31 = formulation.k31HoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val hasPeriph1 = formulation.compartmentCount >= 2 && kcp > 0.0 && kpc > 0.0
+        val hasPeriph2 = formulation.compartmentCount == 3 && hasPeriph1 && k13 > 0.0 && k31 > 0.0
+        val periph1Idx = if (hasPeriph1) 2 else -1
+        val periph2Idx = if (hasPeriph2) 3 else -1
+        val nStates = 2 + (if (hasPeriph1) 1 else 0) + (if (hasPeriph2) 1 else 0)
 
         val solver = PharmsolOdeSolver(
             nStates = nStates,
@@ -543,11 +586,17 @@ object ClinicalPkSimulator {
                 val absRate = ka * x[0]
                 dx[0] = rateiv[0] - absRate
                 dx[1] = absRate - ke * x[1]
-                if (hasPeripheral) {
-                    val cToP = kcp * x[1]
-                    val pToC = kpc * x[2]
-                    dx[1] += pToC - cToP
-                    dx[2] = cToP - pToC
+                if (periph1Idx >= 0) {
+                    val cToP1 = kcp * x[1]
+                    val p1ToC = kpc * x[periph1Idx]
+                    dx[1] += p1ToC - cToP1
+                    dx[periph1Idx] = cToP1 - p1ToC
+                }
+                if (periph2Idx >= 0) {
+                    val cToP2 = k13 * x[1]
+                    val p2ToC = k31 * x[periph2Idx]
+                    dx[1] += p2ToC - cToP2
+                    dx[periph2Idx] = cToP2 - p2ToC
                 }
             },
             lag = { _, _, _ -> lagTime },
@@ -558,7 +607,7 @@ object ClinicalPkSimulator {
 
         val predictions = solver.simulate(events, doubleArrayOf())
         return predictions.map { pred ->
-            val parentConc = pred.prediction.coerceAtLeast(0.0)
+            val parentConc = pred.prediction.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
             ClinicalPkPoint(
                 timeHours = pred.time,
                 parentConcentration = parentConc,
@@ -591,8 +640,17 @@ object ClinicalPkSimulator {
         methodology: PkModelMethodology,
         zeroOrderReferenceDoseMg: Double?
     ): List<ClinicalPkPoint> {
+        val safeDoses = doses.filter {
+            it.timeHours.isFinite() &&
+                it.doseMg.isFinite() &&
+                it.doseMg > 0.0 &&
+                it.infusionDurationHours.isFinite() &&
+                it.infusionDurationHours >= 0.0
+        }
+        val safeMetabolites = metabolites.filter { it.halfLifeHours.isFinite() && it.halfLifeHours > 0.0 }
+
         val nominalHl = (LN_2 / effectiveKe).coerceAtLeast(0.1)
-        val maxDoseMg = doses.maxOfOrNull { it.doseMg } ?: 0.0
+        val maxDoseMg = safeDoses.maxOfOrNull { it.doseMg } ?: 0.0
         val refDoseMg = zeroOrderReferenceDoseMg?.takeIf { it > 0.0 && it.isFinite() }
             ?: if (maxDoseMg >= 1000.0) ALCOHOL_REFERENCE_DOSE_MG else max(maxDoseMg, 1.0)
         val kmAmount = (ZERO_ORDER_KM_FRACTION * refDoseMg).coerceAtLeast(1e-6)
@@ -600,16 +658,16 @@ object ClinicalPkSimulator {
 
         val gutIdx = if (hasAbsorptionCompartment) 0 else -1
         val centralIdx = if (hasAbsorptionCompartment) 1 else 0
-        val hasInlineClinicalMets = !methodology.isLegacyCompatible && metabolites.isNotEmpty()
+        val hasInlineClinicalMets = !methodology.isLegacyCompatible && safeMetabolites.isNotEmpty()
         val metStartIdx = centralIdx + 1
-        val nStates = if (hasInlineClinicalMets) metStartIdx + metabolites.size else centralIdx + 1
+        val nStates = if (hasInlineClinicalMets) metStartIdx + safeMetabolites.size else centralIdx + 1
 
-        val metKe = DoubleArray(metabolites.size) { i -> LN_2 / metabolites[i].halfLifeHours }
-        val metFm = DoubleArray(metabolites.size) { i ->
-            resolveMetaboliteFormationMultiplier(metabolites[i], kineticModifier)
+        val metKe = DoubleArray(safeMetabolites.size) { i -> LN_2 / safeMetabolites[i].halfLifeHours }
+        val metFm = DoubleArray(safeMetabolites.size) { i ->
+            resolveMetaboliteFormationMultiplier(safeMetabolites[i], kineticModifier)
         }
         val hasNonIvProlongedIntake = hasAbsorptionCompartment &&
-            doses.any { it.doseMg > 0.0 && it.doseMg.isFinite() && it.infusionDurationHours > 0.0 }
+            safeDoses.any { it.infusionDurationHours > 0.0 }
 
         val solver = PharmsolOdeSolver(
             nStates = nStates,
@@ -628,7 +686,7 @@ object ClinicalPkSimulator {
                 val elimRate = (vMaxAmountPerH * centralAmt) / (kmAmount + centralAmt)
                 dx[centralIdx] = inflowToCentral - elimRate
                 if (hasInlineClinicalMets) {
-                    for (i in metabolites.indices) {
+                    for (i in safeMetabolites.indices) {
                         val mIdx = metStartIdx + i
                         dx[mIdx] = metFm[i] * elimRate - metKe[i] * x[mIdx]
                     }
@@ -643,9 +701,9 @@ object ClinicalPkSimulator {
         )
 
         val predictions = solver.simulate(events, doubleArrayOf())
-        if (methodology.isLegacyCompatible && metabolites.isNotEmpty()) {
+        if (methodology.isLegacyCompatible && safeMetabolites.isNotEmpty()) {
             val parentOnly = predictions.map { pred ->
-                val parentConc = pred.prediction.coerceAtLeast(0.0)
+                val parentConc = pred.prediction.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
                 ClinicalPkPoint(
                     timeHours = pred.time,
                     parentConcentration = parentConc,
@@ -657,18 +715,18 @@ object ClinicalPkSimulator {
             return attachLegacyEquivalentMetabolites(
                 parentPoints = parentOnly,
                 formulation = formulation,
-                doses = doses,
+                doses = safeDoses,
                 baseKe = baseKe,
                 vdCentral = vdCentral,
                 lagTime = lagTime,
                 bioFraction = bioFraction,
-                metabolites = metabolites,
+                metabolites = safeMetabolites,
                 kineticModifier = kineticModifier
             )
         }
 
         return predictions.map { pred ->
-            val parentConc = (pred.state[centralIdx] / vdCentral).coerceAtLeast(0.0)
+            val parentConc = (pred.state[centralIdx] / vdCentral).takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
             if (!hasInlineClinicalMets) {
                 ClinicalPkPoint(
                     timeHours = pred.time,
@@ -678,14 +736,16 @@ object ClinicalPkSimulator {
                     compartmentState = pred.state
                 )
             } else {
-                val metMap = LinkedHashMap<String, Double>(metabolites.size)
+                val metMap = LinkedHashMap<String, Double>(safeMetabolites.size)
                 var metWeightedSum = 0.0
-                for (i in metabolites.indices) {
-                    val conc = (pred.state[metStartIdx + i] / vdCentral).coerceAtLeast(0.0)
-                    val met = metabolites[i]
+                for (i in safeMetabolites.indices) {
+                    val conc = (pred.state[metStartIdx + i] / vdCentral).takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+                    val met = safeMetabolites[i]
                     metMap[met.metaboliteId] = conc
                     if (met.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE) {
-                        val weight = (met.potencyWeight ?: met.exposureRatio).coerceAtLeast(0.0)
+                        val weight = met.potencyWeight?.takeIf { it.isFinite() && it >= 0.0 }
+                            ?: met.exposureRatio.takeIf { it.isFinite() && it >= 0.0 }
+                            ?: 0.0
                         metWeightedSum += conc * weight
                     }
                 }
@@ -717,24 +777,28 @@ object ClinicalPkSimulator {
         metabolites: List<ActiveMetaboliteDto>,
         kineticModifier: PkKineticModifier
     ): List<ClinicalPkPoint> {
-        val metKe = DoubleArray(metabolites.size) { i -> LN_2 / metabolites[i].halfLifeHours }
-        val metKf = DoubleArray(metabolites.size) { i ->
-            val metTmax = metabolites[i].tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
+        val safeMetabolites = metabolites.filter { it.halfLifeHours.isFinite() && it.halfLifeHours > 0.0 }
+        if (safeMetabolites.isEmpty()) return parentPoints
+
+        val metKe = DoubleArray(safeMetabolites.size) { i -> LN_2 / safeMetabolites[i].halfLifeHours }
+        val metKf = DoubleArray(safeMetabolites.size) { i ->
+            val metTmax = safeMetabolites[i].tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
             if (metTmax != null) {
                 solveKaSafely(metTmax, metKe[i], allowFlipFlop = false)
             } else {
                 baseKe
             }
         }
-        val metEffectiveRatio = DoubleArray(metabolites.size) { i ->
-            val met = metabolites[i]
-            val baseRatio = met.exposureRatio.coerceAtLeast(0.0)
+        val safeActiveMetMult = kineticModifier.activeMetaboliteMultiplier.takeIf { it.isFinite() } ?: 1.0
+        val metEffectiveRatio = DoubleArray(safeMetabolites.size) { i ->
+            val met = safeMetabolites[i]
+            val baseRatio = met.exposureRatio.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
             val mult = if (kineticModifier.isProdrugBlocked &&
                 met.pharmacologicalRole == MetaboliteRole.PRODRUG_ACTIVE
             ) {
-                kineticModifier.activeMetaboliteMultiplier.coerceIn(0.0, 1.0)
+                safeActiveMetMult.coerceIn(0.0, 1.0)
             } else if (!kineticModifier.isNeutral) {
-                kineticModifier.activeMetaboliteMultiplier.coerceAtLeast(0.0)
+                safeActiveMetMult.coerceAtLeast(0.0)
             } else {
                 1.0
             }
@@ -744,7 +808,14 @@ object ClinicalPkSimulator {
         // 将每个给药事件展开（支持区间缓慢给药的微段积分，保证与母体一致）
         val microDoses = ArrayList<Pair<Double, Double>>(doses.size)
         for (dose in doses) {
-            if (dose.doseMg <= 0.0 || !dose.doseMg.isFinite()) continue
+            if (!dose.timeHours.isFinite() ||
+                !dose.doseMg.isFinite() ||
+                dose.doseMg <= 0.0 ||
+                !dose.infusionDurationHours.isFinite() ||
+                dose.infusionDurationHours < 0.0
+            ) {
+                continue
+            }
             val absorbedConcUnit = (dose.doseMg * bioFraction) / (vdCentral * baseKe)
             if (dose.infusionDurationHours > 0.0) {
                 val steps = kotlin.math.ceil(dose.infusionDurationHours * 4.0).toInt().coerceIn(8, 48)
@@ -760,12 +831,12 @@ object ClinicalPkSimulator {
         }
 
         val parentWeight = if (formulation.pkRole == ClinicalPkRole.PRODRUG) 0.0 else 1.0
-        val hasAnyNonToxicMet = metabolites.any { it.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE }
+        val hasAnyNonToxicMet = safeMetabolites.any { it.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE }
 
         return parentPoints.map { pt ->
-            val metMap = LinkedHashMap<String, Double>(metabolites.size)
+            val metMap = LinkedHashMap<String, Double>(safeMetabolites.size)
             var metActiveSum = 0.0
-            for (i in metabolites.indices) {
+            for (i in safeMetabolites.indices) {
                 var sum = 0.0
                 val kf = metKf[i]
                 val keM = metKe[i]
@@ -777,8 +848,8 @@ object ClinicalPkSimulator {
                         sum += concUnit * ratio * unitBateman(dt, kf, keM)
                     }
                 }
-                val safeConc = sum.coerceAtLeast(0.0)
-                val met = metabolites[i]
+                val safeConc = sum.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+                val met = safeMetabolites[i]
                 metMap[met.metaboliteId] = safeConc
                 if (met.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE) {
                     metActiveSum += safeConc
@@ -794,7 +865,7 @@ object ClinicalPkSimulator {
     }
 
     /**
-     * 新药标准路径：母体（1/2 室 + 可选吸收室）串联 M 条活性代谢物室的 ODE 联合仿真。
+     * 新药标准路径：母体（完整支持 1/2/3 室 + 可选吸收室）串联 M 条活性代谢物室的 ODE 联合仿真。
      * `formationFraction` 仅控制代谢物室生成速率，`potencyWeight`（回退 `exposureRatio`）仅控制总活性效价加权。
      */
     private fun simulateWithMetaboliteOde(
@@ -810,19 +881,25 @@ object ClinicalPkSimulator {
         metabolites: List<ActiveMetaboliteDto>,
         kineticModifier: PkKineticModifier
     ): List<ClinicalPkPoint> {
+        val safeMetabolites = metabolites.filter { it.halfLifeHours.isFinite() && it.halfLifeHours > 0.0 }
         val kcp = formulation.kcpHoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
         val kpc = formulation.kpcHoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
-        val hasPeripheral = formulation.compartmentCount >= 2 && kcp > 0.0 && kpc > 0.0
+        val k13 = formulation.k13HoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val k31 = formulation.k31HoursInv?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val hasPeriph1 = formulation.compartmentCount >= 2 && kcp > 0.0 && kpc > 0.0
+        val hasPeriph2 = formulation.compartmentCount == 3 && hasPeriph1 && k13 > 0.0 && k31 > 0.0
 
         val gutIdx = if (hasAbsorptionCompartment) 0 else -1
         val centralIdx = if (hasAbsorptionCompartment) 1 else 0
-        val periphIdx = if (hasPeripheral) centralIdx + 1 else -1
-        val metStartIdx = if (hasPeripheral) periphIdx + 1 else centralIdx + 1
-        val nStates = metStartIdx + metabolites.size
+        var nextIdx = centralIdx + 1
+        val periph1Idx = if (hasPeriph1) nextIdx++ else -1
+        val periph2Idx = if (hasPeriph2) nextIdx++ else -1
+        val metStartIdx = nextIdx
+        val nStates = metStartIdx + safeMetabolites.size
 
-        val metKe = DoubleArray(metabolites.size) { i -> LN_2 / metabolites[i].halfLifeHours }
-        val metFm = DoubleArray(metabolites.size) { i ->
-            resolveMetaboliteFormationMultiplier(metabolites[i], kineticModifier)
+        val metKe = DoubleArray(safeMetabolites.size) { i -> LN_2 / safeMetabolites[i].halfLifeHours }
+        val metFm = DoubleArray(safeMetabolites.size) { i ->
+            resolveMetaboliteFormationMultiplier(safeMetabolites[i], kineticModifier)
         }
 
         val solver = PharmsolOdeSolver(
@@ -840,13 +917,19 @@ object ClinicalPkSimulator {
                 }
                 val elimRate = ke * x[centralIdx]
                 dx[centralIdx] = inflowToCentral - elimRate
-                if (periphIdx >= 0) {
-                    val cToP = kcp * x[centralIdx]
-                    val pToC = kpc * x[periphIdx]
-                    dx[centralIdx] += pToC - cToP
-                    dx[periphIdx] = cToP - pToC
+                if (periph1Idx >= 0) {
+                    val cToP1 = kcp * x[centralIdx]
+                    val p1ToC = kpc * x[periph1Idx]
+                    dx[centralIdx] += p1ToC - cToP1
+                    dx[periph1Idx] = cToP1 - p1ToC
                 }
-                for (i in metabolites.indices) {
+                if (periph2Idx >= 0) {
+                    val cToP2 = k13 * x[centralIdx]
+                    val p2ToC = k31 * x[periph2Idx]
+                    dx[centralIdx] += p2ToC - cToP2
+                    dx[periph2Idx] = cToP2 - p2ToC
+                }
+                for (i in safeMetabolites.indices) {
                     val mIdx = metStartIdx + i
                     dx[mIdx] = metFm[i] * elimRate - metKe[i] * x[mIdx]
                 }
@@ -867,15 +950,17 @@ object ClinicalPkSimulator {
         val parentWeight = if (formulation.pkRole == ClinicalPkRole.PRODRUG) 0.15 else 1.0
 
         return predictions.map { pred ->
-            val parentConc = (pred.state[centralIdx] / vdCentral).coerceAtLeast(0.0)
-            val metMap = LinkedHashMap<String, Double>(metabolites.size)
+            val parentConc = (pred.state[centralIdx] / vdCentral).takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+            val metMap = LinkedHashMap<String, Double>(safeMetabolites.size)
             var metWeightedSum = 0.0
-            for (i in metabolites.indices) {
-                val conc = (pred.state[metStartIdx + i] / vdCentral).coerceAtLeast(0.0)
-                val met = metabolites[i]
+            for (i in safeMetabolites.indices) {
+                val conc = (pred.state[metStartIdx + i] / vdCentral).takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+                val met = safeMetabolites[i]
                 metMap[met.metaboliteId] = conc
                 if (met.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE) {
-                    val weight = (met.potencyWeight ?: met.exposureRatio).coerceAtLeast(0.0)
+                    val weight = met.potencyWeight?.takeIf { it.isFinite() && it >= 0.0 }
+                        ?: met.exposureRatio.takeIf { it.isFinite() && it >= 0.0 }
+                        ?: 0.0
                     metWeightedSum += conc * weight
                 }
             }
@@ -894,13 +979,14 @@ object ClinicalPkSimulator {
         met: ActiveMetaboliteDto,
         kineticModifier: PkKineticModifier
     ): Double {
-        val baseFm = met.formationFraction.coerceIn(0.0, 1.0)
+        val baseFm = met.formationFraction.takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0
+        val safeMult = kineticModifier.activeMetaboliteMultiplier.takeIf { it.isFinite() } ?: 1.0
         val mult = if (kineticModifier.isProdrugBlocked &&
             met.pharmacologicalRole == MetaboliteRole.PRODRUG_ACTIVE
         ) {
-            kineticModifier.activeMetaboliteMultiplier.coerceIn(0.0, 1.0)
+            safeMult.coerceIn(0.0, 1.0)
         } else {
-            kineticModifier.activeMetaboliteMultiplier.coerceAtLeast(0.0)
+            safeMult.coerceAtLeast(0.0)
         }
         return baseFm * mult
     }
