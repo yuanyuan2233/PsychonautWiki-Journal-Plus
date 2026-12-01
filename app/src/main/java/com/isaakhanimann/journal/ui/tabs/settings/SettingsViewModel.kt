@@ -187,6 +187,16 @@ class SettingsViewModel @Inject constructor(
                     return@withLock
                 }
 
+                if (!journalExport.isReadableByCurrentVersion()) {
+                    Log.w(
+                        TAG,
+                        "Unsupported backup minReaderVersion=${journalExport.minReaderVersion} " +
+                            "(maxSupported=${JournalExport.MAX_SUPPORTED_READER_VERSION})"
+                    )
+                    emitSnackbar(R.string.settings_decoding_file_failed)
+                    return@withLock
+                }
+
                 if (journalExport.isEmpty()) {
                     emitSnackbar(R.string.settings_import_empty_backup)
                     return@withLock
@@ -360,6 +370,8 @@ class SettingsViewModel @Inject constructor(
                                 )
                             }
                             JournalExport(
+                                exportVersion = JournalExport.CURRENT_EXPORT_VERSION,
+                                minReaderVersion = JournalExport.CURRENT_EXPORT_VERSION,
                                 experiences = experiencesSerializable,
                                 substanceCompanions = experienceRepository.getAllSubstanceCompanions(),
                                 customSubstances = experienceRepository.getAllCustomSubstances(),

@@ -28,13 +28,26 @@ import com.isaakhanimann.journal.data.room.experiences.entities.ShulginRatingOpt
 import com.isaakhanimann.journal.data.room.experiences.entities.StomachFullness
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import java.time.Instant
 
+/**
+ * 本地全量备份导出模型（Export v2）。
+ *
+ * 隐私与安全说明：
+ * - 完整个人备份默认包含个人用药记录、收藏药房精确坐标与医保标识（[savedPharmacies]）、
+ *   药品 20 位追溯码（[InventoryBatchSerializable.traceCode]）以及临床告警快照
+ *   （[MemoryStateTransitionSerializable.warningSnapshotJson]）等高敏信息，仅应用于用户自主本地备份；
+ * - 若用于问题排查或外部分享，必须先调用 [sanitizedForSharing] 剥离高敏字段；
+ * - 正式加密导出（密码保护容器）在 Stage 1 `S1-E` 统一接入。
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class JournalExport(
-    val exportVersion: Int = 1,
-    val minReaderVersion: Int = 1,
+    @EncodeDefault val exportVersion: Int = CURRENT_EXPORT_VERSION,
+    @EncodeDefault val minReaderVersion: Int = CURRENT_EXPORT_VERSION,
     val experiences: List<ExperienceSerializable> = emptyList(),
     val substanceCompanions: List<SubstanceCompanion> = emptyList(),
     val customSubstances: List<CustomSubstance> = emptyList(),
@@ -65,6 +78,39 @@ data class JournalExport(
             replenishmentPolicies.isEmpty() &&
             memoryStateTransitions.isEmpty() &&
             savedPharmacies.isEmpty()
+    }
+
+    /**
+     * 校验当前客户端是否能够安全读取该备份（拒绝高于本客户端支持的未来不兼容版本）。
+     */
+    fun isReadableByCurrentVersion(): Boolean =
+        minReaderVersion in 1..MAX_SUPPORTED_READER_VERSION
+
+    /**
+     * 返回剥离高敏隐私字段的脱敏副本（移除精确经纬度、收藏药房与医保标识、药品追溯码及临床告警快照）。
+     */
+    fun sanitizedForSharing(): JournalExport = copy(
+        experiences = experiences.map { exp ->
+            exp.copy(
+                location = exp.location?.copy(latitude = null, longitude = null)
+            )
+        },
+        inventoryBatches = inventoryBatches.map { batch ->
+            batch.copy(
+                traceCode = null,
+                pharmacyId = null,
+                pharmacyName = null
+            )
+        },
+        memoryStateTransitions = memoryStateTransitions.map { transition ->
+            transition.copy(warningSnapshotJson = null)
+        },
+        savedPharmacies = emptyList()
+    )
+
+    companion object {
+        const val CURRENT_EXPORT_VERSION: Int = 2
+        const val MAX_SUPPORTED_READER_VERSION: Int = 2
     }
 }
 

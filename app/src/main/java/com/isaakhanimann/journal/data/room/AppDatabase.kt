@@ -225,6 +225,12 @@ abstract class AppDatabase : RoomDatabase() {
 
         /**
          * v11 -> v12 纯追加、零表重建迁移（全程纯 SQL 字面量，严禁引用 App 枚举或 DAO）。
+         *
+         * 架构说明（profileId 逻辑外键策略）：
+         * - 存量旧表（Ingestion / MedicationSchedule / RoutineOccurrence）为保证零表重建安全升级，
+         *   严禁追加 SQL ForeignKey（由 RoomSchemaAdditiveGateTest 强制门禁）；
+         * - UserProfile 采用软归档（isArchived）生命周期且由 MIGRATION_11_12 与 AppModule.onOpen
+         *   双重幂等保证默认 'self' 存在，因此各业务表 profileId 统一采用逻辑外键约定。
          */
         val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
