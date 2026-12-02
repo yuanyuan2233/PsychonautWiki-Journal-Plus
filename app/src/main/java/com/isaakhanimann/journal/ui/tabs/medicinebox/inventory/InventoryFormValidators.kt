@@ -53,6 +53,10 @@ data class PolicyValidationResult(
  */
 object InventoryFormValidators {
 
+    private const val MAX_QUANTITY = 100_000.0
+    private const val MAX_STRENGTH = 1_000_000.0
+    private val VALID_EXPIRY_YEAR_RANGE = 2000..2100
+
     private val STRICT_ISO_DATE: DateTimeFormatter = DateTimeFormatter
         .ofPattern("uuuu-MM-dd")
         .withResolverStyle(ResolverStyle.STRICT)
@@ -104,7 +108,7 @@ object InventoryFormValidators {
         }
 
         val parsedQty = quantityText.trim().toDoubleOrNull()
-        if (parsedQty == null || !parsedQty.isFinite() || parsedQty <= 0.0) {
+        if (parsedQty == null || !parsedQty.isFinite() || parsedQty <= 0.0 || parsedQty > MAX_QUANTITY) {
             return InboundValidationResult(null, InboundValidationError.INVALID_QUANTITY)
         }
 
@@ -118,7 +122,7 @@ object InventoryFormValidators {
         val effectiveStrengthUnit: String?
         if (trimmedStrengthText.isNotEmpty()) {
             val strengthVal = trimmedStrengthText.toDoubleOrNull()
-            if (strengthVal == null || !strengthVal.isFinite() || strengthVal <= 0.0) {
+            if (strengthVal == null || !strengthVal.isFinite() || strengthVal <= 0.0 || strengthVal > MAX_STRENGTH) {
                 return InboundValidationResult(null, InboundValidationError.INVALID_STRENGTH)
             }
             val unitTrimmed = strengthUnit.trim()
@@ -133,7 +137,13 @@ object InventoryFormValidators {
         }
 
         val resolvedExpiryDay = when {
-            expiryEpochDay != null -> expiryEpochDay
+            expiryEpochDay != null -> {
+                val date = runCatching { LocalDate.ofEpochDay(expiryEpochDay) }.getOrNull()
+                if (date == null || date.year !in VALID_EXPIRY_YEAR_RANGE) {
+                    return InboundValidationResult(null, InboundValidationError.INVALID_EXPIRY_DATE)
+                }
+                expiryEpochDay
+            }
             expiryDateText.isNotBlank() -> {
                 parseIsoDateToEpochDay(expiryDateText)
                     ?: return InboundValidationResult(null, InboundValidationError.INVALID_EXPIRY_DATE)
@@ -188,7 +198,7 @@ object InventoryFormValidators {
 
     fun validateBatchAdjustment(newQtyText: String): Double? {
         val parsed = newQtyText.trim().toDoubleOrNull() ?: return null
-        if (!parsed.isFinite() || parsed < 0.0) return null
+        if (!parsed.isFinite() || parsed < 0.0 || parsed > MAX_QUANTITY) return null
         return parsed
     }
 
@@ -216,7 +226,7 @@ object InventoryFormValidators {
 
         val parsedTargetQty = if (baselineMode == StockBaselineMode.USER_TARGET_STOCK) {
             val v = targetQtyText.trim().toDoubleOrNull()
-            if (v == null || !v.isFinite() || v <= 0.0) {
+            if (v == null || !v.isFinite() || v <= 0.0 || v > MAX_QUANTITY) {
                 return PolicyValidationResult(null, PolicyValidationError.INVALID_TARGET_QTY)
             }
             v
@@ -226,7 +236,7 @@ object InventoryFormValidators {
                 null
             } else {
                 val v = raw.toDoubleOrNull()
-                if (v == null || !v.isFinite() || v <= 0.0) {
+                if (v == null || !v.isFinite() || v <= 0.0 || v > MAX_QUANTITY) {
                     return PolicyValidationResult(null, PolicyValidationError.INVALID_TARGET_QTY)
                 }
                 v
@@ -253,7 +263,7 @@ object InventoryFormValidators {
             null
         } else {
             val v = trimmedLowAbs.toDoubleOrNull()
-            if (v == null || !v.isFinite() || v < 0.0) {
+            if (v == null || !v.isFinite() || v < 0.0 || v > MAX_QUANTITY) {
                 return PolicyValidationResult(null, PolicyValidationError.INVALID_LOW_ABS_QTY)
             }
             v

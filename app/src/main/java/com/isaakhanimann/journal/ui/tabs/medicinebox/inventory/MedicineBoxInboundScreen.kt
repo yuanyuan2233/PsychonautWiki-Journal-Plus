@@ -174,7 +174,7 @@ fun MedicineBoxInboundScreen(
                             )
                             OutlinedButton(
                                 onClick = { viewModel.resolveBarcode() },
-                                enabled = uiState.rawCodeInput.isNotBlank()
+                                enabled = uiState.rawCodeInput.isNotBlank() && !uiState.isSubmitting
                             ) {
                                 Text(stringResource(R.string.medicine_box_barcode_resolve))
                             }

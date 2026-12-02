@@ -459,6 +459,27 @@ internal class FakeInventoryDao : InventoryDao {
     override suspend fun getTransactionsForIngestion(ingestionId: Int): List<InventoryTransaction> =
         transactionsFlow.value.filter { it.ingestionId == ingestionId }.sortedBy { it.id }
 
+    override suspend fun getRecentTransactionsForBatches(
+        profileId: String,
+        batchIds: List<Long>,
+        txType: InventoryTxType,
+        sinceEpochMillis: Long,
+        limit: Int
+    ): List<InventoryTransaction> {
+        val batchSet = batchIds.toSet()
+        return transactionsFlow.value
+            .asSequence()
+            .filter { tx ->
+                tx.profileId == profileId &&
+                    tx.batchId in batchSet &&
+                    tx.txType == txType &&
+                    tx.createdAt >= sinceEpochMillis
+            }
+            .sortedWith(compareByDescending<InventoryTransaction> { it.createdAt }.thenByDescending { it.id })
+            .take(limit)
+            .toList()
+    }
+
     override suspend fun getAllTransactions(): List<InventoryTransaction> =
         transactionsFlow.value.sortedBy { it.id }
 

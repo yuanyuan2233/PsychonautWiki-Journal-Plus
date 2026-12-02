@@ -19,7 +19,21 @@
 package com.isaakhanimann.journal.di
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import com.isaakhanimann.journal.data.ocr.NcnnOfflineOcrEngine
 import dagger.hilt.android.HiltAndroidApp
 
 @HiltAndroidApp
-class JournalApplication : Application()
+class JournalApplication : Application() {
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            NcnnOfflineOcrEngine.releaseActiveIfInitialized()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        NcnnOfflineOcrEngine.releaseActiveIfInitialized()
+    }
+}

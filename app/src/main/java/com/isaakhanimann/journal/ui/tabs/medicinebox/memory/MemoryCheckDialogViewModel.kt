@@ -2,6 +2,7 @@ package com.isaakhanimann.journal.ui.tabs.medicinebox.memory
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.coordinator.ConfirmDoseRequest
 import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
@@ -27,12 +28,15 @@ import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
 import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import java.time.Clock
 import java.time.Instant
 import java.util.Locale
@@ -46,6 +50,7 @@ sealed interface MemoryCheckActionFeedback {
 
 data class MemoryCheckDialogUiState(
     val isLoading: Boolean = true,
+    val isSubmitting: Boolean = false,
     val occurrence: RoutineOccurrence? = null,
     val schedule: MedicationSchedule? = null,
     val effectiveState: MedicationMemoryState = MedicationMemoryState.DUE,
@@ -60,7 +65,10 @@ data class MemoryCheckDialogUiState(
     val totalRemainingQuantity: Double = 0.0,
     val primaryUnit: String = "",
     val allowedTargets: Set<MedicationMemoryState> = emptySet(),
-    val isSingleMuted: Boolean = false
+    val isSingleMuted: Boolean = false,
+    val requiresHighRiskAck: Boolean = false,
+    val acknowledgedHighRisk: Boolean = false,
+    val isDiscreetModeEnabled: Boolean = false
 ) {
     val primaryBatch: InventoryBatch?
         get() = matchingBatches.firstOrNull()
@@ -131,6 +139,10 @@ class MemoryCheckDialogViewModel private constructor(
         clock = clock
     )
 
+    private val actionMutex = Mutex()
+    private val _isSubmitting = MutableStateFlow(false)
+    private val _highRiskAckByOccurrence = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+
     private val _feedback = MutableStateFlow<MemoryCheckActionFeedback>(MemoryCheckActionFeedback.None)
     val feedback: StateFlow<MemoryCheckActionFeedback> = _feedback.asStateFlow()
 
@@ -138,16 +150,38 @@ class MemoryCheckDialogViewModel private constructor(
         _feedback.value = MemoryCheckActionFeedback.None
     }
 
+    fun setHighRiskWarningAcknowledged(occurrenceId: Int, acknowledged: Boolean) {
+        _highRiskAckByOccurrence.update { current ->
+            current + (occurrenceId to acknowledged)
+        }
+    }
+
+    fun clearHighRiskAck(occurrenceId: Int) {
+        _highRiskAckByOccurrence.update { current ->
+            if (occurrenceId in current) current - occurrenceId else current
+        }
+    }
+
     fun observeDialogState(pendingItem: MedicationMemoryPendingItem): Flow<MemoryCheckDialogUiState> {
+        val controlsFlow = combine(
+            _isSubmitting,
+            _highRiskAckByOccurrence,
+            reminderController.isDiscreetNotificationEnabledFlow
+        ) { submitting, ackMap, discreet ->
+            Triple(submitting, ackMap[pendingItem.occurrenceId] == true, discreet)
+        }
         return combine(
             inventoryDao.getActiveBatchesFlow(pendingItem.profileId),
             routineDao.getScheduleFlow(pendingItem.scheduleId),
-            reminderController.stateVersion
-        ) { activeBatches, schedule, _ ->
+            reminderController.stateVersion,
+            controlsFlow
+        ) { activeBatches, schedule, _, controls ->
+            val (isSubmitting, acknowledgedHighRisk, isDiscreetEnabled) = controls
             val now = clock.instant()
-            val occ = routineDao.getOccurrencesForSchedule(pendingItem.scheduleId)
-                .firstOrNull { it.id == pendingItem.occurrenceId }
-                ?: routineDao.getAllOccurrencesSorted().firstOrNull { it.id == pendingItem.occurrenceId }
+            val occ = routineDao.getOccurrenceByIdAndSchedule(
+                id = pendingItem.occurrenceId,
+                scheduleId = pendingItem.scheduleId
+            )
 
             val scheduledMillis = occ?.scheduledEpochMillis ?: pendingItem.scheduledEpochMillis
             val nextScheduledMillis = schedule?.let {
@@ -178,18 +212,15 @@ class MemoryCheckDialogViewModel private constructor(
                 formulationId = formulationId,
                 substanceName = substanceName
             )
-            val matchedBatchIds = matchedBatches.map { it.id }.toSet()
+            val matchedBatchIds = matchedBatches.map { it.id }.take(500)
             val recentConsumeTxs = if (matchedBatchIds.isNotEmpty()) {
-                inventoryDao.getAllTransactions()
-                    .asSequence()
-                    .filter { tx ->
-                        tx.profileId == pendingItem.profileId &&
-                            tx.batchId in matchedBatchIds &&
-                            tx.txType == InventoryTxType.CONSUME
-                    }
-                    .sortedWith(compareByDescending<InventoryTransaction> { it.createdAt }.thenByDescending { it.id })
-                    .take(RECENT_CONSUME_LIMIT)
-                    .toList()
+                inventoryDao.getRecentTransactionsForBatches(
+                    profileId = pendingItem.profileId,
+                    batchIds = matchedBatchIds,
+                    txType = InventoryTxType.CONSUME,
+                    sinceEpochMillis = 0L,
+                    limit = RECENT_CONSUME_LIMIT
+                )
             } else {
                 emptyList()
             }
@@ -236,8 +267,16 @@ class MemoryCheckDialogViewModel private constructor(
             }
             val primaryUnit = matchedBatches.firstOrNull { it.qtyUnit.isNotBlank() }?.qtyUnit.orEmpty()
 
+            val hasSafetyAlert = safetySummary?.safetyReport?.hasAnyAlert == true
+            val hasHighSeverityDdi = safetySummary?.interactionReport?.findings?.any {
+                it.severityLevel == InteractionSeverityLevel.UNSAFE ||
+                    it.severityLevel == InteractionSeverityLevel.DANGEROUS
+            } == true
+            val requiresHighRiskAck = hasSafetyAlert || hasHighSeverityDdi
+
             MemoryCheckDialogUiState(
                 isLoading = false,
+                isSubmitting = isSubmitting,
                 occurrence = occ,
                 schedule = schedule,
                 effectiveState = effectiveState,
@@ -252,7 +291,10 @@ class MemoryCheckDialogViewModel private constructor(
                 totalRemainingQuantity = totalRemaining,
                 primaryUnit = primaryUnit,
                 allowedTargets = MEDICATION_MEMORY_TRANSITION_MATRIX[effectiveState].orEmpty(),
-                isSingleMuted = occ?.reminderMuted ?: pendingItem.reminderMuted
+                isSingleMuted = occ?.reminderMuted ?: pendingItem.reminderMuted,
+                requiresHighRiskAck = requiresHighRiskAck,
+                acknowledgedHighRisk = acknowledgedHighRisk,
+                isDiscreetModeEnabled = isDiscreetEnabled
             )
         }
     }
@@ -302,8 +344,8 @@ class MemoryCheckDialogViewModel private constructor(
     internal suspend fun executeConfirmOnTime(
         pendingItem: MedicationMemoryPendingItem,
         onResolved: () -> Unit
-    ) {
-        val context = loadContext(pendingItem) ?: return
+    ) = runWithActionGuard {
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val decision = memoryEngine.evaluateTransition(
             fromState = context.effectiveState,
             targetState = MedicationMemoryState.TAKEN_CONFIRMED,
@@ -313,9 +355,9 @@ class MemoryCheckDialogViewModel private constructor(
         )
         if (!decision.allowed) {
             _feedback.value = MemoryCheckActionFeedback.Rejected(
-                decision.rejectionReason ?: "Illegal transition"
+                decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
             )
-            return
+            return@runWithActionGuard
         }
 
         val result = actionCoordinator.confirmDoseOnTime(
@@ -333,9 +375,10 @@ class MemoryCheckDialogViewModel private constructor(
 
     internal suspend fun executeConfirmLateTake(
         pendingItem: MedicationMemoryPendingItem,
-        onResolved: () -> Unit
-    ) {
-        val context = loadContext(pendingItem) ?: return
+        onResolved: () -> Unit,
+        acknowledgedReferenceWarning: Boolean = _highRiskAckByOccurrence.value[pendingItem.occurrenceId] == true
+    ) = runWithActionGuard {
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val decision = memoryEngine.evaluateTransition(
             fromState = context.effectiveState,
             targetState = MedicationMemoryState.LATE_TAKEN,
@@ -345,9 +388,9 @@ class MemoryCheckDialogViewModel private constructor(
         )
         if (!decision.allowed) {
             _feedback.value = MemoryCheckActionFeedback.Rejected(
-                decision.rejectionReason ?: "Illegal transition"
+                decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
             )
-            return
+            return@runWithActionGuard
         }
 
         val result = actionCoordinator.confirmLateTakeDose(
@@ -358,7 +401,7 @@ class MemoryCheckDialogViewModel private constructor(
                 formulationId = context.schedule?.formulationId ?: pendingItem.formulationId,
                 legacySubstanceName = context.schedule?.substanceName ?: pendingItem.substanceName,
                 actionTime = clock.instant(),
-                acknowledgedReferenceWarning = true
+                acknowledgedReferenceWarning = acknowledgedReferenceWarning
             )
         )
         handleCoordinatorResult(result, onResolved)
@@ -367,8 +410,8 @@ class MemoryCheckDialogViewModel private constructor(
     internal suspend fun executeRevertDose(
         pendingItem: MedicationMemoryPendingItem,
         onResolved: () -> Unit
-    ) {
-        val context = loadContext(pendingItem) ?: return
+    ) = runWithActionGuard {
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val decision = memoryEngine.evaluateTransition(
             fromState = context.effectiveState,
             targetState = MedicationMemoryState.DUE,
@@ -378,9 +421,9 @@ class MemoryCheckDialogViewModel private constructor(
         )
         if (!decision.allowed) {
             _feedback.value = MemoryCheckActionFeedback.Rejected(
-                decision.rejectionReason ?: "Illegal transition"
+                decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
             )
-            return
+            return@runWithActionGuard
         }
 
         val result = actionCoordinator.revertConfirmedDose(
@@ -397,12 +440,12 @@ class MemoryCheckDialogViewModel private constructor(
         pendingItem: MedicationMemoryPendingItem,
         snoozeMinutes: Long,
         onResolved: () -> Unit
-    ) {
+    ) = runWithActionGuard {
         if (snoozeMinutes <= 0L) {
             _feedback.value = MemoryCheckActionFeedback.Rejected("Invalid snooze duration")
-            return
+            return@runWithActionGuard
         }
-        val context = loadContext(pendingItem) ?: return
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val now = clock.instant()
         val snoozeUntilMillis = now.plusSeconds(snoozeMinutes * 60L).toEpochMilli()
 
@@ -417,9 +460,9 @@ class MemoryCheckDialogViewModel private constructor(
             )
             if (!decision.allowed) {
                 _feedback.value = MemoryCheckActionFeedback.Rejected(
-                    decision.rejectionReason ?: "Illegal transition"
+                    decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
                 )
-                return
+                return@runWithActionGuard
             }
         }
 
@@ -434,8 +477,8 @@ class MemoryCheckDialogViewModel private constructor(
             handledAt = now
         )
         if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected("Concurrent state update conflict")
-            return
+            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
+            return@runWithActionGuard
         }
 
         val profileId = context.schedule?.profileId ?: pendingItem.profileId
@@ -471,8 +514,8 @@ class MemoryCheckDialogViewModel private constructor(
         onResolved()
     }
 
-    internal suspend fun executeMarkUncertain(pendingItem: MedicationMemoryPendingItem) {
-        val context = loadContext(pendingItem) ?: return
+    internal suspend fun executeMarkUncertain(pendingItem: MedicationMemoryPendingItem) = runWithActionGuard {
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val now = clock.instant()
         val decision = memoryEngine.evaluateTransition(
             fromState = context.effectiveState,
@@ -483,9 +526,9 @@ class MemoryCheckDialogViewModel private constructor(
         )
         if (!decision.allowed) {
             _feedback.value = MemoryCheckActionFeedback.Rejected(
-                decision.rejectionReason ?: "Illegal transition"
+                decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
             )
-            return
+            return@runWithActionGuard
         }
 
         val updated = routineDao.updateOccurrenceMemoryState(
@@ -499,8 +542,8 @@ class MemoryCheckDialogViewModel private constructor(
             handledAt = now
         )
         if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected("Concurrent state update conflict")
-            return
+            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
+            return@runWithActionGuard
         }
 
         memoryTransitionDao.insert(
@@ -522,8 +565,8 @@ class MemoryCheckDialogViewModel private constructor(
     internal suspend fun executeSkipDose(
         pendingItem: MedicationMemoryPendingItem,
         onResolved: () -> Unit
-    ) {
-        val context = loadContext(pendingItem) ?: return
+    ) = runWithActionGuard {
+        val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val now = clock.instant()
         val decision = memoryEngine.evaluateTransition(
             fromState = context.effectiveState,
@@ -534,9 +577,9 @@ class MemoryCheckDialogViewModel private constructor(
         )
         if (!decision.allowed) {
             _feedback.value = MemoryCheckActionFeedback.Rejected(
-                decision.rejectionReason ?: "Illegal transition"
+                decision.rejectionReason ?: FEEDBACK_CODE_ILLEGAL_TRANSITION
             )
-            return
+            return@runWithActionGuard
         }
 
         val updated = routineDao.updateOccurrenceMemoryState(
@@ -550,8 +593,8 @@ class MemoryCheckDialogViewModel private constructor(
             handledAt = now
         )
         if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected("Concurrent state update conflict")
-            return
+            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
+            return@runWithActionGuard
         }
 
         memoryTransitionDao.insert(
@@ -571,8 +614,23 @@ class MemoryCheckDialogViewModel private constructor(
         onResolved()
     }
 
-    internal suspend fun executeToggleSingleMute(occurrenceId: Int, muted: Boolean) {
+    internal suspend fun executeToggleSingleMute(occurrenceId: Int, muted: Boolean) = runWithActionGuard {
         reminderController.muteOccurrence(occurrenceId, muted)
+    }
+
+    private suspend inline fun runWithActionGuard(crossinline block: suspend () -> Unit) {
+        if (!actionMutex.tryLock()) return
+        _isSubmitting.value = true
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_GENERIC)
+        } finally {
+            _isSubmitting.value = false
+            actionMutex.unlock()
+        }
     }
 
     private fun handleCoordinatorResult(
@@ -597,11 +655,12 @@ class MemoryCheckDialogViewModel private constructor(
     }
 
     private suspend fun loadContext(pendingItem: MedicationMemoryPendingItem): LoadedContext? {
-        val occ = routineDao.getOccurrencesForSchedule(pendingItem.scheduleId)
-            .firstOrNull { it.id == pendingItem.occurrenceId }
-            ?: routineDao.getAllOccurrencesSorted().firstOrNull { it.id == pendingItem.occurrenceId }
+        val occ = routineDao.getOccurrenceByIdAndSchedule(
+            id = pendingItem.occurrenceId,
+            scheduleId = pendingItem.scheduleId
+        )
         if (occ == null) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected("Occurrence #${pendingItem.occurrenceId} not found")
+            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_NOT_FOUND)
             return null
         }
         val schedule = routineDao.getSchedule(occ.scheduleId)
@@ -665,6 +724,11 @@ class MemoryCheckDialogViewModel private constructor(
         const val SNOOZE_15_MIN: Long = 15L
         const val SNOOZE_30_MIN: Long = 30L
         const val SNOOZE_60_MIN: Long = 60L
+        internal const val FEEDBACK_CODE_CONFLICT = "ERR_CONCURRENT_CONFLICT"
+        internal const val FEEDBACK_CODE_ILLEGAL_TRANSITION = "ERR_ILLEGAL_TRANSITION"
+        internal const val FEEDBACK_CODE_NOT_FOUND = "ERR_NOT_FOUND"
+        internal const val FEEDBACK_CODE_HIGH_RISK_ACK = "ERR_HIGH_RISK_ACK"
+        internal const val FEEDBACK_CODE_GENERIC = "ERR_GENERIC"
         private const val RECENT_CONSUME_LIMIT: Int = 2
         private const val STAGE_0_STUB_REASON = "Stage 0 Stub"
     }

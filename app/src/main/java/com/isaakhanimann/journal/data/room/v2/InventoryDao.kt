@@ -82,6 +82,19 @@ interface InventoryDao {
     @Query("SELECT * FROM InventoryTransaction WHERE ingestionId = :ingestionId ORDER BY id ASC")
     suspend fun getTransactionsForIngestion(ingestionId: Int): List<InventoryTransaction>
 
+    @Query(
+        "SELECT * FROM InventoryTransaction WHERE profileId = :profileId " +
+            "AND batchId IN (:batchIds) AND txType = :txType " +
+            "AND createdAt >= :sinceEpochMillis ORDER BY createdAt DESC, id DESC LIMIT :limit"
+    )
+    suspend fun getRecentTransactionsForBatches(
+        profileId: String,
+        batchIds: List<Long>,
+        txType: InventoryTxType = InventoryTxType.CONSUME,
+        sinceEpochMillis: Long = 0L,
+        limit: Int = 2
+    ): List<InventoryTransaction>
+
     @Query("SELECT * FROM InventoryTransaction ORDER BY id ASC")
     suspend fun getAllTransactions(): List<InventoryTransaction>
 

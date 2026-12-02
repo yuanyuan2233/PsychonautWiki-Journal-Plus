@@ -74,6 +74,19 @@
     <string name="memory_dialog_mute_single_label">本次静音</string>
     <string name="memory_dialog_coordinator_stub_notice">跨模块原子协调器当前为 Stage 0 占位模式（%1$s），库存联动确认将在 Stage 2 联调启用。</string>
     <string name="memory_dialog_action_rejected">操作未生效：%1$s</string>
+    <string name="memory_dialog_coordinator_stub_safe">当前模式暂未启用库存联动确认。</string>
+    <string name="memory_dialog_action_rejected_safe">当前操作未能完成，请刷新状态后重试。</string>
+    <string name="memory_dialog_err_conflict">记录状态已被并发更新，请刷新后重试。</string>
+    <string name="memory_dialog_err_transition">当前服药状态下不允许执行该操作。</string>
+    <string name="memory_dialog_err_grace_expired">已超出准点宽限期，请使用补服记录。</string>
+    <string name="memory_dialog_err_not_found">未找到对应的服药待核对记录。</string>
+    <string name="memory_dialog_high_risk_ack_label">我已知晓上述 24 小时累计暴露、间隔及相互作用风险提示</string>
+    <string name="memory_dialog_high_risk_ack_required">请先勾选知晓上述风险提示后再确认。</string>
+    <string name="memory_dialog_discreet_masked_title">待核对服药提醒</string>
+    <string name="memory_dialog_discreet_masked_subtitle">隐身模式已隐藏药名、剂量与批号，点击“显示详情”查看。</string>
+    <string name="memory_dialog_discreet_reveal">显示详情</string>
+    <string name="memory_dialog_discreet_hide">隐藏详情</string>
+    <string name="memory_dialog_masked_value">•••</string>
     <string name="memory_action_close">关闭</string>
 
     <!-- 精简时间轴与三级静音 -->

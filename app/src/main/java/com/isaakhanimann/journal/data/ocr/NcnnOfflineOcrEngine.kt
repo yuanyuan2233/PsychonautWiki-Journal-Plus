@@ -15,11 +15,14 @@ import com.equationl.ncnnandroidppocr.bean.DrawModel
 import com.equationl.ncnnandroidppocr.bean.ImageSize
 import com.equationl.ncnnandroidppocr.bean.ModelType
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
+import java.lang.ref.WeakReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
@@ -36,7 +39,7 @@ import kotlin.math.roundToInt
 @Singleton
 class NcnnOfflineOcrEngine @Inject constructor(
     @ApplicationContext private val appContext: Context
-) : OfflineOcrEngine {
+) : OfflineOcrEngine, Closeable {
 
     private val engineMutex = Mutex()
     private var ocrInstance: OCR? = null
@@ -44,11 +47,14 @@ class NcnnOfflineOcrEngine @Inject constructor(
     @Volatile
     private var initialized: Boolean = false
 
+    @Volatile
+    private var pendingRelease: Boolean = false
+
     private val externalModelDir: File
         get() = File(File(appContext.filesDir, "ocr_models"), "ppocrv5_mobile")
 
     override suspend fun isModelReady(): Boolean = withContext(Dispatchers.IO) {
-        if (initialized) return@withContext true
+        if (initialized && ocrInstance != null) return@withContext true
         hasExternalModelFiles() || hasAssetModelFiles()
     }
 
@@ -56,6 +62,9 @@ class NcnnOfflineOcrEngine @Inject constructor(
         withContext(Dispatchers.Default) {
             if (frame.imageBytes.isEmpty()) return@withContext emptyList()
             engineMutex.withLock {
+                if (pendingRelease) {
+                    releaseLocked()
+                }
                 if (!ensureInitializedLocked()) {
                     Log.w(TAG, "ncnn PP-OCRv5 model is not ready; returning empty text blocks")
                     return@withLock emptyList()
@@ -84,16 +93,55 @@ class NcnnOfflineOcrEngine @Inject constructor(
                     }
 
                     merged.sortedWith(compareBy<DrugBoxTextBlock> { it.top }.thenBy { it.left })
-                } catch (e: Throwable) {
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
                     Log.e(TAG, "ncnn PP-OCRv5 detectBitmap failed: ${e.message}", e)
                     emptyList()
                 } finally {
                     if (!decoded.isRecycled) {
                         decoded.recycle()
                     }
+                    if (pendingRelease) {
+                        releaseLocked()
+                    }
                 }
             }
         }
+
+    fun release() {
+        pendingRelease = true
+        if (engineMutex.tryLock()) {
+            try {
+                releaseLocked()
+            } finally {
+                engineMutex.unlock()
+            }
+        }
+    }
+
+    override fun close() {
+        release()
+    }
+
+    private fun releaseLocked() {
+        pendingRelease = false
+        val current = ocrInstance
+        ocrInstance = null
+        initialized = false
+        if (current != null) {
+            try {
+                current.release()
+            } catch (e: Exception) {
+                Log.w(TAG, "ncnn PP-OCRv5 release failed: ${e.message}", e)
+            }
+        }
+        synchronized(activeEngineLock) {
+            if (activeEngineRef?.get() === this) {
+                activeEngineRef = null
+            }
+        }
+    }
 
     private fun runSinglePassLocked(bitmap: Bitmap): List<DrugBoxTextBlock> {
         val result = ocrInstance?.detectBitmap(bitmap, DrawModel.None) ?: return emptyList()
@@ -126,7 +174,7 @@ class NcnnOfflineOcrEngine @Inject constructor(
         if (first.isEmpty()) return second
         val seen = LinkedHashMap<String, DrugBoxTextBlock>()
         for (block in first + second) {
-            val key = block.text.trim().lowercase().replace(Regex("\\s+"), " ")
+            val key = block.text.trim().lowercase().replace(WHITESPACE_REGEX, " ")
             val existing = seen[key]
             if (existing == null || block.confidence > existing.confidence) {
                 seen[key] = block
@@ -140,13 +188,15 @@ class NcnnOfflineOcrEngine @Inject constructor(
      */
     private fun buildEnhancedCenterCrop(source: Bitmap): Bitmap? {
         if (source.width < 120 || source.height < 120) return null
+        var cropped: Bitmap? = null
+        var out: Bitmap? = null
         return try {
             val cropW = (source.width * 0.72f).roundToInt().coerceAtLeast(64)
             val cropH = (source.height * 0.72f).roundToInt().coerceAtLeast(64)
             val left = ((source.width - cropW) / 2).coerceAtLeast(0)
             val top = ((source.height - cropH) / 2).coerceAtLeast(0)
-            val cropped = Bitmap.createBitmap(source, left, top, cropW, cropH)
-            val out = Bitmap.createBitmap(cropW, cropH, Bitmap.Config.ARGB_8888)
+            cropped = Bitmap.createBitmap(source, left, top, cropW, cropH)
+            out = Bitmap.createBitmap(cropW, cropH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             val contrast = 1.38f
             val translate = (-0.5f * contrast + 0.5f) * 255f
@@ -162,20 +212,27 @@ class NcnnOfflineOcrEngine @Inject constructor(
                 colorFilter = ColorMatrixColorFilter(cm)
             }
             canvas.drawBitmap(cropped, 0f, 0f, paint)
-            if (cropped !== source && !cropped.isRecycled) {
-                cropped.recycle()
-            }
-            out
-        } catch (e: Throwable) {
+            val result = out
+            out = null
+            result
+        } catch (e: Exception) {
             Log.w(TAG, "buildEnhancedCenterCrop failed: ${e.message}")
             null
+        } finally {
+            if (cropped != null && cropped !== source && !cropped.isRecycled) {
+                cropped.recycle()
+            }
+            if (out != null && !out.isRecycled) {
+                out.recycle()
+            }
         }
     }
 
     private fun ensureInitializedLocked(): Boolean {
         if (initialized && ocrInstance != null) return true
+        var engine: OCR? = null
         return try {
-            val engine = OCR()
+            engine = OCR()
             val ok = when {
                 hasExternalModelFiles() -> {
                     val dir = externalModelDir
@@ -204,12 +261,20 @@ class NcnnOfflineOcrEngine @Inject constructor(
             if (ok) {
                 ocrInstance = engine
                 initialized = true
+                synchronized(activeEngineLock) {
+                    activeEngineRef = WeakReference(this)
+                }
                 Log.i(TAG, "ncnn PP-OCRv5 mobile engine initialized (Size1080)")
             } else {
+                runCatching { engine.release() }
                 Log.w(TAG, "ncnn PP-OCRv5 mobile engine failed to initialize")
             }
             ok
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) {
+            runCatching { engine?.release() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { engine?.release() }
             Log.e(TAG, "ncnn native init threw exception: ${e.message}", e)
             false
         }
@@ -256,7 +321,7 @@ class NcnnOfflineOcrEngine @Inject constructor(
                 rawBitmap.recycle()
             }
             rotated
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             Log.w(TAG, "Failed to rotate bitmap for OCR: ${e.message}")
             rawBitmap
         }
@@ -270,5 +335,14 @@ class NcnnOfflineOcrEngine @Inject constructor(
         private const val REC_PARAM = "PP_OCRv5_mobile_rec.ncnn.param"
         private const val REC_BIN = "PP_OCRv5_mobile_rec.ncnn.bin"
         private val REQUIRED_MODEL_FILES = listOf(DET_PARAM, DET_BIN, REC_PARAM, REC_BIN)
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        private val activeEngineLock = Any()
+        private var activeEngineRef: WeakReference<NcnnOfflineOcrEngine>? = null
+
+        internal fun releaseActiveIfInitialized() {
+            val engine = synchronized(activeEngineLock) { activeEngineRef?.get() }
+            engine?.release()
+        }
     }
 }

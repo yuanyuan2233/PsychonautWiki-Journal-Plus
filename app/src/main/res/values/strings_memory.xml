@@ -74,6 +74,19 @@
     <string name="memory_dialog_mute_single_label">Mute this reminder</string>
     <string name="memory_dialog_coordinator_stub_notice">Atomic coordinator is currently in Stage 0 stub mode (%1$s); inventory-linked confirmation will activate in Stage 2.</string>
     <string name="memory_dialog_action_rejected">Unable to update: %1$s</string>
+    <string name="memory_dialog_coordinator_stub_safe">Inventory-linked confirmation is unavailable in current stub mode.</string>
+    <string name="memory_dialog_action_rejected_safe">Unable to complete this action. Please refresh and try again.</string>
+    <string name="memory_dialog_err_conflict">Record state changed concurrently. Please refresh and try again.</string>
+    <string name="memory_dialog_err_transition">This action is not allowed in the current state.</string>
+    <string name="memory_dialog_err_grace_expired">On-time window expired. Please record as a late dose.</string>
+    <string name="memory_dialog_err_not_found">Dose occurrence record was not found.</string>
+    <string name="memory_dialog_high_risk_ack_label">I have reviewed the 24h cumulative exposure, interval, and interaction warnings above.</string>
+    <string name="memory_dialog_high_risk_ack_required">Please acknowledge the risk reference above before confirming.</string>
+    <string name="memory_dialog_discreet_masked_title">Dose Verification Reminder</string>
+    <string name="memory_dialog_discreet_masked_subtitle">Details hidden in discreet mode. Tap Reveal to view medication and box info.</string>
+    <string name="memory_dialog_discreet_reveal">Reveal</string>
+    <string name="memory_dialog_discreet_hide">Hide</string>
+    <string name="memory_dialog_masked_value">•••</string>
     <string name="memory_action_close">Close</string>
 
     <!-- Timeline & 3-level mute -->

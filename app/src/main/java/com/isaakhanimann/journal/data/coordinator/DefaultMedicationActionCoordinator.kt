@@ -163,7 +163,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             doseUnitsToDeduct = request.doseUnitsToDeduct,
             actionTime = request.actionTime,
             targetState = MedicationMemoryState.LATE_TAKEN,
-            note = request.note
+            note = request.note,
+            acknowledgedReferenceWarning = request.acknowledgedReferenceWarning
         )
 
     private suspend fun confirmDoseInternal(
@@ -175,7 +176,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         doseUnitsToDeduct: Double?,
         actionTime: Instant,
         targetState: MedicationMemoryState,
-        note: String?
+        note: String?,
+        acknowledgedReferenceWarning: Boolean = false
     ): CoordinatorActionResult = withContext(Dispatchers.IO) {
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
@@ -287,7 +289,12 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             toState = targetState,
                             eventType = if (targetState == MedicationMemoryState.LATE_TAKEN) "LATE_TAKE" else "CONFIRM_DOSE",
                             triggerSource = MemoryTriggerSource.USER,
-                            createdAt = actionTime.toEpochMilli()
+                            createdAt = actionTime.toEpochMilli(),
+                            metaJson = if (targetState == MedicationMemoryState.LATE_TAKEN) {
+                                """{"acknowledgedReferenceWarning":$acknowledgedReferenceWarning}"""
+                            } else {
+                                null
+                            }
                         )
                     )
 

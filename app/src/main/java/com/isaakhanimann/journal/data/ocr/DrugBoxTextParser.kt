@@ -80,27 +80,49 @@ object DrugBoxTextParser {
 
     // 独立日期提取（用于跨行紧跟在“有效期至”之后，或效期面兜底）
     private val STANDALONE_YMD_REGEX = Regex(
-        """(?<!\d)(20[2-4]\d)\s*[./\-年,，。:\s]\s*(0?[1-9]|1[0-2])(?:\s*[./\-月,，。:\s]\s*(0?[1-9]|[12]\d|3[01])\s*日?)?(?!\d)"""
+        """(?<!\d)(20\d{2})\s*[./\-年,，。:\s]\s*(0?[1-9]|1[0-2])(?:\s*[./\-月,，。:\s]\s*(0?[1-9]|[12]\d|3[01])\s*日?)?(?!\d)"""
     )
     private val STANDALONE_COMPACT_REGEX = Regex(
-        """(?<!\d)(20[2-4]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)"""
+        """(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)"""
     )
     private val STANDALONE_MY_REGEX = Regex(
-        """(?<!\d)(0?[1-9]|1[0-2])\s*[./\-]\s*(20[2-4]\d)(?!\d)"""
+        """(?<!\d)(0?[1-9]|1[0-2])\s*[./\-]\s*(20\d{2})(?!\d)"""
     )
+    private val VALID_EXPIRY_YEAR_RANGE = 2000..2100
 
     private val CN_MANUFACTURER_REGEX = Regex(
-        """(?:生产企业|上市许可持有人|生产厂家|制造企业)\s*[:：]?\s*([^\n]{2,40})"""
+        """(?:生产企业|上市许可持有人|生产厂家|制造企业)\s*[:：]?\s*([^\n]{2,80})"""
     )
     private val CN_COMPANY_LINE_REGEX = Regex(
-        """([\u4e00-\u9fa5A-Za-z0-9（）()]{2,32}(?:制药|药业|医药|生物技术|股份有限公司|有限公司))"""
+        """([\u4e00-\u9fa5A-Za-z0-9（）()]{2,48}(?:制药|药业|医药|生物技术|股份有限公司|有限公司))"""
     )
     private val CN_GENERIC_LABEL_REGEX = Regex(
-        """(?:通用名称?|药品名称?)\s*[:：]?\s*([^\n]{2,36})"""
+        """(?:通用名称?|药品名称?)\s*[:：]?\s*([^\n]{2,96})"""
     )
     private val CN_DOSAGE_SUFFIX_REGEX = Regex(
-        """([\u4e00-\u9fa5A-Za-z0-9\-（）()]{2,28}(?:缓释片|缓释胶囊|控释片|肠溶片|肠溶胶囊|口崩片|分散片|咀嚼片|泡腾片|口服溶液|口服液|注射液|混悬液|滴眼液|气雾剂|贴剂|颗粒|胶囊|片|丸|散|栓))"""
+        """([\u4e00-\u9fa5A-Za-z0-9\-（）()]{2,72}(?:缓释片|缓释胶囊|控释片|肠溶片|肠溶胶囊|口崩片|分散片|咀嚼片|泡腾片|口服溶液|口服液|注射液|混悬液|滴眼液|气雾剂|贴剂|颗粒|胶囊|片|丸|散|栓))"""
     )
+
+    private val IMPORT_REG_PREFIX_REGEX = Regex("""^(?:进口药品|医药产品)注册证号[:：\s]*""")
+    private val NDC_DIN_PREFIX_REGEX = Regex("""^(?:NDC|DIN)[:：\s#]*""")
+    private val APPROVAL_SEPARATOR_REGEX = Regex("""[\s\-—–_]+""")
+    private val RELEASE_CR_REGEX = Regex("""\bCR\b""")
+    private val RELEASE_ER_REGEX = Regex("""\b(?:ER|XR|SR|XL|LA|OSMOTIC)\b""")
+    private val RELEASE_EC_REGEX = Regex("""\b(?:EC|DR)\b""")
+    private val RELEASE_ODT_REGEX = Regex("""\bODT\b""")
+    private val RELEASE_DEPOT_REGEX = Regex("""\bDEPOT\b""")
+    private val RELEASE_IR_REGEX = Regex("""\b(?:IR|TABLET|CAPSULE)\b""")
+    private val LOT_LABEL_ONLY_REGEX = Regex("""(?:产品批号|生产批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?$""", RegexOption.IGNORE_CASE)
+    private val LOT_VALUE_ONLY_REGEX = Regex("""^[A-Za-z0-9][A-Za-z0-9\-/]{3,24}$""")
+    private val EN_DRUG_HINT_REGEX = Regex(
+        """\b(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT|CONCERTA|RITALIN)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PACK_MUL_REGEX = Regex("""[×xX*]\s*\d+""")
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val UNIT_TOKEN_REGEX = Regex("""(?i)\b(mg|mcg|ug|ml|iu|tab|tabs|cap|caps|qty|otc|rx|er|xr|ir|sr|cr|ec|dr|odt)\b""")
+    private val PUNCT_DIGIT_STRIP_REGEX = Regex("""[\d\s.\-/,*×xX+()（）\[\]:：]+""")
+    private val ALPHA_WORD_REGEX = Regex("""[A-Za-z]{3,}""")
 
     private val NOISE_LINE_KEYWORDS = listOf(
         "请仔细阅读说明书", "凭医师处方", "在医师指导下", "处方药", "非处方药",
@@ -181,9 +203,9 @@ object DrugBoxTextParser {
     fun normalizeApprovalOrNdc(raw: String): String {
         return normalizeFullWidth(raw)
             .uppercase()
-            .replace(Regex("""^(?:进口药品|医药产品)注册证号[:：\s]*"""), "")
-            .replace(Regex("""^(?:NDC|DIN)[:：\s#]*"""), "")
-            .replace(Regex("""[\s\-—–_]+"""), "")
+            .replace(IMPORT_REG_PREFIX_REGEX, "")
+            .replace(NDC_DIN_PREFIX_REGEX, "")
+            .replace(APPROVAL_SEPARATOR_REGEX, "")
             .trim()
     }
 
@@ -206,12 +228,12 @@ object DrugBoxTextParser {
     private fun detectReleaseMechanism(text: String): ReleaseMechanism? {
         val upper = text.uppercase()
         return when {
-            text.contains("控释") || Regex("""\bCR\b""").containsMatchIn(upper) -> ReleaseMechanism.CR
-            text.contains("缓释") || Regex("""\b(?:ER|XR|SR|XL|LA|OSMOTIC)\b""").containsMatchIn(upper) -> ReleaseMechanism.ER
-            text.contains("肠溶") || Regex("""\b(?:EC|DR)\b""").containsMatchIn(upper) -> ReleaseMechanism.EC
-            text.contains("口崩") || text.contains("口腔崩解") || Regex("""\bODT\b""").containsMatchIn(upper) -> ReleaseMechanism.ODT
-            text.contains("长效注射") || text.contains("微球注射") || Regex("""\bDEPOT\b""").containsMatchIn(upper) -> ReleaseMechanism.DEPOT
-            text.contains("片") || text.contains("胶囊") || Regex("""\b(?:IR|TABLET|CAPSULE)\b""").containsMatchIn(upper) -> ReleaseMechanism.IR
+            text.contains("控释") || RELEASE_CR_REGEX.containsMatchIn(upper) -> ReleaseMechanism.CR
+            text.contains("缓释") || RELEASE_ER_REGEX.containsMatchIn(upper) -> ReleaseMechanism.ER
+            text.contains("肠溶") || RELEASE_EC_REGEX.containsMatchIn(upper) -> ReleaseMechanism.EC
+            text.contains("口崩") || text.contains("口腔崩解") || RELEASE_ODT_REGEX.containsMatchIn(upper) -> ReleaseMechanism.ODT
+            text.contains("长效注射") || text.contains("微球注射") || RELEASE_DEPOT_REGEX.containsMatchIn(upper) -> ReleaseMechanism.DEPOT
+            text.contains("片") || text.contains("胶囊") || RELEASE_IR_REGEX.containsMatchIn(upper) -> ReleaseMechanism.IR
             else -> null
         }
     }
@@ -252,9 +274,9 @@ object DrugBoxTextParser {
         }
         // 支持跨行批号：上一行“产品批号/LOT”，下一行紧跟批号串
         for (i in lines.indices) {
-            if (Regex("""(?:产品批号|生产批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?$""", RegexOption.IGNORE_CASE).containsMatchIn(lines[i])) {
+            if (LOT_LABEL_ONLY_REGEX.containsMatchIn(lines[i])) {
                 val next = lines.getOrNull(i + 1)?.trim() ?: continue
-                if (Regex("""^[A-Za-z0-9][A-Za-z0-9\-/]{3,24}$""").matches(next)) {
+                if (LOT_VALUE_ONLY_REGEX.matches(next)) {
                     return next
                 }
             }
@@ -309,23 +331,35 @@ object DrugBoxTextParser {
             }
         }
 
-        // 6. 全文英文月份效期（如 EXP MAY 2027 / 2027-MAY）
-        EXPIRY_EN_MONTH_REGEX.find(joined)?.let { m ->
-            parseEnglishMonthMatch(m)?.let { return it }
+        // 6. 非生产日期行上的英文月份效期（如 EXP MAY 2027 / 2027-MAY）
+        for (line in lines) {
+            if (MFG_KEYWORD_REGEX.containsMatchIn(line) && !EXPIRY_KEYWORD_REGEX.containsMatchIn(line)) continue
+            EXPIRY_EN_MONTH_REGEX.find(line)?.let { m ->
+                parseEnglishMonthMatch(m)?.let { return it }
+            }
         }
 
-        // 7. 效期面兜底（或非生产日期行出现孤立未来年月）：提取全部合法日期，取最晚日期作为有效期（自动避开生产日期）
+        // 7. 效期面兜底：排除 MFG 及其紧随跨行日期，提取其余合法日期取最晚者作为有效期
         if (allowStandaloneFallback) {
             val allDates = ArrayList<Pair<LocalDate, String>>()
+            var previousLineWasMfgOnly = false
             for (line in lines) {
-                if (MFG_KEYWORD_REGEX.containsMatchIn(line) && !EXPIRY_KEYWORD_REGEX.containsMatchIn(line)) continue
-                allDates += collectStandaloneDates(line)
-            }
-            // 若全都没避开（比如生产日期和有效期写在同一行），再全量扫描取最晚日期
-            if (allDates.isEmpty()) {
-                for (line in lines) {
-                    allDates += collectStandaloneDates(line)
+                val hasMfg = MFG_KEYWORD_REGEX.containsMatchIn(line)
+                val hasExp = EXPIRY_KEYWORD_REGEX.containsMatchIn(line)
+                val lineDates = collectStandaloneDates(line)
+                if (hasMfg && !hasExp) {
+                    if (lineDates.size >= 2) {
+                        allDates += lineDates
+                    }
+                    previousLineWasMfgOnly = lineDates.isEmpty()
+                    continue
                 }
+                if (previousLineWasMfgOnly && !hasExp && lineDates.size <= 1) {
+                    previousLineWasMfgOnly = false
+                    continue
+                }
+                previousLineWasMfgOnly = false
+                allDates += lineDates
             }
             val latest = allDates.maxByOrNull { it.first }
             if (latest != null) {
@@ -368,24 +402,24 @@ object DrugBoxTextParser {
             val mo = m.groupValues[2].toIntOrNull()
             val d = m.groupValues[3].toIntOrNull()
             val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
-            if (date != null && date.year in 2024..2045) out += date to m.value.trim()
+            if (date != null && date.year in VALID_EXPIRY_YEAR_RANGE) out += date to m.value.trim()
         }
         STANDALONE_COMPACT_REGEX.findAll(line).forEach { m ->
             val y = m.groupValues[1].toIntOrNull()
             val mo = m.groupValues[2].toIntOrNull()
             val d = m.groupValues[3].toIntOrNull()
             val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
-            if (date != null && date.year in 2024..2045) out += date to m.value.trim()
+            if (date != null && date.year in VALID_EXPIRY_YEAR_RANGE) out += date to m.value.trim()
         }
         STANDALONE_MY_REGEX.findAll(line).forEach { m ->
             val mo = m.groupValues[1].toIntOrNull()
             val y = m.groupValues[2].toIntOrNull()
-            safeEndOfMonth(y, mo)?.takeIf { it.year in 2024..2045 }?.let { out += it to m.value.trim() }
+            safeEndOfMonth(y, mo)?.takeIf { it.year in VALID_EXPIRY_YEAR_RANGE }?.let { out += it to m.value.trim() }
         }
         EXPIRY_EN_MONTH_REGEX.findAll(line).forEach { m ->
             parseEnglishMonthMatch(m)?.let { (epochDay, raw) ->
                 val date = LocalDate.ofEpochDay(epochDay)
-                if (date.year in 2024..2045) out += date to raw
+                if (date.year in VALID_EXPIRY_YEAR_RANGE) out += date to raw
             }
         }
         return out
@@ -461,8 +495,7 @@ object DrugBoxTextParser {
         for (line in lines) {
             if (shouldSkipLineAsDrugName(line, approvalRaw, manufacturer)) continue
             if (STRENGTH_REGEX.containsMatchIn(line) ||
-                Regex("""\b(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT|CONCERTA|RITALIN)\b""", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(line)
+                EN_DRUG_HINT_REGEX.containsMatchIn(line)
             ) {
                 val stripped = cleanDrugTitleCandidate(line.replace(STRENGTH_REGEX, ""))
                 if (isPlausibleDrugName(stripped)) {
@@ -488,7 +521,7 @@ object DrugBoxTextParser {
         manufacturer: String?
     ): Boolean {
         val trimmed = line.trim()
-        if (trimmed.length < 2 || trimmed.length > 44) return true
+        if (trimmed.length < 2 || trimmed.length > 96) return true
         if (approvalRaw != null && trimmed.contains(approvalRaw)) return true
         if (manufacturer != null && trimmed.contains(manufacturer)) return true
         if (EXPIRY_KEYWORD_REGEX.containsMatchIn(trimmed) || MFG_KEYWORD_REGEX.containsMatchIn(trimmed)) return true
@@ -503,8 +536,8 @@ object DrugBoxTextParser {
         return raw
             .replace(STRENGTH_REGEX, " ")
             .replace(CN_PACK_QTY_REGEX, " ")
-            .replace(Regex("""[×xX*]\s*\d+"""), " ")
-            .replace(Regex("""\s+"""), " ")
+            .replace(PACK_MUL_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
             .trim('-', ',', '，', '、', ':', '：', '/', '(', ')', '（', '）', '[', ']')
     }
@@ -514,14 +547,14 @@ object DrugBoxTextParser {
      */
     fun isPlausibleDrugName(candidate: String): Boolean {
         val text = candidate.trim()
-        if (text.length !in 2..36) return false
+        if (text.length !in 2..80) return false
         val withoutUnits = text
             .replace(STRENGTH_REGEX, "")
-            .replace(Regex("""(?i)\b(mg|mcg|ug|ml|iu|tab|tabs|cap|caps|qty|otc|rx|er|xr|ir|sr|cr|ec|dr|odt)\b"""), "")
-            .replace(Regex("""[\d\s.\-/,*×xX+()（）\[\]:：]+"""), "")
+            .replace(UNIT_TOKEN_REGEX, "")
+            .replace(PUNCT_DIGIT_STRIP_REGEX, "")
         val cjkCount = withoutUnits.count { it in '\u4E00'..'\u9FFF' }
         if (cjkCount >= 2) return true
-        val hasAlphaWord = Regex("""[A-Za-z]{3,}""").containsMatchIn(withoutUnits)
+        val hasAlphaWord = ALPHA_WORD_REGEX.containsMatchIn(withoutUnits)
         return hasAlphaWord
     }
 

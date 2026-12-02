@@ -22,6 +22,7 @@ object MedicineBoxGroupKeyResolver {
     const val PREFIX_COMPOUND = "compound:"
     const val PREFIX_FORM = "form:"
     const val PREFIX_LEGACY = "legacy:"
+    private val WHITESPACE_REGEX = Regex("""\s+""")
 
     fun resolveGroupKey(
         detail: ClinicalFormulationDetailDto?,
@@ -65,7 +66,7 @@ object MedicineBoxGroupKeyResolver {
         val normalized = rawName
             ?.trim()
             ?.lowercase(Locale.ROOT)
-            ?.replace(Regex("""\s+"""), " ")
+            ?.replace(WHITESPACE_REGEX, " ")
             .orEmpty()
         return "$PREFIX_LEGACY$normalized"
     }
