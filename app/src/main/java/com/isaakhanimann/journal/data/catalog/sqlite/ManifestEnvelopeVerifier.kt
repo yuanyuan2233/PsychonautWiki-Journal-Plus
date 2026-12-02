@@ -228,7 +228,7 @@ class ManifestEnvelopeVerifier(
         if (policy.enforceTimeWindow) {
             val now = policy.nowProvider()
             val skew = policy.allowedClockSkewSeconds.coerceAtLeast(0L)
-            if (now.isAfter(expiresAt)) {
+            if (now.isAfter(expiresAt.plusSeconds(skew))) {
                 return ManifestVerifyResult.Invalid("清单已过期：expires_at=$expiresAt，当前=$now")
             }
             if (issuedAt.isAfter(now.plusSeconds(skew))) {

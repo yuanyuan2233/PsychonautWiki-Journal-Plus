@@ -63,16 +63,8 @@ OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
 DATA_VERSION = 2
-DEFAULT_DEMO_ISSUED_AT = "2026-12-02T00:00:00Z"
-DEFAULT_DEMO_EXPIRES_AT = "2027-12-02T00:00:00Z"
-DEFAULT_DEMO_SNAPSHOT_DATE = "2026-12-02"
-DEFAULT_DEMO_BUILT_AT_EPOCH_MILLIS = 1796169600000
-
-# 仅限本地 Demo/单测使用的确定性 Ed25519 测试密钥对（严禁用于真实生产环境，须显式传 --allow-demo-keys）
-DEMO_TEST_KEYS: dict[str, bytes] = {
-    "demo-ed25519-primary-v1": hashlib.sha256(b"journal-v2-demo-primary-key-seed").digest(),
-    "demo-ed25519-backup-v1": hashlib.sha256(b"journal-v2-demo-backup-key-seed").digest(),
-}
+DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
+DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -711,6 +703,18 @@ def load_external_ed25519_private_key(raw_bytes: bytes) -> Ed25519PrivateKey:
     raise ValueError("无法解析外部 Ed25519 私钥（需为 32B 原始字节 / Base64 / Hex 或 PKCS8 PEM）")
 
 
+def resolve_demo_private_key(args: argparse.Namespace) -> Ed25519PrivateKey:
+    seed_text = args.demo_seed or os.environ.get(DEMO_KEY_SEED_ENV, "")
+    if seed_text.strip():
+        digest = hashlib.sha256(f"{args.key_id}:{seed_text.strip()}".encode("utf-8")).digest()
+        return Ed25519PrivateKey.from_private_bytes(digest)
+    print(
+        "[WARN] 未设置 --demo-seed 或 PHARMA_DEMO_KEY_SEED，正在生成一次性随机临时 Ed25519 Demo 密钥",
+        file=sys.stderr,
+    )
+    return Ed25519PrivateKey.generate()
+
+
 def resolve_signing_key(args: argparse.Namespace) -> Ed25519PrivateKey:
     if args.private_key_file:
         return load_external_ed25519_private_key(Path(args.private_key_file).read_bytes())
@@ -720,15 +724,15 @@ def resolve_signing_key(args: argparse.Namespace) -> Ed25519PrivateKey:
             raise RuntimeError(f"环境变量 {args.private_key_env} 未设置或为空")
         return load_external_ed25519_private_key(val.encode("utf-8"))
     if args.allow_demo_keys:
-        if args.key_id not in DEMO_TEST_KEYS:
-            raise RuntimeError(f"未知 Demo key_id={args.key_id}，可选：{sorted(DEMO_TEST_KEYS.keys())}")
+        if args.key_id not in DEMO_DEFAULT_KEY_IDS:
+            raise RuntimeError(f"未知 Demo key_id={args.key_id}，可选：{list(DEMO_DEFAULT_KEY_IDS)}")
         print(
-            "[WARN] 正在使用本地 Demo 测试 Ed25519 私钥签名（仅限开发与单元测试，严禁用于生产发版）",
+            "[WARN] 正在使用外部注入或随机生成的本地 Demo 测试 Ed25519 私钥签名（严禁用于生产发版）",
             file=sys.stderr,
         )
-        return Ed25519PrivateKey.from_private_bytes(DEMO_TEST_KEYS[args.key_id])
+        return resolve_demo_private_key(args)
     raise RuntimeError(
-        "拒绝静默使用内置 Demo 密钥签名：请通过 --private-key-env / --private-key-file 提供外部生产私钥，"
+        "拒绝静默使用测试密钥签名：请通过 --private-key-env / --private-key-file 提供外部生产私钥，"
         "或仅在本地测试时显式传入 --allow-demo-keys。"
     )
 
@@ -744,35 +748,37 @@ def sign_manifest(payload: dict, key_id: str, priv: Ed25519PrivateKey) -> dict:
     }
 
 
-def print_public_keys() -> None:
-    print("Built-in DEMO Ed25519 public keys (32B raw Base64):")
-    for kid, seed in DEMO_TEST_KEYS.items():
-        pub = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
-            Encoding.Raw, PublicFormat.Raw
-        )
-        print(f"  {kid}: {base64.b64encode(pub).decode('ascii')}")
+def print_public_keys(args: argparse.Namespace) -> None:
+    if args.private_key_file or args.private_key_env or args.allow_demo_keys:
+        priv = resolve_signing_key(args)
+        pub = priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        print(f"Ed25519 public key (32B raw Base64) for key_id={args.key_id}:")
+        print(f"  {args.key_id}: {base64.b64encode(pub).decode('ascii')}")
+        return
+    print(
+        "未提供私钥或 --allow-demo-keys；源码中已移除硬编码测试私钥种子。"
+        f"请配合 --private-key-env / --private-key-file 或 --allow-demo-keys --demo-seed / {DEMO_KEY_SEED_ENV} 使用。",
+        file=sys.stderr,
+    )
 
 
 def resolve_build_timestamps(args: argparse.Namespace) -> tuple[str, str, str, int]:
+    now = datetime.now(timezone.utc).replace(microsecond=0)
     if args.reproducible_demo:
-        issued_at = args.issued_at or DEFAULT_DEMO_ISSUED_AT
-        expires_at = args.expires_at or DEFAULT_DEMO_EXPIRES_AT
-        snapshot_date = args.snapshot_date or DEFAULT_DEMO_SNAPSHOT_DATE
-        built_at_ms = (
-            args.built_at_epoch_millis
-            if args.built_at_epoch_millis is not None
-            else DEFAULT_DEMO_BUILT_AT_EPOCH_MILLIS
-        )
-    else:
-        now = datetime.now(timezone.utc).replace(microsecond=0)
-        issued_at = args.issued_at or now.isoformat().replace("+00:00", "Z")
-        expires_at = args.expires_at or (now + timedelta(days=365)).isoformat().replace("+00:00", "Z")
-        snapshot_date = args.snapshot_date or now.strftime("%Y-%m-%d")
-        built_at_ms = (
-            args.built_at_epoch_millis
-            if args.built_at_epoch_millis is not None
-            else int(now.timestamp() * 1000)
-        )
+        if not args.allow_demo_keys:
+            raise RuntimeError("--reproducible-demo 必须显式配合 --allow-demo-keys 使用")
+        if not args.issued_at or not args.expires_at or not args.snapshot_date or args.built_at_epoch_millis is None:
+            raise RuntimeError(
+                "--reproducible-demo 必须显式传入 --issued-at、--expires-at、--snapshot-date 与 --built-at-epoch-millis"
+            )
+    issued_at = args.issued_at or now.isoformat().replace("+00:00", "Z")
+    expires_at = args.expires_at or (now + timedelta(days=365)).isoformat().replace("+00:00", "Z")
+    snapshot_date = args.snapshot_date or now.strftime("%Y-%m-%d")
+    built_at_ms = (
+        args.built_at_epoch_millis
+        if args.built_at_epoch_millis is not None
+        else int(now.timestamp() * 1000)
+    )
     # 校验 ISO-8601 格式合法且 expires_at >= issued_at
     issued_dt = datetime.fromisoformat(issued_at.replace("Z", "+00:00"))
     expires_dt = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
@@ -783,11 +789,12 @@ def resolve_build_timestamps(args: argparse.Namespace) -> tuple[str, str, str, i
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="构建并签名 v2 只读临床药理与上海样例药房分片包")
-    parser.add_argument("--key-id", default="demo-ed25519-primary-v1")
+    parser.add_argument("--key-id", default=None)
     parser.add_argument("--private-key-env", default=None, help="外部 Ed25519 私钥所在环境变量名（32B Base64/Hex/PEM）")
     parser.add_argument("--private-key-file", default=None, help="外部 Ed25519 私钥文件路径（32B raw/Base64/Hex/PEM）")
-    parser.add_argument("--allow-demo-keys", action="store_true", help="显式允许使用内置本地 Demo 测试密钥签名")
-    parser.add_argument("--reproducible-demo", action="store_true", help="使用固定基准时间戳以产出字节可复现 Demo 包")
+    parser.add_argument("--allow-demo-keys", action="store_true", help="显式允许使用本地 Demo 测试密钥签名")
+    parser.add_argument("--demo-seed", default=None, help=f"可选 Demo 测试密钥派生种子（亦可设环境变量 {DEMO_KEY_SEED_ENV}）")
+    parser.add_argument("--reproducible-demo", action="store_true", help="使用显式传入的基准时间戳产出字节可复现 Demo 包")
     parser.add_argument("--issued-at", default=None, help="清单签发时间 ISO-8601 UTC")
     parser.add_argument("--expires-at", default=None, help="清单过期时间 ISO-8601 UTC")
     parser.add_argument("--snapshot-date", default=None, help="药房快照日期 YYYY-MM-DD")
@@ -796,8 +803,12 @@ def main() -> None:
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
 
+    if args.key_id is None:
+        args.key_id = DEMO_DEFAULT_KEY_IDS[0] if args.allow_demo_keys else "prod-ed25519-primary-v1"
+
     if args.print_keys:
-        print_public_keys()
+        print_public_keys(args)
+        return
 
     priv_key = resolve_signing_key(args)
     issued_at, expires_at, snapshot_date, built_at_ms = resolve_build_timestamps(args)

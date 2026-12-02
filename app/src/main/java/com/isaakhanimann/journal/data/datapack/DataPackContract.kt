@@ -64,7 +64,19 @@ interface DataPackManager {
     suspend fun setRegionProfile(profile: RegionProfile)
     suspend fun refreshManifest(): DataPackSyncResult
     suspend fun installOrUpdatePack(packId: String): DataPackSyncResult
-    suspend fun importLocalPackFile(filePath: String, packTypeHint: DataPackType? = null): DataPackSyncResult
+    suspend fun importLocalPackFile(
+        filePath: String,
+        packTypeHint: DataPackType? = null,
+        manifestJson: String? = null,
+        allowUnsignedForDebug: Boolean = false
+    ): DataPackSyncResult
+
+    suspend fun importLocalPackUri(
+        uriString: String,
+        packTypeHint: DataPackType? = null,
+        allowUnsignedForDebug: Boolean = false
+    ): DataPackSyncResult
+
     suspend fun removePack(packId: String): Boolean
     suspend fun getActivePackFilePath(packId: String): String?
     suspend fun getActivePharmaPackPaths(): List<String>

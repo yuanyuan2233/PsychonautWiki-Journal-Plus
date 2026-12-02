@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.ui.tabs.settings.datapack
 
+import android.content.ActivityNotFoundException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
@@ -34,18 +36,24 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.isaakhanimann.journal.BuildConfig
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.datapack.InstalledDataPackState
 import com.isaakhanimann.journal.data.datapack.RegionProfile
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,12 +62,42 @@ fun DataPackManageEntry(
     viewModel: DataPackManageViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var pendingRemovePack by remember { mutableStateOf<InstalledDataPackState?>(null) }
     val safPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             viewModel.importPackFromUri(uri)
         }
+    }
+
+    pendingRemovePack?.let { targetPack ->
+        AlertDialog(
+            onDismissRequest = { pendingRemovePack = null },
+            title = { Text(stringResource(R.string.settings_datapack_remove_confirm_title)) },
+            text = {
+                Text(stringResource(R.string.settings_datapack_remove_confirm_desc, targetPack.displayName))
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !uiState.isBusy,
+                    onClick = {
+                        pendingRemovePack = null
+                        viewModel.removePack(targetPack.packId)
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_datapack_remove_btn),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemovePack = null }) {
+                    Text(stringResource(R.string.settings_outbox_cancel_btn))
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -195,8 +233,33 @@ fun DataPackManageEntry(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (BuildConfig.DEBUG) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_datapack_allow_unsigned_debug),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                Switch(
+                                    checked = uiState.allowUnsignedForDebug,
+                                    enabled = !uiState.isBusy,
+                                    onCheckedChange = viewModel::setAllowUnsignedForDebug
+                                )
+                            }
+                        }
                         Button(
-                            onClick = { safPicker.launch(arrayOf("*/*")) },
+                            onClick = {
+                                try {
+                                    safPicker.launch(SUPPORTED_PACK_MIME_TYPES)
+                                } catch (_: ActivityNotFoundException) {
+                                    viewModel.reportNoPickerError()
+                                }
+                            },
                             enabled = !uiState.isBusy
                         ) {
                             if (uiState.isBusy) {
@@ -214,11 +277,22 @@ fun DataPackManageEntry(
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.settings_datapack_import_action))
                         }
-                        uiState.statusMessage?.let { msg ->
+                        uiState.statusFeedback?.let { fb ->
+                            val text = when {
+                                fb.messageRes != null && fb.formatArg != null ->
+                                    stringResource(fb.messageRes, fb.formatArg)
+                                fb.messageRes != null ->
+                                    stringResource(fb.messageRes)
+                                else -> fb.rawFallbackText.orEmpty()
+                            }
                             Text(
-                                text = msg,
+                                text = text,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (fb.isError) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
                             )
                         }
                     }
@@ -248,7 +322,8 @@ fun DataPackManageEntry(
             items(uiState.installedPacks, key = { it.packId }) { pack ->
                 InstalledPackRowCard(
                     pack = pack,
-                    onRemove = { viewModel.removePack(pack.packId) }
+                    enabled = !uiState.isBusy,
+                    onRequestRemove = { pendingRemovePack = pack }
                 )
             }
         }
@@ -258,7 +333,8 @@ fun DataPackManageEntry(
 @Composable
 private fun InstalledPackRowCard(
     pack: InstalledDataPackState,
-    onRemove: () -> Unit
+    enabled: Boolean,
+    onRequestRemove: () -> Unit
 ) {
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -279,7 +355,7 @@ private fun InstalledPackRowCard(
                     style = MaterialTheme.typography.bodyMedium
                 )
                 val sizeText = if (pack.localSizeBytes >= 1024 * 1024) {
-                    String.format("%.2f MB", pack.localSizeBytes / (1024.0 * 1024.0))
+                    String.format(Locale.ROOT, "%.2f MB", pack.localSizeBytes / (1024.0 * 1024.0))
                 } else {
                     "${(pack.localSizeBytes / 1024L).coerceAtLeast(1L)} KB"
                 }
@@ -295,7 +371,10 @@ private fun InstalledPackRowCard(
                 )
             }
             if (!pack.isBuiltInFallback) {
-                IconButton(onClick = onRemove) {
+                IconButton(
+                    onClick = onRequestRemove,
+                    enabled = enabled
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.DeleteOutline,
                         contentDescription = stringResource(R.string.settings_datapack_remove_action)
@@ -305,3 +384,12 @@ private fun InstalledPackRowCard(
         }
     }
 }
+
+private val SUPPORTED_PACK_MIME_TYPES = arrayOf(
+    "application/zip",
+    "application/gzip",
+    "application/x-gzip",
+    "application/octet-stream",
+    "application/vnd.sqlite3",
+    "*/*"
+)

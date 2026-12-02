@@ -25,4 +25,24 @@
     <string name="settings_outbox_export_json">Export JSON</string>
     <string name="settings_outbox_clear_all">Clear All</string>
     <string name="settings_outbox_empty">No local anonymous drafts yet.</string>
+    <string name="settings_datapack_allow_unsigned_debug">Allow unsigned test packs (Debug only)</string>
+    <string name="settings_datapack_remove_confirm_title">Remove Data Pack?</string>
+    <string name="settings_datapack_remove_confirm_desc">Removing "%1$s" will delete the imported file and fall back to built-in packs.</string>
+    <string name="settings_datapack_remove_btn">Remove</string>
+    <string name="settings_datapack_no_picker">No system document picker found.</string>
+    <string name="settings_datapack_import_success">Imported and activated: %1$s</string>
+    <string name="settings_datapack_import_offline">Strict offline mode is enabled.</string>
+    <string name="settings_datapack_removed">Removed data pack: %1$s</string>
+    <string name="settings_datapack_remove_builtin_forbidden">Built-in fallback packs cannot be removed.</string>
+    <string name="settings_outbox_clear_confirm_title">Clear All Anonymous Drafts?</string>
+    <string name="settings_outbox_clear_confirm_desc">This action cannot be undone. All local anonymous drafts will be permanently deleted.</string>
+    <string name="settings_outbox_delete_confirm_title">Delete Draft Item?</string>
+    <string name="settings_outbox_delete_confirm_desc">This draft will be permanently removed from local storage.</string>
+    <string name="settings_outbox_delete_btn">Delete</string>
+    <string name="settings_outbox_cancel_btn">Cancel</string>
+    <string name="settings_outbox_payload_invalid">Structured summary unavailable.</string>
+    <string name="settings_outbox_export_empty">No anonymous drafts available to export.</string>
+    <string name="settings_outbox_export_success">Exported %1$d anonymous drafts (without any personal medication or account data).</string>
+    <string name="settings_outbox_export_failed">Export failed. Please check destination permissions or storage space.</string>
+    <string name="settings_outbox_cleared">Cleared local anonymous draft outbox.</string>
 </resources>

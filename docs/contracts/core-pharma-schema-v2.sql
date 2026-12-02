@@ -160,9 +160,9 @@ CREATE INDEX IF NOT EXISTS idx_mpv_approval_norm
 CREATE INDEX IF NOT EXISTS idx_mpv_brand
     ON manufactured_product_variant (brand_name_zh);
 
--- 7. 辅助条码映射表（兼容 20 位追溯码前 7 位标识码 / 69 码 / 进口药 GS1 GTIN）
+-- 7. 辅助条码映射表（兼容 20 位追溯码前 7 位标识码 / 69 码 / 进口药 GS1 GTIN / NDC / JAN）
 CREATE TABLE IF NOT EXISTS package_code_mapping (
-    code_type TEXT NOT NULL CHECK (code_type IN ('CN_7_PREFIX', 'EAN_13', 'GS1_GTIN')),
+    code_type TEXT NOT NULL CHECK (code_type IN ('CN_7_PREFIX', 'EAN_13', 'GS1_GTIN', 'NDC', 'JAN')),
     code_prefix_or_gtin TEXT NOT NULL,
     variant_id TEXT NOT NULL,
     pack_quantity REAL,

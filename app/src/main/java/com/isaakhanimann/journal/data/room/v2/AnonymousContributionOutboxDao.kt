@@ -11,6 +11,9 @@ interface AnonymousContributionOutboxDao {
     @Query("SELECT * FROM AnonymousContributionOutbox ORDER BY updatedAt DESC, id DESC")
     fun getAllFlow(): Flow<List<AnonymousContributionOutbox>>
 
+    @Query("SELECT * FROM AnonymousContributionOutbox ORDER BY updatedAt DESC, id DESC")
+    suspend fun getAll(): List<AnonymousContributionOutbox>
+
     @Query("SELECT * FROM AnonymousContributionOutbox WHERE status = :status ORDER BY updatedAt ASC")
     suspend fun getByStatus(status: OutboxStatus): List<AnonymousContributionOutbox>
 

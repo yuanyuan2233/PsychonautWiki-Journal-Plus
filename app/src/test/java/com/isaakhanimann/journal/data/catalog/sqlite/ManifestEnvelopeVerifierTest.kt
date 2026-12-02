@@ -142,12 +142,18 @@ class ManifestEnvelopeVerifierTest {
         assertTrue(verifier.verifyAndParse(signPayload(samplePayload(packType = "PHARMA_EXTENSION")), basePolicy) is ManifestVerifyResult.Valid)
         assertTrue(verifier.verifyAndParse(signPayload(samplePayload(packType = "PHARMA_OVERLAY")), basePolicy) is ManifestVerifyResult.Valid)
 
-        // 过期清单被拒
-        val expiredRes = verifier.verifyAndParse(
-            signPayload(samplePayload(expiresAt = "2026-12-09T23:59:59Z")),
+        // 过期时间仍在时钟偏移容差内（-299s）应对称放行；超出容差（-301s）应被拒
+        val withinSkewExpiredRes = verifier.verifyAndParse(
+            signPayload(samplePayload(expiresAt = "2026-12-09T23:55:01Z")),
             basePolicy
         )
-        assertTrue("过期清单应被拒绝", expiredRes is ManifestVerifyResult.Invalid)
+        assertTrue("时钟偏移容差内过期时间应放行", withinSkewExpiredRes is ManifestVerifyResult.Valid)
+
+        val expiredRes = verifier.verifyAndParse(
+            signPayload(samplePayload(expiresAt = "2026-12-09T23:54:59Z")),
+            basePolicy
+        )
+        assertTrue("超出容差的过期清单应被拒绝", expiredRes is ManifestVerifyResult.Invalid)
 
         // 签发时间大幅超前被拒
         val futureRes = verifier.verifyAndParse(

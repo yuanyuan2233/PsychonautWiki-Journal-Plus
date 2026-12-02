@@ -68,7 +68,9 @@ enum class ProductOriginType {
 enum class PackageCodeType {
     CN_7_PREFIX,
     EAN_13,
-    GS1_GTIN
+    GS1_GTIN,
+    NDC,
+    JAN
 }
 
 /**

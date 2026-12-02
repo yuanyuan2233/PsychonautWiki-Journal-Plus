@@ -2,8 +2,12 @@ package com.isaakhanimann.journal.ui.tabs.settings.datapack
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.BuildConfig
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.datapack.DataPackManager
 import com.isaakhanimann.journal.data.datapack.DataPackSyncResult
 import com.isaakhanimann.journal.data.datapack.InstalledDataPackState
@@ -11,6 +15,7 @@ import com.isaakhanimann.journal.data.datapack.RegionProfile
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,10 +23,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
+
+data class DataPackStatusFeedback(
+    @StringRes val messageRes: Int? = null,
+    val formatArg: String? = null,
+    val rawFallbackText: String? = null,
+    val isError: Boolean = false
+)
 
 data class DataPackManageUiState(
     val isPureOfflineEnabled: Boolean = false,
@@ -29,7 +40,8 @@ data class DataPackManageUiState(
     val regionProfile: RegionProfile = RegionProfile.AUTO,
     val installedPacks: List<InstalledDataPackState> = emptyList(),
     val isBusy: Boolean = false,
-    val statusMessage: String? = null
+    val allowUnsignedForDebug: Boolean = false,
+    val statusFeedback: DataPackStatusFeedback? = null
 )
 
 @HiltViewModel
@@ -39,8 +51,10 @@ class DataPackManageViewModel @Inject constructor(
     private val reminderController: MedicationReminderController
 ) : ViewModel() {
 
+    private val opMutex = Mutex()
     private val busyFlow = MutableStateFlow(false)
-    private val statusFlow = MutableStateFlow<String?>(null)
+    private val allowUnsignedDebugFlow = MutableStateFlow(false)
+    private val statusFlow = MutableStateFlow<DataPackStatusFeedback?>(null)
 
     val uiState: StateFlow<DataPackManageUiState> = combine(
         dataPackManager.isPureOfflineEnabledFlow,
@@ -48,6 +62,7 @@ class DataPackManageViewModel @Inject constructor(
         dataPackManager.regionProfileFlow,
         dataPackManager.installedPacksFlow,
         busyFlow,
+        allowUnsignedDebugFlow,
         statusFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -57,7 +72,8 @@ class DataPackManageViewModel @Inject constructor(
             regionProfile = values[2] as RegionProfile,
             installedPacks = values[3] as List<InstalledDataPackState>,
             isBusy = values[4] as Boolean,
-            statusMessage = values[5] as String?
+            allowUnsignedForDebug = values[5] as Boolean,
+            statusFeedback = values[6] as DataPackStatusFeedback?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -67,7 +83,7 @@ class DataPackManageViewModel @Inject constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            // 确保进入页面时内置分片包已完成冷启动释放并刷新列表
+            cleanupStaleCacheFiles()
             runCatching { dataPackManager.getActivePharmaPackPaths() }
         }
     }
@@ -90,42 +106,100 @@ class DataPackManageViewModel @Inject constructor(
         }
     }
 
+    fun setAllowUnsignedForDebug(enabled: Boolean) {
+        allowUnsignedDebugFlow.value = BuildConfig.DEBUG && enabled
+    }
+
+    fun reportNoPickerError() {
+        statusFlow.value = DataPackStatusFeedback(
+            messageRes = R.string.settings_datapack_no_picker,
+            isError = true
+        )
+    }
+
     fun importPackFromUri(uri: Uri) {
         viewModelScope.launch {
-            busyFlow.value = true
-            statusFlow.value = null
-            val result = withContext(Dispatchers.IO) {
-                val tempFile = File(appContext.cacheDir, "saf_import_${System.currentTimeMillis()}.pack")
+            opMutex.withLock {
+                busyFlow.value = true
+                statusFlow.value = null
                 try {
-                    val input = appContext.contentResolver.openInputStream(uri)
-                        ?: return@withContext DataPackSyncResult.Failed("无法打开所选文件")
-                    input.use { src ->
-                        FileOutputStream(tempFile).use { dst ->
-                            src.copyTo(dst)
-                        }
+                    val result = dataPackManager.importLocalPackUri(
+                        uriString = uri.toString(),
+                        packTypeHint = null,
+                        allowUnsignedForDebug = BuildConfig.DEBUG && allowUnsignedDebugFlow.value
+                    )
+                    statusFlow.value = when (result) {
+                        is DataPackSyncResult.Success -> DataPackStatusFeedback(
+                            messageRes = R.string.settings_datapack_import_success,
+                            formatArg = result.updatedPackIds.joinToString(", "),
+                            isError = false
+                        )
+                        DataPackSyncResult.BlockedPureOffline -> DataPackStatusFeedback(
+                            messageRes = R.string.settings_datapack_import_offline,
+                            isError = true
+                        )
+                        is DataPackSyncResult.Failed -> DataPackStatusFeedback(
+                            rawFallbackText = result.reason,
+                            isError = true
+                        )
                     }
-                    dataPackManager.importLocalPackFile(tempFile.absolutePath, packTypeHint = null)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    DataPackSyncResult.Failed(e.message ?: e::class.java.simpleName)
+                    Log.w(TAG, "importPackFromUri failed", e)
+                    statusFlow.value = DataPackStatusFeedback(
+                        rawFallbackText = "本地导入失败，请核对数据包格式与签名",
+                        isError = true
+                    )
                 } finally {
-                    tempFile.delete()
+                    busyFlow.value = false
                 }
-            }
-            busyFlow.value = false
-            statusFlow.value = when (result) {
-                is DataPackSyncResult.Success -> "已成功导入并激活：${result.updatedPackIds.joinToString(", ")}"
-                DataPackSyncResult.BlockedPureOffline -> "当前处于纯离线模式"
-                is DataPackSyncResult.Failed -> result.reason
             }
         }
     }
 
     fun removePack(packId: String) {
         viewModelScope.launch {
-            busyFlow.value = true
-            val ok = dataPackManager.removePack(packId)
-            busyFlow.value = false
-            statusFlow.value = if (ok) "已移除数据包：$packId" else "内置兜底包不可删除"
+            opMutex.withLock {
+                busyFlow.value = true
+                try {
+                    val ok = dataPackManager.removePack(packId)
+                    statusFlow.value = if (ok) {
+                        DataPackStatusFeedback(
+                            messageRes = R.string.settings_datapack_removed,
+                            formatArg = packId,
+                            isError = false
+                        )
+                    } else {
+                        DataPackStatusFeedback(
+                            messageRes = R.string.settings_datapack_remove_builtin_forbidden,
+                            isError = true
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "removePack failed for $packId", e)
+                    statusFlow.value = DataPackStatusFeedback(
+                        rawFallbackText = "移除数据包失败",
+                        isError = true
+                    )
+                } finally {
+                    busyFlow.value = false
+                }
+            }
         }
+    }
+
+    private fun cleanupStaleCacheFiles() {
+        runCatching {
+            appContext.cacheDir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("saf_import_") && it.name.endsWith(".pack") }
+                ?.forEach { it.delete() }
+        }
+    }
+
+    companion object {
+        private const val TAG = "DataPackManageVM"
     }
 }

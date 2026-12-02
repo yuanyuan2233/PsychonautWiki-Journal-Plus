@@ -104,10 +104,20 @@ object ContractStubModule {
                 BatchCodeType.CN_TRACE_20 -> PackageCodeType.CN_7_PREFIX
                 BatchCodeType.EAN_13 -> PackageCodeType.EAN_13
                 BatchCodeType.GS1_DM -> PackageCodeType.GS1_GTIN
-                else -> null
+                BatchCodeType.NDC -> PackageCodeType.NDC
+                BatchCodeType.JAN -> PackageCodeType.JAN
+                BatchCodeType.OCR_BOX,
+                BatchCodeType.MANUAL -> null
             }
-            val mapping = if (mappingType != null && !key.isNullOrBlank()) {
+            val directMapping = if (mappingType != null && !key.isNullOrBlank()) {
                 catalogReader.resolvePackageCode(mappingType, key)
+            } else {
+                null
+            }
+            val mapping = directMapping ?: if (
+                parsed.codeType == BatchCodeType.EAN_13 && !parsed.gtin.isNullOrBlank()
+            ) {
+                catalogReader.resolvePackageCode(PackageCodeType.GS1_GTIN, parsed.gtin)
             } else {
                 null
             }

@@ -2,12 +2,16 @@ package com.isaakhanimann.journal.ui.tabs.settings.datapack
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutbox
 import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -15,6 +19,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -31,9 +37,16 @@ private data class OutboxExportItem(
     val createdAt: Long
 )
 
+data class OutboxStatusFeedback(
+    @StringRes val messageRes: Int,
+    val countArg: Int? = null,
+    val isError: Boolean = false
+)
+
 data class AnonymousOutboxUiState(
     val items: List<AnonymousContributionOutbox> = emptyList(),
-    val statusMessage: String? = null
+    val isBusy: Boolean = false,
+    val statusFeedback: OutboxStatusFeedback? = null
 )
 
 @HiltViewModel
@@ -42,61 +55,123 @@ class AnonymousOutboxViewModel @Inject constructor(
     private val outboxDao: AnonymousContributionOutboxDao
 ) : ViewModel() {
 
+    private val opMutex = Mutex()
     private val json = Json { prettyPrint = true; encodeDefaults = true }
-    private val statusFlow = MutableStateFlow<String?>(null)
+    private val busyFlow = MutableStateFlow(false)
+    private val statusFlow = MutableStateFlow<OutboxStatusFeedback?>(null)
 
     val uiState: StateFlow<AnonymousOutboxUiState> = combine(
         outboxDao.getAllFlow(),
+        busyFlow,
         statusFlow
-    ) { items, msg ->
-        AnonymousOutboxUiState(items = items, statusMessage = msg)
+    ) { items, busy, feedback ->
+        AnonymousOutboxUiState(items = items, isBusy = busy, statusFeedback = feedback)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = AnonymousOutboxUiState()
     )
 
+    fun reportNoPickerError() {
+        statusFlow.value = OutboxStatusFeedback(
+            messageRes = R.string.settings_datapack_no_picker,
+            isError = true
+        )
+    }
+
     fun deleteItem(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            outboxDao.deleteById(id)
+        viewModelScope.launch {
+            opMutex.withLock {
+                busyFlow.value = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        outboxDao.deleteById(id)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "deleteItem($id) failed", e)
+                } finally {
+                    busyFlow.value = false
+                }
+            }
         }
     }
 
     fun clearAll() {
-        viewModelScope.launch(Dispatchers.IO) {
-            outboxDao.deleteAll()
-            statusFlow.value = "已清空本地脱敏草稿箱"
+        viewModelScope.launch {
+            opMutex.withLock {
+                busyFlow.value = true
+                try {
+                    withContext(Dispatchers.IO) {
+                        outboxDao.deleteAll()
+                    }
+                    statusFlow.value = OutboxStatusFeedback(
+                        messageRes = R.string.settings_outbox_cleared,
+                        isError = false
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "clearAll failed", e)
+                } finally {
+                    busyFlow.value = false
+                }
+            }
         }
     }
 
     fun exportToUri(uri: Uri) {
         viewModelScope.launch {
-            val current = uiState.value.items
-            if (current.isEmpty()) {
-                statusFlow.value = "当前没有可导出的脱敏草稿"
-                return@launch
-            }
-            val msg = withContext(Dispatchers.IO) {
-                runCatching {
-                    val payload = json.encodeToString(
-                        current.map {
-                            OutboxExportItem(
-                                uid = it.uid,
-                                reportType = it.reportType.name,
-                                targetKey = it.targetKey,
-                                payloadJson = it.payloadJson,
-                                status = it.status.name,
-                                createdAt = it.createdAt
+            opMutex.withLock {
+                busyFlow.value = true
+                try {
+                    val feedback = withContext(Dispatchers.IO) {
+                        val current = outboxDao.getAll()
+                        if (current.isEmpty()) {
+                            return@withContext OutboxStatusFeedback(
+                                messageRes = R.string.settings_outbox_export_empty,
+                                isError = true
                             )
                         }
+                        val payload = json.encodeToString(
+                            current.map {
+                                OutboxExportItem(
+                                    uid = it.uid,
+                                    reportType = it.reportType.name,
+                                    targetKey = it.targetKey,
+                                    payloadJson = it.payloadJson,
+                                    status = it.status.name,
+                                    createdAt = it.createdAt
+                                )
+                            }
+                        )
+                        appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(payload.toByteArray(Charsets.UTF_8))
+                        } ?: error("Output stream unavailable")
+                        OutboxStatusFeedback(
+                            messageRes = R.string.settings_outbox_export_success,
+                            countArg = current.size,
+                            isError = false
+                        )
+                    }
+                    statusFlow.value = feedback
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "exportToUri failed", e)
+                    statusFlow.value = OutboxStatusFeedback(
+                        messageRes = R.string.settings_outbox_export_failed,
+                        isError = true
                     )
-                    appContext.contentResolver.openOutputStream(uri)?.use { os ->
-                        os.write(payload.toByteArray(Charsets.UTF_8))
-                    } ?: error("无法写入导出文件")
-                    "已导出 ${current.size} 条脱敏草稿（不含任何个人用药与账号信息）"
-                }.getOrElse { "导出失败：${it.message}" }
+                } finally {
+                    busyFlow.value = false
+                }
             }
-            statusFlow.value = msg
         }
+    }
+
+    companion object {
+        private const val TAG = "AnonymousOutboxVM"
     }
 }

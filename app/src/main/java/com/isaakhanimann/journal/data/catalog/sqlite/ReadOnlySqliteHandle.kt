@@ -4,32 +4,42 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import java.io.Closeable
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.locks.ReentrantReadWriteLock
 
 /**
  * 线程安全的只读 SQLite 连接持有器（严格 OPEN_READONLY）：
  * - 查询期持有读锁（支持多线程并发 rawQuery）；
- * - 路径切换与 close() 持有写锁，确保全部在途查询退出后才关闭底层 SQLiteDatabase，彻底消除 Use-After-Close 竞态；
+ * - 路径或文件元数据（inode/修改时间/长度）变更及 close() 持有写锁，确保全部在途查询退出后才关闭旧 SQLiteDatabase；
  * - 统一捕获 SQLiteException 并通过回调暴露诊断信息，防止坏库/缺表异常击穿调用方。
  */
 internal class ReadOnlySqliteHandle(
     private val onWarning: (String) -> Unit = {}
 ) : Closeable {
 
+    private data class FileStamp(
+        val lastModifiedMillis: Long,
+        val length: Long,
+        val fileKeySignature: String?
+    )
+
     private val rwLock = ReentrantReadWriteLock()
     private var cachedPath: String? = null
+    private var cachedStamp: FileStamp? = null
     private var cachedDb: SQLiteDatabase? = null
 
     fun <T> withDatabase(file: File?, block: (SQLiteDatabase) -> T): T? {
         if (file == null || !file.isFile || file.length() == 0L) return null
         val targetPath = file.absolutePath
+        val targetStamp = readFileStamp(file)
 
         val readLock = rwLock.readLock()
         val writeLock = rwLock.writeLock()
 
         readLock.lock()
         val fastDb = cachedDb
-        if (fastDb != null && fastDb.isOpen && cachedPath == targetPath) {
+        if (fastDb != null && fastDb.isOpen && cachedPath == targetPath && cachedStamp == targetStamp) {
             return try {
                 block(fastDb)
             } catch (e: SQLiteException) {
@@ -45,13 +55,15 @@ internal class ReadOnlySqliteHandle(
         writeLock.lock()
         var downgradedToRead = false
         try {
+            val refreshedStamp = readFileStamp(file)
             val current = cachedDb
-            val dbToUse = if (current != null && current.isOpen && cachedPath == targetPath) {
+            val dbToUse = if (current != null && current.isOpen && cachedPath == targetPath && cachedStamp == refreshedStamp) {
                 current
             } else {
                 closeQuietly(current)
                 cachedDb = null
                 cachedPath = null
+                cachedStamp = null
                 val opened = try {
                     SQLiteDatabase.openDatabase(targetPath, null, SQLiteDatabase.OPEN_READONLY)
                 } catch (e: SQLiteException) {
@@ -59,6 +71,7 @@ internal class ReadOnlySqliteHandle(
                     return null
                 }
                 cachedPath = targetPath
+                cachedStamp = refreshedStamp
                 cachedDb = opened
                 opened
             }
@@ -87,9 +100,21 @@ internal class ReadOnlySqliteHandle(
             closeQuietly(cachedDb)
             cachedDb = null
             cachedPath = null
+            cachedStamp = null
         } finally {
             writeLock.unlock()
         }
+    }
+
+    private fun readFileStamp(file: File): FileStamp {
+        val fileKeySig = runCatching {
+            Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).fileKey()?.toString()
+        }.getOrNull()
+        return FileStamp(
+            lastModifiedMillis = file.lastModified(),
+            length = file.length(),
+            fileKeySignature = fileKeySig
+        )
     }
 
     private fun closeQuietly(db: SQLiteDatabase?) {

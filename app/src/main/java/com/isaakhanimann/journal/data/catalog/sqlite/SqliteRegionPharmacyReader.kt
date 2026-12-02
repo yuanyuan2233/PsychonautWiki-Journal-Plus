@@ -6,6 +6,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.Closeable
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 data class PharmacyPoiDto(
@@ -45,9 +47,23 @@ class SqliteRegionPharmacyReader(
 ) : Closeable {
 
     private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
+    private val activeCityFiles = ConcurrentHashMap<String, File>()
 
     override fun close() {
+        activeCityFiles.clear()
         pool.close()
+    }
+
+    private fun resolveActiveCityDb(cityCode: String): File? {
+        val key = cityCode.trim().lowercase(Locale.ROOT)
+        val dbFile = regionDbProvider(cityCode)?.takeIf { it.isFile && it.length() > 0L }
+        if (dbFile != null) {
+            activeCityFiles[key] = dbFile
+        } else {
+            activeCityFiles.remove(key)
+        }
+        pool.retainActiveFiles(activeCityFiles.values.distinct())
+        return dbFile
     }
 
     suspend fun listPharmacies(
@@ -58,8 +74,7 @@ class SqliteRegionPharmacyReader(
         query: String? = null,
         limit: Int = 100
     ): List<PharmacyPoiDto> = withContext(Dispatchers.IO) {
-        val dbFile = regionDbProvider(cityCode) ?: return@withContext emptyList()
-        if (!dbFile.isFile || dbFile.length() == 0L) return@withContext emptyList()
+        val dbFile = resolveActiveCityDb(cityCode) ?: return@withContext emptyList()
 
         val args = ArrayList<String>()
         val where = StringBuilder("p.city_code = ?")
@@ -100,14 +115,24 @@ class SqliteRegionPharmacyReader(
             val out = ArrayList<PharmacyPoiDto>()
             db.rawQuery(sql, args.toTypedArray()).use { c ->
                 while (c.moveToNext()) {
+                    if (c.isNull(5) || c.isNull(6)) {
+                        onDiagnosticWarning("跳过缺失经纬度的药房记录：${c.getString(0)}")
+                        continue
+                    }
+                    val lat = c.getDouble(5)
+                    val lng = c.getDouble(6)
+                    if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+                        onDiagnosticWarning("跳过非法经纬度的药房记录：${c.getString(0)} ($lat, $lng)")
+                        continue
+                    }
                     out += PharmacyPoiDto(
                         pharmacyId = c.getString(0),
                         cityCode = c.getString(1),
                         name = c.getString(2),
                         address = c.getString(3),
                         district = c.getStringOrNull(4),
-                        lat = c.getDouble(5),
-                        lng = c.getDouble(6),
+                        lat = lat,
+                        lng = lng,
                         coordCrs = c.getString(7),
                         isMedInsurance = c.getInt(8) == 1,
                         is24h = c.getInt(9) == 1,
@@ -125,8 +150,7 @@ class SqliteRegionPharmacyReader(
         cityCode: String,
         pharmacyId: String
     ): List<PharmacyProductSnapshotDto> = withContext(Dispatchers.IO) {
-        val dbFile = regionDbProvider(cityCode) ?: return@withContext emptyList()
-        if (!dbFile.isFile || dbFile.length() == 0L) return@withContext emptyList()
+        val dbFile = resolveActiveCityDb(cityCode) ?: return@withContext emptyList()
 
         pool.withDatabase(dbFile) { db ->
             val out = ArrayList<PharmacyProductSnapshotDto>()

@@ -43,6 +43,7 @@ interface TraceCodeResolver {
 object DrugCodePreParser {
 
     private const val GS_CHAR = '\u001D'
+    private val WHITESPACE_REGEX = Regex("""\s+""")
     private val CN_TRACE_20_REGEX = Regex("""^8\d{19}$""")
     private val EAN_13_REGEX = Regex("""^\d{13}$""")
     private val UPC_A_REGEX = Regex("""^\d{12}$""")
@@ -56,7 +57,7 @@ object DrugCodePreParser {
         }
 
         // 1. 中国 20 位药品追溯码（8 开头 20 位数字，前 7 位为药品标识码）
-        val digitsOnly = trimmed.replace(Regex("""\s+"""), "")
+        val digitsOnly = trimmed.replace(WHITESPACE_REGEX, "")
         if (CN_TRACE_20_REGEX.matches(digitsOnly)) {
             return ParsedDrugCode(
                 rawCode = digitsOnly,
