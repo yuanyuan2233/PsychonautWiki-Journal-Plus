@@ -364,4 +364,165 @@ class AuditRegressionPharmaEngineTest {
         )
         assertTrue(zeroSim.points.all { it.parentConcentration.isFinite() && it.parentConcentration >= 0.0 })
     }
+
+    @Test
+    fun nonCypUgtRulesRespectSubjectRouteAndWeakInhibitorsAndSimvastatinAmplification() {
+        val valproate = ActiveMoietyDto(
+            moietyId = "moi:valproate",
+            canonicalNameZh = "丙戊酸钠",
+            cyp450ProfileJson = """{"moderateInhibitors":["CYP2C9"]}"""
+        )
+        val lamotrigine = ActiveMoietyDto(
+            moietyId = "moi:lamotrigine",
+            canonicalNameZh = "拉莫三嗪",
+            cyp450ProfileJson = """{"substrates":["UGT1A4"]}"""
+        )
+        val estradiol = ActiveMoietyDto(
+            moietyId = "moi:estradiol",
+            canonicalNameZh = "雌二醇",
+            cyp450ProfileJson = """{"substrates":["CYP3A4"]}"""
+        )
+
+        val valproateRule = DrugInteractionRuleDto(
+            ruleId = "ddi:valproate_lamotrigine_ugt",
+            subjectType = InteractionTargetType.MOIETY,
+            subjectId = "moi:valproate",
+            objectType = InteractionTargetType.MOIETY,
+            objectId = "moi:lamotrigine",
+            mechanismType = InteractionMechanismType.PK_NON_CYP_INHIBITION,
+            enzymeCode = "UGT1A4",
+            halfLifeMultiplier = 2.2,
+            severityLevel = InteractionSeverityLevel.DANGEROUS,
+            summaryZh = "丙戊酸钠抑制 UGT1A4"
+        )
+        val oralEstradiolRule = DrugInteractionRuleDto(
+            ruleId = "ddi:estradiol_lamotrigine_ugt",
+            subjectType = InteractionTargetType.MOIETY,
+            subjectId = "moi:estradiol",
+            objectType = InteractionTargetType.MOIETY,
+            objectId = "moi:lamotrigine",
+            mechanismType = InteractionMechanismType.PK_NON_CYP_INDUCTION,
+            enzymeCode = "UGT1A4",
+            halfLifeMultiplier = 0.55,
+            severityLevel = InteractionSeverityLevel.CAUTION,
+            summaryZh = "口服雌二醇诱导 UGT1A4",
+            subjectRoute = "ORAL"
+        )
+        val transdermalEstradiolRule = DrugInteractionRuleDto(
+            ruleId = "ddi:estradiol_transdermal_lamotrigine_info",
+            subjectType = InteractionTargetType.MOIETY,
+            subjectId = "moi:estradiol",
+            objectType = InteractionTargetType.MOIETY,
+            objectId = "moi:lamotrigine",
+            mechanismType = InteractionMechanismType.PK_NON_CYP_INDUCTION,
+            enzymeCode = "UGT1A4",
+            halfLifeMultiplier = null,
+            severityLevel = InteractionSeverityLevel.INFO,
+            summaryZh = "透皮雌二醇对 UGT1A4 影响轻微",
+            subjectRoute = "TRANSDERMAL"
+        )
+
+        // 1. 丙戊酸钠非 CYP UGT 抑制正常聚合为 2.2x 半衰期乘子
+        val valpReport = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(valproate, lamotrigine),
+            rules = listOf(valproateRule)
+        )
+        assertEquals(2.2, valpReport.kineticModifiersByMoiety.getValue("moi:lamotrigine").halfLifeMultiplier, 1e-9)
+
+        // 2. 口服雌二醇触发 0.55x 诱导，透皮雌二醇凝胶不触发 0.55x
+        val oralReport = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(estradiol, lamotrigine),
+            rules = listOf(oralEstradiolRule, transdermalEstradiolRule),
+            routesByMoiety = mapOf("moi:estradiol" to setOf("ORAL"))
+        )
+        assertEquals(0.55, oralReport.kineticModifiersByMoiety.getValue("moi:lamotrigine").halfLifeMultiplier, 1e-9)
+
+        val gelReport = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(estradiol, lamotrigine),
+            rules = listOf(oralEstradiolRule, transdermalEstradiolRule),
+            routesByMoiety = mapOf("moi:estradiol" to setOf("TRANSDERMAL"))
+        )
+        assertEquals(1.0, gelReport.kineticModifiersByMoiety.getValue("moi:lamotrigine").halfLifeMultiplier, 1e-9)
+        assertEquals(1, gelReport.findings.size)
+        assertEquals(InteractionSeverityLevel.INFO, gelReport.findings.first().severityLevel)
+
+        // 3. 舍曲林弱 CYP2D6 抑制不触发自动中/强抑制剂规则且零 parseWarnings
+        val sertraline = ActiveMoietyDto(
+            moietyId = "moi:sertraline",
+            canonicalNameZh = "舍曲林",
+            cyp450ProfileJson = """{"substrates":["CYP2C19"],"weakInhibitors":["CYP2D6"]}"""
+        )
+        val dxm = ActiveMoietyDto(
+            moietyId = "moi:dextromethorphan",
+            canonicalNameZh = "右美沙芬",
+            cyp450ProfileJson = """{"substrates":["CYP2D6"]}"""
+        )
+        val weakReport = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(sertraline, dxm),
+            rules = emptyList()
+        )
+        assertTrue(weakReport.parseWarnings.isEmpty())
+        assertTrue(weakReport.findings.none { it.ruleId.startsWith("auto_cyp:") })
+
+        // 4. 辛伐他汀 10 倍活性酸暴增不被旧版 3.0 上限截断
+        val clarithromycin = ActiveMoietyDto(
+            moietyId = "moi:clarithromycin",
+            canonicalNameZh = "克拉霉素",
+            pharmaClassCodesJson = """["CYP3A4_STRONG_INHIBITOR"]""",
+            cyp450ProfileJson = """{"strongInhibitors":["CYP3A4"]}"""
+        )
+        val simvastatin = ActiveMoietyDto(
+            moietyId = "moi:simvastatin",
+            canonicalNameZh = "辛伐他汀",
+            cyp450ProfileJson = """{"substrates":["CYP3A4"]}"""
+        )
+        val simvRule = DrugInteractionRuleDto(
+            ruleId = "rule:cyp3a4_strong_inhibitor_simvastatin",
+            subjectType = InteractionTargetType.PHARMA_CLASS,
+            subjectId = "CYP3A4_STRONG_INHIBITOR",
+            objectType = InteractionTargetType.MOIETY,
+            objectId = "moi:simvastatin",
+            mechanismType = InteractionMechanismType.PK_CYP_INHIBITION,
+            enzymeCode = "CYP3A4",
+            halfLifeMultiplier = 3.0,
+            activeMetaboliteMultiplier = 10.0,
+            severityLevel = InteractionSeverityLevel.DANGEROUS,
+            summaryZh = "CYP3A4 强抑制剂使辛伐他汀暴露暴增约 10 倍"
+        )
+        val simvReport = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(clarithromycin, simvastatin),
+            rules = listOf(simvRule)
+        )
+        assertEquals(10.0, simvReport.kineticModifiersByMoiety.getValue("moi:simvastatin").activeMetaboliteMultiplier, 1e-9)
+    }
+
+    @Test
+    fun depotFlipFlopWashoutIsNeverTruncatedByOralDefaultWashout() {
+        val paliperidone = ActiveMoietyDto(
+            moietyId = "moi:paliperidone",
+            canonicalNameZh = "帕利哌酮",
+            referenceHalfLifeHours = 23.0,
+            defaultWashoutHours = 120.0
+        )
+        val depotForm = ClinicalFormulationDto(
+            formulationId = "frm:paliperidone_palmitate:injection:depot:100mg",
+            genericNameZh = "棕榈酸帕利哌酮注射液",
+            dosageForm = "长效注射液",
+            releaseMechanism = ReleaseMechanism.DEPOT,
+            route = "INTRAMUSCULAR",
+            halfLifeHours = 720.0,
+            tmaxHours = 312.0,
+            pkRole = ClinicalPkRole.DEPOT_FLIP_FLOP
+        )
+        val sim = ClinicalPkSimulator.simulate(
+            formulation = depotForm,
+            doses = listOf(ClinicalDoseEvent(0.0, 100.0)),
+            sampleTimesHours = listOf(0.0, 312.0, 720.0),
+            primaryMoiety = paliperidone
+        )
+        assertTrue(
+            "Depot 长效制剂洗脱期必须至少按 5×720h=3600h 计算，实得=${sim.washoutHours}",
+            sim.washoutHours >= 3600.0 - 1e-6
+        )
+    }
 }

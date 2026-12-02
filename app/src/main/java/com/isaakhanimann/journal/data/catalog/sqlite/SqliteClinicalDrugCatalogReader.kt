@@ -523,12 +523,14 @@ class SqliteClinicalDrugCatalogReader private constructor(
         for (file in resolveActiveFiles()) {
             pool.withDatabase(file) { db ->
                 if (!SqliteReadOnlyUtils.hasTable(db, "drug_interaction_rule")) return@withDatabase
+                val hasSubjectRouteCol = hasColumn(db, "drug_interaction_rule", "subject_route")
+                val subjectRouteSelect = if (hasSubjectRouteCol) ", subject_route" else ""
                 for ((subjTypeName, batchIds) in subjectBatches) {
                     val placeholders = batchIds.joinToString(",") { "?" }
                     val sql = """
                         SELECT rule_id, subject_type, subject_id, object_type, object_id,
                                mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
-                               is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref
+                               is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref$subjectRouteSelect
                         FROM drug_interaction_rule
                         WHERE subject_type = ? AND subject_id IN ($placeholders)
                     """.trimIndent()
@@ -558,7 +560,8 @@ class SqliteClinicalDrugCatalogReader private constructor(
                                     severityLevel = parseEnum(c.getString(10), InteractionSeverityLevel.INFO),
                                     summaryZh = c.getString(11),
                                     detailZh = c.getStringOrNull(12),
-                                    sourceRef = c.getStringOrNull(13)
+                                    sourceRef = c.getStringOrNull(13),
+                                    subjectRoute = if (hasSubjectRouteCol) c.getStringOrNull(14) else null
                                 )
                             }
                         }
@@ -734,6 +737,17 @@ class SqliteClinicalDrugCatalogReader private constructor(
             }
         }
         return out
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1).equals(column, ignoreCase = true)) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private fun Cursor.getStringOrNull(idx: Int): String? = if (isNull(idx)) null else getString(idx)

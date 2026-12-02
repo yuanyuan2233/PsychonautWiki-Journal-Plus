@@ -128,10 +128,20 @@ class MemorySafetyGuardHelper private constructor(
         val historyRecords = ArrayList<HistoricalExposureRecord>(recentIngestions.size)
         val interactionMoieties = LinkedHashMap<String, ActiveMoietyDto>()
         val prodrugMoietyIds = HashSet<String>()
+        val routesByMoiety = HashMap<String, MutableSet<String>>()
 
         fun collectMoietiesFrom(detail: ClinicalFormulationDetailDto) {
+            val routeNorm = detail.formulation.route.trim().uppercase(Locale.ROOT)
             detail.moieties.forEach { moiety ->
                 interactionMoieties.putIfAbsent(moiety.moietyId, moiety)
+                if (routeNorm.isNotEmpty()) {
+                    routesByMoiety.getOrPut(moiety.moietyId) { LinkedHashSet() } += routeNorm
+                }
+            }
+            if (routeNorm.isNotEmpty()) {
+                detail.components.forEach { comp ->
+                    routesByMoiety.getOrPut(comp.moietyId) { LinkedHashSet() } += routeNorm
+                }
             }
             if (detail.formulation.pkRole == ClinicalPkRole.PRODRUG) {
                 detail.components.forEach { prodrugMoietyIds += it.moietyId }
@@ -194,7 +204,8 @@ class MemorySafetyGuardHelper private constructor(
             ClinicalInteractionAndSafetyEngine.evaluateInteractions(
                 activeMoieties = uniqueMoieties,
                 rules = rules,
-                prodrugMoietyIds = prodrugMoietyIds
+                prodrugMoietyIds = prodrugMoietyIds,
+                routesByMoiety = routesByMoiety
             )
         } else {
             InteractionEvaluationReport(

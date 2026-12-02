@@ -184,6 +184,8 @@ CREATE TABLE IF NOT EXISTS drug_interaction_rule (
         CHECK (mechanism_type IN (
             'PK_CYP_INHIBITION',
             'PK_CYP_INDUCTION',
+            'PK_NON_CYP_INHIBITION',
+            'PK_NON_CYP_INDUCTION',
             'PK_PRODRUG_BLOCK',
             'PD_SEROTONERGIC',
             'PD_CNS_DEPRESSION',
@@ -198,7 +200,8 @@ CREATE TABLE IF NOT EXISTS drug_interaction_rule (
     severity_level TEXT NOT NULL CHECK (severity_level IN ('INFO', 'CAUTION', 'UNSAFE', 'DANGEROUS')),
     summary_zh TEXT NOT NULL,
     detail_zh TEXT,
-    source_ref TEXT
+    source_ref TEXT,
+    subject_route TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_dir_subject

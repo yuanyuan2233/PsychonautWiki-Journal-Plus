@@ -21,6 +21,7 @@ data class Cyp450Profile(
     val substrates: List<String> = emptyList(),
     val strongInhibitors: List<String> = emptyList(),
     val moderateInhibitors: List<String> = emptyList(),
+    val weakInhibitors: List<String> = emptyList(),
     val strongInducers: List<String> = emptyList(),
     val moderateInducers: List<String> = emptyList()
 )
@@ -127,16 +128,25 @@ object ClinicalInteractionAndSafetyEngine {
      * 基于 L1 结构化 CYP 图谱与 L4 规则评估并发活性成分间的相互作用与 PK 动态修正因子。
      *
      * @param prodrugMoietyIds 可选：明确标注为前药的活性成分 ID 集合（用于 CYP 强抑制剂自动推理时精准判断是否触发前药阻断）。
+     * @param routesByMoiety 可选：每个活性成分当前涉及的给药途径集合（大写），用于匹配限定 `subjectRoute` 的规则（如口服 vs 透皮雌二醇）。
      */
     fun evaluateInteractions(
         activeMoieties: List<ActiveMoietyDto>,
         rules: List<DrugInteractionRuleDto>,
-        prodrugMoietyIds: Set<String> = emptySet()
+        prodrugMoietyIds: Set<String> = emptySet(),
+        routesByMoiety: Map<String, Set<String>> = emptyMap()
     ): InteractionEvaluationReport {
         val uniqueMoieties = activeMoieties.distinctBy { it.moietyId }
         val parseWarnings = ArrayList<String>()
         val classesByMoiety = LinkedHashMap<String, Set<String>>(uniqueMoieties.size)
         val cypByMoiety = LinkedHashMap<String, Cyp450Profile>(uniqueMoieties.size)
+        val normalizedRoutesByMoiety = LinkedHashMap<String, Set<String>>(routesByMoiety.size)
+        for ((mid, routes) in routesByMoiety) {
+            val normSet = routes.map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
+            if (normSet.isNotEmpty()) {
+                normalizedRoutesByMoiety[mid] = normSet
+            }
+        }
 
         for (moiety in uniqueMoieties) {
             val (classes, classWarn) = parsePharmaClassesWithWarning(moiety)
@@ -157,18 +167,33 @@ object ClinicalInteractionAndSafetyEngine {
         // 记录已被 L4 显式规则覆盖的 (perpetrator, victim, enzyme, mechanismFamily)，防止 Step 2 自动推理双重叠乘
         val coveredExplicitCypKeys = HashSet<String>()
 
-        // 1. 规则表匹配（支持 MOIETY / PHARMA_CLASS / CYP_SUBSTRATE）
+        // 1. 规则表匹配（支持 MOIETY / PHARMA_CLASS / CYP_SUBSTRATE，并支持主体给药途径限定）
         for (rule in rules) {
+            val reqRoute = rule.subjectRoute?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
             for (subj in uniqueMoieties) {
                 if (!matchesTarget(rule.subjectType, rule.subjectId, subj, classesByMoiety, cypByMoiety)) continue
+                val subjRoutes = normalizedRoutesByMoiety[subj.moietyId]
+                if (reqRoute != null && subjRoutes != null && reqRoute !in subjRoutes) {
+                    continue
+                }
                 for (obj in uniqueMoieties) {
                     if (subj.moietyId == obj.moietyId) continue
                     if (!matchesTarget(rule.objectType, rule.objectId, obj, classesByMoiety, cypByMoiety)) continue
 
                     val key = "${rule.ruleId}:${subj.moietyId}:${obj.moietyId}"
                     if (seenKeys.add(key)) {
-                        val safeHlMult = rule.halfLifeMultiplier?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-                        val safeMetMult = rule.activeMetaboliteMultiplier?.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
+                        // 若规则限定了主体给药途径但调用方未提供任何途径，保留提示性 finding 但不盲目施加 PK 乘子
+                        val applyRouteScopedPk = reqRoute == null || subjRoutes != null
+                        val safeHlMult = if (applyRouteScopedPk) {
+                            rule.halfLifeMultiplier?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+                        } else {
+                            1.0
+                        }
+                        val safeMetMult = if (applyRouteScopedPk) {
+                            rule.activeMetaboliteMultiplier?.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
+                        } else {
+                            1.0
+                        }
                         val normEnz = rule.enzymeCode?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
                         if (normEnz != null) {
                             val family = cypMechanismFamily(rule.mechanismType)
@@ -283,14 +308,16 @@ object ClinicalInteractionAndSafetyEngine {
         for (finding in findings) {
             if (finding.mechanismType != InteractionMechanismType.PK_CYP_INHIBITION &&
                 finding.mechanismType != InteractionMechanismType.PK_CYP_INDUCTION &&
+                finding.mechanismType != InteractionMechanismType.PK_NON_CYP_INHIBITION &&
+                finding.mechanismType != InteractionMechanismType.PK_NON_CYP_INDUCTION &&
                 finding.mechanismType != InteractionMechanismType.PK_PRODRUG_BLOCK
             ) {
                 continue
             }
             val prev = modifiers[finding.objectMoietyId] ?: PkKineticModifier()
             modifiers[finding.objectMoietyId] = PkKineticModifier(
-                halfLifeMultiplier = (prev.halfLifeMultiplier * finding.halfLifeMultiplier).coerceIn(0.2, 6.0),
-                activeMetaboliteMultiplier = (prev.activeMetaboliteMultiplier * finding.activeMetaboliteMultiplier).coerceIn(0.05, 3.0),
+                halfLifeMultiplier = (prev.halfLifeMultiplier * finding.halfLifeMultiplier).coerceIn(0.15, 10.0),
+                activeMetaboliteMultiplier = (prev.activeMetaboliteMultiplier * finding.activeMetaboliteMultiplier).coerceIn(0.05, 12.0),
                 isProdrugBlocked = prev.isProdrugBlocked || finding.isProdrugBlocked
             )
         }
@@ -659,8 +686,10 @@ object ClinicalInteractionAndSafetyEngine {
 
     private fun cypMechanismFamily(mechanismType: InteractionMechanismType): String? = when (mechanismType) {
         InteractionMechanismType.PK_CYP_INHIBITION,
+        InteractionMechanismType.PK_NON_CYP_INHIBITION,
         InteractionMechanismType.PK_PRODRUG_BLOCK -> "INHIBITION"
-        InteractionMechanismType.PK_CYP_INDUCTION -> "INDUCTION"
+        InteractionMechanismType.PK_CYP_INDUCTION,
+        InteractionMechanismType.PK_NON_CYP_INDUCTION -> "INDUCTION"
         else -> null
     }
 

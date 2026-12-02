@@ -88,6 +88,8 @@ enum class InteractionTargetType {
 enum class InteractionMechanismType {
     PK_CYP_INHIBITION,
     PK_CYP_INDUCTION,
+    PK_NON_CYP_INHIBITION,
+    PK_NON_CYP_INDUCTION,
     PK_PRODRUG_BLOCK,
     PD_SEROTONERGIC,
     PD_CNS_DEPRESSION,
@@ -251,7 +253,8 @@ data class DrugInteractionRuleDto(
     val severityLevel: InteractionSeverityLevel,
     val summaryZh: String,
     val detailZh: String? = null,
-    val sourceRef: String? = null
+    val sourceRef: String? = null,
+    val subjectRoute: String? = null
 )
 
 /**

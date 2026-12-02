@@ -269,8 +269,14 @@ object ClinicalPkSimulator {
             .filter { it.pharmacologicalRole != MetaboliteRole.TOXIC_METABOLITE }
             .maxOfOrNull { it.halfLifeHours } ?: 0.0
         val overallEffectiveHl = max(effectiveParentHl, maxActiveMetHl)
-        val washoutHours = primaryMoiety?.defaultWashoutHours?.takeIf { it.isFinite() && it > 0.0 }
-            ?: (overallEffectiveHl * 5.0)
+        val defaultL1Washout = primaryMoiety?.defaultWashoutHours?.takeIf { it.isFinite() && it > 0.0 }
+        val isDepotForm = formulation.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP ||
+            formulation.releaseMechanism == ReleaseMechanism.DEPOT
+        val washoutHours = if (isDepotForm) {
+            max(defaultL1Washout ?: 0.0, overallEffectiveHl * 5.0)
+        } else {
+            defaultL1Washout ?: (overallEffectiveHl * 5.0)
+        }
 
         // 路径 A：零级 / 米氏饱和消除（如乙醇 Alcohol）
         if (formulation.pkRole == ClinicalPkRole.ZERO_ORDER) {
