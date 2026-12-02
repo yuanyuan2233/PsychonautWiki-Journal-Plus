@@ -179,9 +179,30 @@ class MemorySafetyGuardHelper private constructor(
             }
         }
 
+        val externalDailyLimitsByMoiety = HashMap<String, Double>()
+        for (moiety in interactionMoieties.values) {
+            val hits = catalogReader.searchFormulations(moiety.canonicalNameZh, limit = 10)
+            for (f in hits) {
+                val daily = f.maxDailyDoseMg?.takeIf { it.isFinite() && it > 0.0 } ?: continue
+                if (!f.isCompound) {
+                    val detail = catalogReader.getFormulationDetail(f.formulationId)
+                    val isMatchingSingleMoiety = detail != null &&
+                        detail.components.size <= 1 &&
+                        detail.components.any { it.moietyId == moiety.moietyId }
+                    if (isMatchingSingleMoiety) {
+                        val prev = externalDailyLimitsByMoiety[moiety.moietyId]
+                        if (prev == null || daily < prev) {
+                            externalDailyLimitsByMoiety[moiety.moietyId] = daily
+                        }
+                    }
+                }
+            }
+        }
+
         val safetyReport = ClinicalInteractionAndSafetyEngine.evaluateSafetyGuard(
             candidate = candidateRecord,
-            recentHistory = historyRecords
+            recentHistory = historyRecords,
+            knownDailyLimitsByMoiety = externalDailyLimitsByMoiety
         )
 
         val uniqueMoieties = interactionMoieties.values.toList()

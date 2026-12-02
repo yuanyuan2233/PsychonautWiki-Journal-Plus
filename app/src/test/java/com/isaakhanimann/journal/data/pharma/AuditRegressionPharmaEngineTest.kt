@@ -525,4 +525,149 @@ class AuditRegressionPharmaEngineTest {
             sim.washoutHours >= 3600.0 - 1e-6
         )
     }
+
+    @Test
+    fun symmetricNonPkRuleDeduplicatesAndSameEnzymeMultipleInhibitorsDoNotExplode() {
+        val ssriA = ActiveMoietyDto(
+            moietyId = "moi:fluoxetine",
+            canonicalNameZh = "氟西汀",
+            pharmaClassCodesJson = """["SSRI"]""",
+            cyp450ProfileJson = """{"strongInhibitors":["CYP3A4"]}"""
+        )
+        val ssriB = ActiveMoietyDto(
+            moietyId = "moi:citalopram",
+            canonicalNameZh = "西酞普兰",
+            pharmaClassCodesJson = """["SSRI"]""",
+            cyp450ProfileJson = """{"strongInhibitors":["CYP3A4"]}"""
+        )
+        val victim = ActiveMoietyDto(
+            moietyId = "moi:midazolam",
+            canonicalNameZh = "咪达唑仑",
+            cyp450ProfileJson = """{"substrates":["CYP3A4"]}"""
+        )
+        val symPdRule = DrugInteractionRuleDto(
+            ruleId = "rule:ssri_ssri_serotonin",
+            subjectType = InteractionTargetType.PHARMA_CLASS,
+            subjectId = "SSRI",
+            objectType = InteractionTargetType.PHARMA_CLASS,
+            objectId = "SSRI",
+            mechanismType = InteractionMechanismType.PD_SEROTONERGIC,
+            severityLevel = InteractionSeverityLevel.UNSAFE,
+            summaryZh = "两药联用血清素综合征风险升高"
+        )
+        val report = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(ssriA, ssriB, victim),
+            rules = listOf(symPdRule)
+        )
+        val pdHits = report.findings.filter { it.ruleId == "rule:ssri_ssri_serotonin" }
+        assertEquals("对称无方向 PD 规则不应产出重复双向条", 1, pdHits.size)
+
+        val victimHlMult = report.kineticModifiersByMoiety.getValue("moi:midazolam").halfLifeMultiplier
+        assertEquals("同酶两个 CYP3A4 强抑制剂应取最强单通路 2.5，而非连乘 6.25", 2.5, victimHlMult, 1e-9)
+    }
+
+    @Test
+    fun compoundSecondaryIngredient24hLimitAndFutureWindowAreDetected() {
+        val apap = ActiveMoietyDto(moietyId = "moi:acetaminophen", canonicalNameZh = "对乙酰氨基酚")
+        val codeine = ActiveMoietyDto(moietyId = "moi:codeine", canonicalNameZh = "可待因")
+        val tramadol = ActiveMoietyDto(moietyId = "moi:tramadol", canonicalNameZh = "曲马多")
+
+        val combo1 = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "frm:combo_codeine_apap",
+                genericNameZh = "氨酚待因片",
+                dosageForm = "片剂",
+                releaseMechanism = ReleaseMechanism.IR,
+                route = "ORAL",
+                isCompound = true,
+                maxDailyDoseMg = 120.0
+            ),
+            components = listOf(
+                FormulationComponentDto("frm:combo_codeine_apap", "moi:codeine", 30.0, "mg", 30.0, 0),
+                FormulationComponentDto("frm:combo_codeine_apap", "moi:acetaminophen", 500.0, "mg", 500.0, 1)
+            ),
+            moieties = listOf(codeine, apap)
+        )
+        val combo2 = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "frm:combo_tramadol_apap",
+                genericNameZh = "氨酚曲马多片",
+                dosageForm = "片剂",
+                releaseMechanism = ReleaseMechanism.IR,
+                route = "ORAL",
+                isCompound = true,
+                maxDailyDoseMg = 300.0
+            ),
+            components = listOf(
+                FormulationComponentDto("frm:combo_tramadol_apap", "moi:tramadol", 37.5, "mg", 37.5, 0),
+                FormulationComponentDto("frm:combo_tramadol_apap", "moi:acetaminophen", 500.0, "mg", 500.0, 1)
+            ),
+            moieties = listOf(tramadol, apap)
+        )
+
+        val candidate = HistoricalExposureRecord(combo2, timeHours = 0.0, doseMultiplier = 5.0) // 2500mg APAP
+        val futureScheduled = HistoricalExposureRecord(combo1, timeHours = 10.0, doseMultiplier = 4.0) // +2000mg APAP inside [0, 24]
+        val guard = ClinicalInteractionAndSafetyEngine.evaluateSafetyGuard(
+            candidate = candidate,
+            recentHistory = listOf(futureScheduled),
+            knownDailyLimitsByMoiety = mapOf("moi:acetaminophen" to 4000.0)
+        )
+        assertEquals(4500.0, guard.cumulative24hMgByMoiety["moi:acetaminophen"] ?: 0.0, 1e-6)
+        assertTrue(
+            "联用两种复方且未来 24h 内累计 4500mg > 4000mg 必须触发 DAILY_CUMULATIVE_EXCEEDED",
+            guard.alerts.any {
+                it.flagType == SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED &&
+                    it.moietyId == "moi:acetaminophen"
+            }
+        )
+    }
+
+    @Test
+    fun metaboliteHalfLifeRespectsDdiModifierDuplicateMetDeduplicatedAndFourCompClamped() {
+        val prodrug = ClinicalFormulationDto(
+            formulationId = "frm:prodrug_ode",
+            genericNameZh = "测试前药",
+            dosageForm = "片剂",
+            releaseMechanism = ReleaseMechanism.IR,
+            route = "ORAL",
+            compartmentCount = 4, // 超过 3 室应钳位至 3 室，不得降级为 2 室
+            halfLifeHours = 3.0,
+            tmaxHours = 1.0,
+            kcpHoursInv = 0.2,
+            kpcHoursInv = 0.15,
+            k13HoursInv = 0.1,
+            k31HoursInv = 0.08,
+            pkRole = ClinicalPkRole.PRODRUG
+        )
+        val dupMet = ActiveMetaboliteDto(
+            metaboliteId = "met:active",
+            parentMoietyId = "moi:prodrug",
+            nameZh = "活性产物",
+            formationFraction = 0.6,
+            halfLifeHours = 10.0,
+            tmaxHours = 2.0,
+            exposureRatio = 1.0,
+            potencyWeight = 1.0,
+            pharmacologicalRole = MetaboliteRole.PRODRUG_ACTIVE
+        )
+
+        val sim = ClinicalPkSimulator.simulate(
+            formulation = prodrug,
+            doses = listOf(ClinicalDoseEvent(0.0, 100.0)),
+            sampleTimesHours = listOf(0.0, 2.0, 10.0, 24.0),
+            activeMetabolites = listOf(dupMet, dupMet),
+            kineticModifier = PkKineticModifier(halfLifeMultiplier = 2.0, activeMetaboliteMultiplier = 1.0),
+            methodology = PkModelMethodology.CLINICAL_COMPARTMENT_V2
+        )
+        assertTrue("代谢物半衰期应应用 DDI 2x 修正（有效半衰期 >= 20h）", sim.effectiveHalfLifeHours >= 20.0 - 1e-6)
+        // t=24h 应存在 1 吸收 + 3 母体室 + 1 去重代谢物室 = 5 个状态，而非 6 个或 4 个
+        assertEquals(5, sim.points.last().compartmentState.size)
+        val ptLast = sim.points.last()
+        assertEquals(
+            "PRODRUG 存在非毒代谢物时，totalActiveExposure 不应掺入 0.15 母体残余权重",
+            ptLast.metaboliteConcentrations.getValue("met:active"),
+            ptLast.totalActiveExposure,
+            1e-9
+        )
+    }
 }

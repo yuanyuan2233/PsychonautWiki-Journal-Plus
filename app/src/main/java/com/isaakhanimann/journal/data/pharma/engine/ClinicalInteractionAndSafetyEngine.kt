@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * L1 结构化 CYP450 酶图谱（对应 active_moiety.cyp450_profile_json）。
@@ -180,7 +181,17 @@ object ClinicalInteractionAndSafetyEngine {
                     if (subj.moietyId == obj.moietyId) continue
                     if (!matchesTarget(rule.objectType, rule.objectId, obj, classesByMoiety, cypByMoiety)) continue
 
-                    val key = "${rule.ruleId}:${subj.moietyId}:${obj.moietyId}"
+                    val isSymmetricNonPkRule = rule.subjectType == rule.objectType &&
+                        rule.subjectId.equals(rule.objectId, ignoreCase = true) &&
+                        reqRoute == null &&
+                        cypMechanismFamily(rule.mechanismType) == null
+                    val key = if (isSymmetricNonPkRule) {
+                        val a = minOf(subj.moietyId, obj.moietyId)
+                        val b = maxOf(subj.moietyId, obj.moietyId)
+                        "${rule.ruleId}:$a:$b"
+                    } else {
+                        "${rule.ruleId}:${subj.moietyId}:${obj.moietyId}"
+                    }
                     if (seenKeys.add(key)) {
                         // 若规则限定了主体给药途径但调用方未提供任何途径，保留提示性 finding 但不盲目施加 PK 乘子
                         val applyRouteScopedPk = reqRoute == null || subjRoutes != null
@@ -303,22 +314,63 @@ object ClinicalInteractionAndSafetyEngine {
             }
         }
 
-        // 3. 聚合每个受害活性成分的净 PK 动力学修正因子（乘法合并，限制在安全物理区间）
-        val modifiers = LinkedHashMap<String, PkKineticModifier>()
+        // 3. 聚合每个受害活性成分的净 PK 动力学修正因子（同酶同方向取最强效应防叠乘爆炸，跨通路安全有限值合并）
+        data class PathwayBucketKey(
+            val objectMoietyId: String,
+            val enzymeKey: String,
+            val family: String
+        )
+        data class PathwayModifier(
+            var halfLifeMultiplier: Double = 1.0,
+            var activeMetaboliteMultiplier: Double = 1.0,
+            var isProdrugBlocked: Boolean = false
+        )
+
+        val buckets = LinkedHashMap<PathwayBucketKey, PathwayModifier>()
         for (finding in findings) {
-            if (finding.mechanismType != InteractionMechanismType.PK_CYP_INHIBITION &&
-                finding.mechanismType != InteractionMechanismType.PK_CYP_INDUCTION &&
-                finding.mechanismType != InteractionMechanismType.PK_NON_CYP_INHIBITION &&
-                finding.mechanismType != InteractionMechanismType.PK_NON_CYP_INDUCTION &&
-                finding.mechanismType != InteractionMechanismType.PK_PRODRUG_BLOCK
-            ) {
-                continue
+            val family = cypMechanismFamily(finding.mechanismType) ?: continue
+            val enzymeKey = finding.enzymeCode?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: "GENERAL"
+            val bucketKey = PathwayBucketKey(finding.objectMoietyId, enzymeKey, family)
+            val safeHl = finding.halfLifeMultiplier.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            val safeMet = finding.activeMetaboliteMultiplier.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
+
+            val existing = buckets[bucketKey]
+            if (existing == null) {
+                buckets[bucketKey] = PathwayModifier(
+                    halfLifeMultiplier = safeHl,
+                    activeMetaboliteMultiplier = safeMet,
+                    isProdrugBlocked = finding.isProdrugBlocked
+                )
+            } else {
+                // 同酶同方向取最强偏离，避免同一 CYP 上多个抑制剂无限叠乘
+                existing.halfLifeMultiplier = when (family) {
+                    "INHIBITION" -> max(existing.halfLifeMultiplier, safeHl)
+                    "INDUCTION" -> min(existing.halfLifeMultiplier, safeHl)
+                    else -> existing.halfLifeMultiplier
+                }
+                existing.activeMetaboliteMultiplier = when {
+                    existing.isProdrugBlocked || finding.isProdrugBlocked ->
+                        min(existing.activeMetaboliteMultiplier, safeMet)
+                    family == "INDUCTION" -> max(existing.activeMetaboliteMultiplier, safeMet)
+                    else -> min(existing.activeMetaboliteMultiplier, safeMet)
+                }
+                existing.isProdrugBlocked = existing.isProdrugBlocked || finding.isProdrugBlocked
             }
-            val prev = modifiers[finding.objectMoietyId] ?: PkKineticModifier()
-            modifiers[finding.objectMoietyId] = PkKineticModifier(
-                halfLifeMultiplier = (prev.halfLifeMultiplier * finding.halfLifeMultiplier).coerceIn(0.15, 10.0),
-                activeMetaboliteMultiplier = (prev.activeMetaboliteMultiplier * finding.activeMetaboliteMultiplier).coerceIn(0.05, 12.0),
-                isProdrugBlocked = prev.isProdrugBlocked || finding.isProdrugBlocked
+        }
+
+        val modifiers = LinkedHashMap<String, PkKineticModifier>()
+        for ((bucketKey, bucketMod) in buckets) {
+            val prev = modifiers[bucketKey.objectMoietyId] ?: PkKineticModifier()
+            val prevHl = prev.halfLifeMultiplier.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+            val prevMet = prev.activeMetaboliteMultiplier.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
+            val rawHl = prevHl * bucketMod.halfLifeMultiplier
+            val rawMet = prevMet * bucketMod.activeMetaboliteMultiplier
+            val safeHl = if (rawHl.isFinite() && rawHl > 0.0) rawHl.coerceIn(0.15, 10.0) else prevHl.coerceIn(0.15, 10.0)
+            val safeMet = if (rawMet.isFinite() && rawMet >= 0.0) rawMet.coerceIn(0.05, 12.0) else prevMet.coerceIn(0.05, 12.0)
+            modifiers[bucketKey.objectMoietyId] = PkKineticModifier(
+                halfLifeMultiplier = safeHl,
+                activeMetaboliteMultiplier = safeMet,
+                isProdrugBlocked = prev.isProdrugBlocked || bucketMod.isProdrugBlocked
             )
         }
 
@@ -339,7 +391,8 @@ object ClinicalInteractionAndSafetyEngine {
      */
     fun evaluateSafetyGuard(
         candidate: HistoricalExposureRecord,
-        recentHistory: List<HistoricalExposureRecord>
+        recentHistory: List<HistoricalExposureRecord>,
+        knownDailyLimitsByMoiety: Map<String, Double> = emptyMap()
     ): ClinicalSafetyGuardReport {
         val alerts = ArrayList<SafetyGuardAlert>()
         val candForm = candidate.formulationDetail.formulation
@@ -409,6 +462,14 @@ object ClinicalInteractionAndSafetyEngine {
         val cumulative24h = LinkedHashMap<String, Double>()
         val historicalMoietySources = HashMap<String, MutableSet<String>>()
         val knownSingleAgentDailyLimits = HashMap<String, Double>()
+        for ((moietyId, limit) in knownDailyLimitsByMoiety) {
+            if (limit.isFinite() && limit > 0.0) {
+                val prev = knownSingleAgentDailyLimits[moietyId]
+                if (prev == null || limit < prev) {
+                    knownSingleAgentDailyLimits[moietyId] = limit
+                }
+            }
+        }
 
         fun recordSingleAgentLimit(detail: ClinicalFormulationDetailDto, primaryMoietyId: String?) {
             val form = detail.formulation
@@ -666,6 +727,8 @@ object ClinicalInteractionAndSafetyEngine {
         for ((t, _) in sorted) {
             if (t <= anchorTimeHours && anchorTimeHours <= t + WINDOW_HOURS + 1e-9) {
                 candidateStarts += t
+            } else if (t > anchorTimeHours && t - WINDOW_HOURS <= anchorTimeHours + 1e-9) {
+                candidateStarts += (t - WINDOW_HOURS)
             }
         }
         for (start in candidateStarts) {
