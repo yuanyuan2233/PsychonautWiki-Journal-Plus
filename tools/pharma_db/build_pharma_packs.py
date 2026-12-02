@@ -45,6 +45,13 @@ from clinical_seed_data import (
     normalize_alias,
     normalize_approval_number,
 )
+from clinical_extended_catalog import (
+    EXTENDED_BRAND_ALIASES,
+    EXTENDED_FORMULATIONS,
+    EXTENDED_INTERACTION_RULES,
+    EXTENDED_METABOLITES,
+    EXTENDED_MOIETIES,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_SCHEMA_PATH = REPO_ROOT / "docs" / "contracts" / "core-pharma-schema-v2.sql"
@@ -54,7 +61,7 @@ ZH_DICT_PATH = REPO_ROOT / "app" / "src" / "main" / "assets" / "substances_zh_di
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 1
+DATA_VERSION = 2
 DEFAULT_DEMO_ISSUED_AT = "2026-12-02T00:00:00Z"
 DEFAULT_DEMO_EXPIRES_AT = "2027-12-02T00:00:00Z"
 DEFAULT_DEMO_SNAPSHOT_DATE = "2026-12-02"
@@ -101,7 +108,204 @@ def finalize_readonly_sqlite(conn: sqlite3.Connection, expected_user_version: in
         raise RuntimeError(f"user_version 必须为 {expected_user_version}，当前为: {uv}")
 
 
-def build_legacy_aliases(conn: sqlite3.Connection) -> int:
+def _is_clean_alias(raw: str) -> bool:
+    """过滤 Substances.json 中用于旧拼音搜索的简拼/带单引号拼音及无效短串。"""
+    s = raw.strip()
+    if len(s) < 2 or len(s) > 48:
+        return False
+    if "'" in s:
+        return False
+    # 过滤纯小写拉丁拼音缩写（如 jjja / 2aj-jjjw）
+    has_zh = any("\u4e00" <= ch <= "\u9fff" for ch in s)
+    if not has_zh and s.islower() and len(s) <= 8 and " " not in s and not any(ch.isdigit() for ch in s):
+        return False
+    return True
+
+
+def _slugify_id(raw: str) -> str:
+    import re
+    slug = re.sub(r"[^a-z0-9]+", "_", raw.lower()).strip("_")
+    return slug or "unknown"
+
+
+def collect_combined_clinical_catalog() -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[tuple[str, str, str, str]],
+]:
+    """
+    合并：1) 核心种子表 + 2) 临床高频扩展精修表 + 3) Substances.json 存量带权威 PK 的非 RC 药物桥接。
+    保证主键归一化零重复、严禁伪造房室微常数（缺失显式置 None）。
+    """
+    moieties_by_id: dict[str, dict[str, Any]] = {}
+    name_norm_to_mid: dict[str, str] = {}
+
+    def register_moiety(m: dict[str, Any]) -> None:
+        mid = m["moiety_id"]
+        if mid in moieties_by_id:
+            return
+        moieties_by_id[mid] = m
+        for cand in (m.get("canonical_name_zh"), m.get("canonical_name_en"), m.get("inn_name")):
+            if cand:
+                name_norm_to_mid[normalize_alias(cand)] = mid
+
+    for m in [*ACTIVE_MOIETIES, *EXTENDED_MOIETIES]:
+        register_moiety(m)
+
+    metabolites_by_id: dict[str, dict[str, Any]] = {}
+    for met in [*ACTIVE_METABOLITES, *EXTENDED_METABOLITES]:
+        if met["parent_moiety_id"] in moieties_by_id:
+            metabolites_by_id.setdefault(met["metabolite_id"], met)
+
+    formulations_by_id: dict[str, dict[str, Any]] = {}
+    for f in [*CLINICAL_FORMULATIONS, *EXTENDED_FORMULATIONS]:
+        formulations_by_id.setdefault(f["formulation_id"], f)
+
+    rules_by_id: dict[str, dict[str, Any]] = {}
+    for r in [*INTERACTION_RULES, *EXTENDED_INTERACTION_RULES]:
+        rules_by_id.setdefault(r["rule_id"], r)
+
+    extra_aliases: list[tuple[str, str, str, str]] = list(EXTENDED_BRAND_ALIASES)
+
+    # 3) 从 Substances.json 自动桥接具备实测 halfLifeHours 且非纯 research-chemical 的存量临床/常用物质
+    if SUBSTANCES_JSON_PATH.is_file():
+        substances_data = json.loads(SUBSTANCES_JSON_PATH.read_text(encoding="utf-8"))
+        zh_dict: dict[str, Any] = {}
+        if ZH_DICT_PATH.is_file():
+            zh_dict = json.loads(ZH_DICT_PATH.read_text(encoding="utf-8"))
+
+        for sub in substances_data.get("substances", []):
+            pk = sub.get("pharmacokinetics")
+            if not isinstance(pk, dict):
+                continue
+            hl = pk.get("halfLifeHours")
+            if not isinstance(hl, (int, float)) or hl <= 0:
+                continue
+            cats = [str(c).lower() for c in (sub.get("categories") or [])]
+            if "research-chemical" in cats:
+                continue
+
+            en_name = str(sub.get("name") or "").strip()
+            if not en_name:
+                continue
+
+            zh_name = None
+            zh_entry = zh_dict.get(en_name)
+            if isinstance(zh_entry, dict):
+                for k in ("zh_name", "name_zh", "display_name"):
+                    val = zh_entry.get(k)
+                    if isinstance(val, str) and val.strip():
+                        zh_name = val.strip()
+                        break
+            elif isinstance(zh_entry, str) and zh_entry.strip():
+                zh_name = zh_entry.strip()
+
+            if not zh_name:
+                for cn in sub.get("commonNames") or []:
+                    if isinstance(cn, str) and any("\u4e00" <= ch <= "\u9fff" for ch in cn) and _is_clean_alias(cn):
+                        zh_name = cn.strip()
+                        break
+            if not zh_name:
+                continue
+
+            # 若已被精修表覆盖，跳过建重复主键
+            if normalize_alias(en_name) in name_norm_to_mid or normalize_alias(zh_name) in name_norm_to_mid:
+                continue
+
+            slug = _slugify_id(en_name)
+            mid = f"ing:sub_{slug}"
+            if mid in moieties_by_id:
+                continue
+
+            washout = pk.get("washoutHours")
+            washout_val = float(washout) if isinstance(washout, (int, float)) and washout > 0 else round(float(hl) * 5.0, 1)
+            tmax = pk.get("tMaxHours")
+            tmax_val = float(tmax) if isinstance(tmax, (int, float)) and tmax > 0 else None
+
+            raw_pk_role = str(pk.get("pkRole") or "STANDARD").upper()
+            mapped_pk_role = raw_pk_role if raw_pk_role in {
+                "STANDARD", "PRODRUG", "EXTENDED_RELEASE", "DEPOT_FLIP_FLOP", "IRREVERSIBLE_INHIBITOR", "ZERO_ORDER"
+            } else "STANDARD"
+
+            class_codes = [c.upper().replace("-", "_") for c in cats if c] or ["OTHER"]
+            receptors = []
+            for rt in pk.get("receptorTargets") or []:
+                if isinstance(rt, dict) and rt.get("target"):
+                    receptors.append(str(rt["target"]).strip())
+
+            register_moiety({
+                "moiety_id": mid,
+                "canonical_name_zh": zh_name,
+                "canonical_name_en": en_name,
+                "inn_name": en_name,
+                "atc_code": None,
+                "pharma_class_codes_json": json.dumps(class_codes, ensure_ascii=False, separators=(",", ":")),
+                "receptor_profile_json": json.dumps(receptors[:8], ensure_ascii=False, separators=(",", ":")),
+                "cyp450_profile_json": "{}",
+                "reference_half_life_hours": float(hl),
+                "default_washout_hours": washout_val,
+                "pregnancy_lactation_warning_zh": None,
+                "hepatic_renal_warning_zh": None,
+                "contraindication_summary_zh": str(pk.get("mechanismSummary") or "").strip() or None,
+            })
+
+            fid = f"frm:sub_{slug}:oral:ir"
+            formulations_by_id[fid] = {
+                "formulation_id": fid,
+                "generic_name_zh": zh_name,
+                "generic_name_en": en_name,
+                "dosage_form": "常规口服制剂",
+                "release_mechanism": "IR",
+                "route": "ORAL",
+                "is_compound": 0,
+                "compartment_count": 1,
+                "half_life_hours": float(hl),
+                "tmax_hours": tmax_val,
+                "ka_hours_inv": None,
+                "ke_hours_inv": None,
+                "kcp_hours_inv": None,
+                "kpc_hours_inv": None,
+                "k13_hours_inv": None,
+                "k31_hours_inv": None,
+                "clearance_l_per_h": None,
+                "vd_central_l": None,
+                "lag_time_hours": 0.0,
+                "release_duration_hours": 0.0,
+                "bioavailability_fraction": None,
+                "food_effect": "UNKNOWN",
+                "pk_role": mapped_pk_role,
+                "max_single_dose_mg": None,
+                "max_daily_dose_mg": None,
+                "min_interval_hours": None,
+                "risk_banner_zh": None,
+                "components": [(mid, None, None, None, 0)],
+            }
+
+            brand_str = pk.get("brandName")
+            if isinstance(brand_str, str):
+                for b in brand_str.replace("，", ",").split(","):
+                    b_clean = b.strip()
+                    if _is_clean_alias(b_clean):
+                        loc = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in b_clean) else "en"
+                        extra_aliases.append((b_clean, "MOIETY", mid, loc))
+
+    return (
+        list(moieties_by_id.values()),
+        list(metabolites_by_id.values()),
+        list(formulations_by_id.values()),
+        list(rules_by_id.values()),
+        extra_aliases,
+    )
+
+
+def build_legacy_aliases(
+    conn: sqlite3.Connection,
+    moieties: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
+    extra_aliases: list[tuple[str, str, str, str]],
+) -> int:
     """
     为 L1/L2/L3 注册中英文、INN、商品名规范别名，并基于 Substances.json 自动桥接匹配的存量物质名。
     """
@@ -118,7 +322,7 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
             alias_rows[key] = (raw.strip(), locale)
 
     en_to_moiety: dict[str, str] = {}
-    for m in ACTIVE_MOIETIES:
+    for m in moieties:
         mid = m["moiety_id"]
         add(m["canonical_name_zh"], "MOIETY", mid, "zh")
         add(m["canonical_name_en"], "MOIETY", mid, "en")
@@ -127,7 +331,7 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
             if candidate:
                 en_to_moiety[normalize_alias(candidate)] = mid
 
-    for f in CLINICAL_FORMULATIONS:
+    for f in formulations:
         fid = f["formulation_id"]
         add(f["generic_name_zh"], "FORMULATION", fid, "zh")
         add(f["generic_name_en"], "FORMULATION", fid, "en")
@@ -137,7 +341,10 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
         add(v["brand_name_zh"], "VARIANT", vid, "zh")
         add(v["approval_number"], "VARIANT", vid, "zh")
 
-    # 读取存量 Substances.json + substances_zh_dict.json，将命中的老物质名与常见别名桥接到对应 L1 moiety
+    for alias_text, target_type, target_id, locale in extra_aliases:
+        add(alias_text, target_type, target_id, locale)
+
+    # 读取存量 Substances.json + substances_zh_dict.json，将命中的老物质名与干净别名桥接到对应 L1 moiety
     if SUBSTANCES_JSON_PATH.is_file():
         substances_data = json.loads(SUBSTANCES_JSON_PATH.read_text(encoding="utf-8"))
         zh_dict: dict[str, Any] = {}
@@ -146,7 +353,7 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
 
         for sub in substances_data.get("substances", []):
             name = sub.get("name", "")
-            common_names = sub.get("commonNames") or []
+            common_names = [c for c in (sub.get("commonNames") or []) if isinstance(c, str) and _is_clean_alias(c)]
             candidates = [name, *common_names]
             zh_entry = zh_dict.get(name)
             if isinstance(zh_entry, dict):
@@ -164,6 +371,8 @@ def build_legacy_aliases(conn: sqlite3.Connection) -> int:
                     break
             if matched_moiety:
                 for c in candidates:
+                    if not _is_clean_alias(c):
+                        continue
                     has_zh = any("\u4e00" <= ch <= "\u9fff" for ch in c)
                     add(c, "MOIETY", matched_moiety, "zh" if has_zh else "en")
 
@@ -182,6 +391,11 @@ def build_core_pharma_db(
     db_path: Path,
     issued_at: str,
     built_at_epoch_millis: int,
+    moieties: list[dict[str, Any]],
+    metabolites: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
+    rules: list[dict[str, Any]],
+    extra_aliases: list[tuple[str, str, str, str]],
 ) -> tuple[bytes, dict[str, int]]:
     ddl = CORE_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
@@ -203,7 +417,7 @@ def build_core_pharma_db(
                 :pregnancy_lactation_warning_zh, :hepatic_renal_warning_zh, :contraindication_summary_zh
             )
             """,
-            ACTIVE_MOIETIES,
+            moieties,
         )
 
         # 写入 L1 子表 active_metabolite
@@ -219,12 +433,12 @@ def build_core_pharma_db(
                 :potency_weight, :pharmacological_role
             )
             """,
-            ACTIVE_METABOLITES,
+            metabolites,
         )
 
         # 写入 L2 clinical_formulation 与 formulation_component
         comp_rows = []
-        for f in CLINICAL_FORMULATIONS:
+        for f in formulations:
             conn.execute(
                 """
                 INSERT INTO clinical_formulation (
@@ -310,10 +524,10 @@ def build_core_pharma_db(
                 :is_prodrug_blocked, :severity_level, :summary_zh, :detail_zh, :source_ref
             )
             """,
-            INTERACTION_RULES,
+            rules,
         )
 
-        alias_count = build_legacy_aliases(conn)
+        alias_count = build_legacy_aliases(conn, moieties, formulations, extra_aliases)
 
         meta_rows = [
             ("pack_id", "core-pharma"),
@@ -329,13 +543,13 @@ def build_core_pharma_db(
 
         finalize_readonly_sqlite(conn, PACK_SCHEMA_VERSION)
         counts = {
-            "active_moiety": len(ACTIVE_MOIETIES),
-            "active_metabolite": len(ACTIVE_METABOLITES),
-            "clinical_formulation": len(CLINICAL_FORMULATIONS),
+            "active_moiety": len(moieties),
+            "active_metabolite": len(metabolites),
+            "clinical_formulation": len(formulations),
             "formulation_component": len(comp_rows),
             "manufactured_product_variant": len(PRODUCT_VARIANTS),
             "package_code_mapping": len(code_rows),
-            "drug_interaction_rule": len(INTERACTION_RULES),
+            "drug_interaction_rule": len(rules),
             "legacy_name_alias": alias_count,
         }
     finally:
@@ -563,7 +777,8 @@ def main() -> None:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    valid_formulation_ids = {f["formulation_id"] for f in CLINICAL_FORMULATIONS}
+    moieties, metabolites, formulations, rules, extra_aliases = collect_combined_clinical_catalog()
+    valid_formulation_ids = {f["formulation_id"] for f in formulations}
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in PRODUCT_VARIANTS}
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -572,6 +787,11 @@ def main() -> None:
             tmp_dir / "core-pharma-v2.db",
             issued_at=issued_at,
             built_at_epoch_millis=built_at_ms,
+            moieties=moieties,
+            metabolites=metabolites,
+            formulations=formulations,
+            rules=rules,
+            extra_aliases=extra_aliases,
         )
         sh_raw, sh_counts = build_shanghai_region_db(
             tmp_dir / "region-cn-shanghai-v2.db",
