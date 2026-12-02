@@ -3,6 +3,8 @@ package com.isaakhanimann.journal.data.routine
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.isaakhanimann.journal.data.room.DatabaseOpenState
+import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,8 +18,14 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
     @Inject
     lateinit var schedulerManager: RoutineSchedulerManager
 
+    @Inject
+    lateinit var databaseOpenStateHolder: DatabaseOpenStateHolder
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (databaseOpenStateHolder.state.value is DatabaseOpenState.Failed) {
+            return
+        }
         val pendingResult = goAsync()
         receiverScope.launch {
             try {

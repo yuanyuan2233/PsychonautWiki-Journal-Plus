@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.isaakhanimann.journal.data.datapack.DataPackManager
 import com.isaakhanimann.journal.data.room.DatabaseOpenState
 import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
@@ -87,6 +88,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var databaseOpenStateHolder: DatabaseOpenStateHolder
 
+    @Inject
+    lateinit var dataPackManager: DataPackManager
+
     private var routineDeepLinkState by mutableStateOf<RoutineDeepLinkRequest?>(null)
     private var isLanguageLoaded = false
     private var currentAppLanguage by mutableStateOf(AppLanguage.FOLLOW_SYSTEM)
@@ -98,6 +102,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         lifecycleScope.launch(Dispatchers.IO) {
             substanceRepository.awaitLoaded()
+            runCatching { dataPackManager.getActivePharmaPackPaths() }
         }
         lifecycleScope.launch {
             userPreferences.appLanguageFlow.collect { lang ->

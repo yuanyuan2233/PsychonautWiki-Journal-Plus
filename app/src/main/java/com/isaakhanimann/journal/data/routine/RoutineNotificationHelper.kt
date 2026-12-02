@@ -87,17 +87,30 @@ class RoutineNotificationHelper @Inject constructor(
         if (!hasNotificationPermission()) return
 
         val notificationId = notificationIdFor(schedule.id, scheduledInstant.toEpochMilli(), slot.id)
-        val substanceDisplayName = SubstanceLocalizationHelper.getSubstanceDisplayName(schedule.substanceName)
-        val timeText = TIME_FORMATTER.format(scheduledInstant.atZone(ZoneId.systemDefault()))
-        val doseSummary = buildDoseSummary(localizedContext, slot, customUnit, schedule)
-        val contentTitle = localizedContext.getString(R.string.routine_notification_title, substanceDisplayName)
-        val baseBody = if (slot.dose != null) {
-            localizedContext.getString(R.string.routine_notification_body_with_dose, doseSummary, timeText)
+        val isDiscreet = runCatching { userPreferences.isDiscreetNotificationsEnabledFlow.first() }.getOrDefault(false)
+        val isZh = localizedContext.resources.configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+        val contentTitle: String
+        val fullBody: String
+        if (isDiscreet) {
+            contentTitle = if (isZh) "日程提醒" else "Schedule Reminder"
+            fullBody = if (isZh) {
+                "您有一项待确认的个人日程，请打开应用查看详情。"
+            } else {
+                "You have a pending personal schedule check. Open the app to view details."
+            }
         } else {
-            localizedContext.getString(R.string.routine_notification_body_no_dose, "$doseSummary · $timeText")
+            val substanceDisplayName = SubstanceLocalizationHelper.getSubstanceDisplayName(schedule.substanceName)
+            val timeText = TIME_FORMATTER.format(scheduledInstant.atZone(ZoneId.systemDefault()))
+            val doseSummary = buildDoseSummary(localizedContext, slot, customUnit, schedule)
+            contentTitle = localizedContext.getString(R.string.routine_notification_title, substanceDisplayName)
+            val baseBody = if (slot.dose != null) {
+                localizedContext.getString(R.string.routine_notification_body_with_dose, doseSummary, timeText)
+            } else {
+                localizedContext.getString(R.string.routine_notification_body_no_dose, "$doseSummary · $timeText")
+            }
+            val slotOrScheduleNote = slot.notes?.takeIf { it.isNotBlank() } ?: schedule.note?.takeIf { it.isNotBlank() }
+            fullBody = if (slotOrScheduleNote != null) "$baseBody · $slotOrScheduleNote" else baseBody
         }
-        val slotOrScheduleNote = slot.notes?.takeIf { it.isNotBlank() } ?: schedule.note?.takeIf { it.isNotBlank() }
-        val fullBody = if (slotOrScheduleNote != null) "$baseBody · $slotOrScheduleNote" else baseBody
 
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -140,6 +153,9 @@ class RoutineNotificationHelper @Inject constructor(
             .setContentTitle(contentTitle)
             .setContentText(fullBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(fullBody))
+            .setVisibility(
+                if (isDiscreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
+            )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)

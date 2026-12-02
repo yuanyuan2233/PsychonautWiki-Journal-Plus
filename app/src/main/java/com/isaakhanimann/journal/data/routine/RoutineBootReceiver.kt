@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
+import com.isaakhanimann.journal.data.room.DatabaseOpenState
+import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,9 +20,13 @@ class RoutineBootReceiver : BroadcastReceiver() {
     @Inject
     lateinit var schedulerManager: RoutineSchedulerManager
 
+    @Inject
+    lateinit var databaseOpenStateHolder: DatabaseOpenStateHolder
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action !in SUPPORTED_ACTIONS) return
+        if (databaseOpenStateHolder.state.value is DatabaseOpenState.Failed) return
         val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
         if (userManager != null && !userManager.isUserUnlocked) return
         val pendingResult = goAsync()

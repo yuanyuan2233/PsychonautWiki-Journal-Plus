@@ -29,6 +29,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.isaakhanimann.journal.data.room.AppDatabase
+import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
+import com.isaakhanimann.journal.data.room.SafeMigrationOpenHelperFactory
 import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
@@ -84,12 +86,21 @@ object AppModule {
 
     @Singleton
     @Provides
-    fun provideAppDatabase(@ApplicationContext context: Context): AppDatabase =
+    fun provideAppDatabase(
+        @ApplicationContext context: Context,
+        openStateHolder: DatabaseOpenStateHolder
+    ): AppDatabase =
         Room.databaseBuilder(
             context,
             AppDatabase::class.java,
             "experiences_db"
         )
+            .openHelperFactory(
+                SafeMigrationOpenHelperFactory(
+                    appContext = context,
+                    openStateHolder = openStateHolder
+                )
+            )
             .addMigrations(
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,

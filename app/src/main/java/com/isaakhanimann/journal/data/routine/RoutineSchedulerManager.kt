@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.memory.MedicationReminderController
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
@@ -34,7 +35,8 @@ class RoutineSchedulerManager @Inject constructor(
     private val routineDao: RoutineDao,
     private val substanceRepository: SubstanceRepository,
     private val userPreferences: UserPreferences,
-    private val notificationHelper: RoutineNotificationHelper
+    private val notificationHelper: RoutineNotificationHelper,
+    private val reminderController: MedicationReminderController
 ) {
     private val syncMutex = Mutex()
     private val alarmManager: AlarmManager?
@@ -440,6 +442,7 @@ class RoutineSchedulerManager @Inject constructor(
             scheduledEpochMillis = occ.scheduledEpochMillis
         )
         val ingestionId = routineDao.insertIngestion(newIngestion).toInt()
+        val nowMillis = System.currentTimeMillis()
         val insertedRowId = routineDao.insertOccurrence(
             RoutineOccurrence(
                 scheduleId = schedule.id,
@@ -447,7 +450,8 @@ class RoutineSchedulerManager @Inject constructor(
                 scheduledEpochMillis = occ.scheduledEpochMillis,
                 status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
                 ingestionId = ingestionId,
-                handledAt = Instant.now()
+                handledAt = Instant.ofEpochMilli(nowMillis),
+                alarmDeliveredAt = nowMillis
             )
         )
         if (insertedRowId == -1L) {
@@ -457,14 +461,24 @@ class RoutineSchedulerManager @Inject constructor(
         }
 
         if (showNotification) {
-            notificationHelper.showReminderNotification(
-                ingestionId = ingestionId,
-                experienceId = targetExperienceId,
-                schedule = schedule,
-                slot = occ.slot,
-                scheduledInstant = occ.scheduledInstant,
-                customUnit = customUnit
-            )
+            val isMuted = runCatching {
+                reminderController.isReminderMuted(
+                    occurrenceId = insertedRowId.toInt(),
+                    scheduleId = schedule.id,
+                    profileId = schedule.profileId,
+                    nowEpochMillis = nowMillis
+                )
+            }.getOrDefault(false)
+            if (!isMuted) {
+                notificationHelper.showReminderNotification(
+                    ingestionId = ingestionId,
+                    experienceId = targetExperienceId,
+                    schedule = schedule,
+                    slot = occ.slot,
+                    scheduledInstant = occ.scheduledInstant,
+                    customUnit = customUnit
+                )
+            }
         }
     }
 

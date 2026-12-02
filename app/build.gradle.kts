@@ -30,16 +30,6 @@ android {
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
     }
 
-    val enableAbiSplits = project.findProperty("enableAbiSplits")?.toString()?.toBoolean() == true
-    splits {
-        abi {
-            isEnable = enableAbiSplits
-            reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
-        }
-    }
-
     signingConfigs {
         create("release") {
             fun resolveSigningParam(name: String): String? =
@@ -101,7 +91,7 @@ android {
             "Substances.original.json",
             "substances_zh_dict.json"
         )
-        noCompress += listOf("gz", "db", "sig")
+        noCompress += listOf("gz", "db", "sig", "bin", "param")
     }
 
     compileOptions {
@@ -154,6 +144,7 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.cpp.android)
+    implementation(libs.ncnn.android.ppocr)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.hilt.work)
     kapt(libs.androidx.hilt.compiler)

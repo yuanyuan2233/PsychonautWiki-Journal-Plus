@@ -150,6 +150,8 @@ secrets/
 *.sqlite3
 *.bak
 *.sig
+*.ncnn.bin
+*.ncnn.param
 app/src/main/assets/pharma_packs/*.db.gz
 !app/src/main/assets/pharma_packs/core-pharma-v2.db.gz
 !app/src/main/assets/pharma_packs/region-cn-shanghai-v2.db.gz
