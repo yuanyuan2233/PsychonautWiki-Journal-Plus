@@ -173,6 +173,8 @@
     <string name="medicine_box_err_policy_target_key">请先选择需要配置策略的药物分组。</string>
     <string name="medicine_box_err_policy_target_qty">自定义目标备药量必须大于 0。</string>
     <string name="medicine_box_err_policy_low_percent">低库存百分比必须在 0 到 100 之间。</string>
+    <string name="medicine_box_ocr_reset_capture">清空重拍</string>
+    <string name="medicine_box_ocr_raw_lines_hint">识别到的文字（点击任一项可直接设为药品名称）：</string>
     <string name="medicine_box_err_policy_low_days">提前补药天数必须在 0 到 365 之间。</string>
     <string name="medicine_box_err_policy_lookback_days">回溯窗口必须在 1 到 365 天之间。</string>
     <string name="medicine_box_err_policy_low_abs_qty">绝对低库存阈值必须大于或等于 0。</string>

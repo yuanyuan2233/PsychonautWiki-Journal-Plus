@@ -142,8 +142,11 @@ fun MedicineBoxInboundScreen(
                         isRecognizing = uiState.isRecognizingOcr,
                         isOcrModelReady = uiState.isOcrModelReady,
                         statusMessage = statusText,
+                        recognizedLines = uiState.captureSession.merged().rawLines,
                         onSelectFaceRole = viewModel::selectFaceRole,
-                        onFrameCaptured = viewModel::onOcrFrameCaptured
+                        onFrameCaptured = viewModel::onOcrFrameCaptured,
+                        onSelectRawLineAsDrugName = viewModel::applyRawOcrLineAsDrugName,
+                        onResetCapture = viewModel::resetOcrCapture
                     )
                 }
             }

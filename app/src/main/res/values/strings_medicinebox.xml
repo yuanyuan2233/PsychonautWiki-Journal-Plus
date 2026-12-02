@@ -173,6 +173,8 @@
     <string name="medicine_box_err_policy_target_key">Please select a medication group first.</string>
     <string name="medicine_box_err_policy_target_qty">Custom target stock must be greater than 0.</string>
     <string name="medicine_box_err_policy_low_percent">Low stock percentage must be between 0 and 100.</string>
+    <string name="medicine_box_ocr_reset_capture">Clear &amp; retake</string>
+    <string name="medicine_box_ocr_raw_lines_hint">Recognized text (tap any chip to use as drug name):</string>
     <string name="medicine_box_err_policy_low_days">Lead time must be between 0 and 365 days.</string>
     <string name="medicine_box_err_policy_lookback_days">Lookback window must be between 1 and 365 days.</string>
     <string name="medicine_box_err_policy_low_abs_qty">Absolute low quantity must be 0 or greater.</string>

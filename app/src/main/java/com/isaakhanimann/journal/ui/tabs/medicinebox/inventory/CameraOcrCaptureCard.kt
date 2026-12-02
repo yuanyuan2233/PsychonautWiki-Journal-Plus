@@ -5,10 +5,12 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.net.Uri
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -19,6 +21,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -34,9 +38,12 @@ import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.FlashlightOff
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,9 +51,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,21 +73,26 @@ import com.isaakhanimann.journal.data.ocr.DrugBoxFaceRole
 import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
- * 16:10 拍药盒离线 OCR 取景卡片：
+ * 16:10 拍药盒离线 OCR 取景卡片（高画质 + 点击对焦 + 变焦 + 原文行一键点选 + 清空重拍）：
  * - 支持拍摄「主信息面 (PRIMARY_INFO_FACE)」与「补拍效期面 (EXPIRY_LOT_FACE)」；
- * - 支持快门实时拍照与相册选图；
- * - 无相机硬件或未授予权限时平滑降级，不阻塞相册选图与下方表单。
+ * - 使用 CAPTURE_MODE_MAXIMIZE_QUALITY 提升药盒小字与侧面喷码清晰度；
+ * - 支持展示 OCR 识别原文芯片（点击任一行直接填入药名并重查 L2）与一键清空重拍。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CameraOcrCaptureCard(
     activeFaceRole: DrugBoxFaceRole,
     isRecognizing: Boolean,
     isOcrModelReady: Boolean,
     statusMessage: String?,
+    recognizedLines: List<String> = emptyList(),
     onSelectFaceRole: (DrugBoxFaceRole) -> Unit,
     onFrameCaptured: (faceRole: DrugBoxFaceRole, frame: OfflineOcrFrameInput) -> Unit,
+    onSelectRawLineAsDrugName: (String) -> Unit = {},
+    onResetCapture: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -123,8 +137,15 @@ fun CameraOcrCaptureCard(
     var camera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isTorchEnabled by remember { mutableStateOf(false) }
+    var selectedZoom by remember { mutableFloatStateOf(1.0f) }
     var cameraBindError by remember { mutableStateOf<String?>(null) }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    fun applyZoom(cam: Camera?, targetRatio: Float) {
+        val zoomState = cam?.cameraInfo?.zoomState?.value ?: return
+        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        runCatching { cam.cameraControl.setZoomRatio(clamped) }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -180,7 +201,7 @@ fun CameraOcrCaptureCard(
                 }
             }
 
-            // 16:10 相机预览取景窗
+            // 16:10 相机预览取景窗（支持点击屏幕对焦）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -227,6 +248,21 @@ fun CameraOcrCaptureCard(
                                 val previewView = PreviewView(viewCtx).apply {
                                     scaleType = PreviewView.ScaleType.FILL_CENTER
                                 }
+                                previewView.setOnTouchListener { v, event ->
+                                    if (event.action == MotionEvent.ACTION_UP) {
+                                        val cam = camera
+                                        if (cam != null) {
+                                            val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                                            val action = FocusMeteringAction.Builder(
+                                                point,
+                                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                                            runCatching { cam.cameraControl.startFocusAndMetering(action) }
+                                        }
+                                        v.performClick()
+                                    }
+                                    true
+                                }
                                 val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
                                 providerFuture.addListener(
                                     {
@@ -236,7 +272,8 @@ fun CameraOcrCaptureCard(
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }
                                             val capture = ImageCapture.Builder()
-                                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                                                .setJpegQuality(95)
                                                 .build()
                                             provider.unbindAll()
                                             val bound = provider.bindToLifecycle(
@@ -248,6 +285,7 @@ fun CameraOcrCaptureCard(
                                             camera = bound
                                             imageCapture = capture
                                             cameraBindError = null
+                                            applyZoom(bound, selectedZoom)
                                         }.onFailure { err ->
                                             cameraBindError = err.localizedMessage
                                         }
@@ -258,7 +296,6 @@ fun CameraOcrCaptureCard(
                             }
                         )
 
-                        // 取景框提示与补光灯开关
                         if (camera?.cameraInfo?.hasFlashUnit() == true) {
                             IconButton(
                                 onClick = {
@@ -323,7 +360,41 @@ fun CameraOcrCaptureCard(
                 }
             }
 
-            // 操作按钮：拍摄主面 / 补拍效期面 / 相册选图
+            // 变焦快捷切换（拍小字/国产效期喷码建议 1.5x~2x，避免贴太近失焦）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1.0f to "1x", 1.5f to "1.5x", 2.0f to "2x").forEach { (ratio, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(selectedZoom - ratio) < 0.05f,
+                            onClick = {
+                                selectedZoom = ratio
+                                applyZoom(camera, ratio)
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                if (recognizedLines.isNotEmpty() || statusMessage != null) {
+                    TextButton(
+                        onClick = onResetCapture,
+                        enabled = !isRecognizing
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.medicine_box_ocr_reset_capture))
+                    }
+                }
+            }
+
+            // 操作按钮：拍摄主面 / 补拍效期面
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -394,6 +465,34 @@ fun CameraOcrCaptureCard(
                     )
                 }
             }
+
+            // 识别原文行芯片：点击任意一行可直接填入药品名称并重查药理库
+            if (recognizedLines.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = stringResource(R.string.medicine_box_ocr_raw_lines_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        recognizedLines.take(12).forEach { line ->
+                            AssistChip(
+                                onClick = { onSelectRawLineAsDrugName(line) },
+                                label = {
+                                    Text(
+                                        text = line.take(28),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -413,7 +512,7 @@ private fun extractOcrFrame(image: ImageProxy): OfflineOcrFrameInput? {
     return runCatching {
         val bitmap = image.toBitmap()
         val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
         OfflineOcrFrameInput(
             imageBytes = out.toByteArray(),
             mimeType = "image/jpeg",

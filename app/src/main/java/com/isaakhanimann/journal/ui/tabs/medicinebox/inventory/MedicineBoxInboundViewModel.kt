@@ -179,7 +179,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 return@launch
             }
 
-            val parsed = DrugBoxTextParser.parse(blocks)
+            val parsed = DrugBoxTextParser.parse(blocks, faceRole)
             val updatedSession = MedicineBoxSelfLearningMatcher.applyFaceCapture(
                 currentSession = _uiState.value.captureSession,
                 faceRole = faceRole,
@@ -194,46 +194,155 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         isRecognizingOcr = false,
                         captureSession = updatedSession,
                         ocrBannerStatus = OcrBannerStatus.EXPIRY_MERGED,
-                        lotNumberInput = merged.lotNumber ?: state.lotNumberInput,
-                        expiryEpochDay = merged.expiryEpochDay ?: state.expiryEpochDay,
-                        expirySource = if (merged.expiryEpochDay != null) ExpirySource.OCR else state.expirySource
+                        lotNumberInput = parsed.lotNumber ?: merged.lotNumber ?: state.lotNumberInput,
+                        expiryEpochDay = parsed.expiryEpochDay ?: merged.expiryEpochDay ?: state.expiryEpochDay,
+                        expirySource = if (parsed.expiryEpochDay != null || merged.expiryEpochDay != null) {
+                            ExpirySource.OCR
+                        } else {
+                            state.expirySource
+                        }
                     )
                 }
             } else {
-                val originGuess = guessOriginType(merged.approvalOrNdcRawOrNorm())
+                // 主面识别：优先用全部 OCR 原文行反查本地临床药理库（解决“哌甲酯/专注达/Concerta”无后缀或大号剂量干扰问题）
+                val catalogMatchFromLines = withContext(Dispatchers.IO) {
+                    findBestCatalogFormulationFromRawLines(
+                        rawLines = parsed.rawLines,
+                        preferredRelease = parsed.releaseMechanism
+                    )
+                }
+                val preferEn = !_uiState.value.isCnRegion &&
+                    !Locale.getDefault().language.equals("zh", ignoreCase = true)
+                val catalogDisplayName = catalogMatchFromLines?.let { frm ->
+                    if (preferEn) {
+                        frm.genericNameEn?.takeIf { it.isNotBlank() } ?: frm.genericNameZh
+                    } else {
+                        frm.genericNameZh
+                    }
+                }
+                val resolvedDrugName = catalogDisplayName
+                    ?: parsed.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
+                    ?: merged.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
+
+                val originGuess = guessOriginType(parsed.approvalOrNdcNumber ?: merged.approvalOrNdcRawOrNorm())
                 _uiState.update { state ->
+                    // 若本次重拍识别到了新的有效药名，清空上次残留的已选 L2 制剂，避免卡死在第一次结果
+                    val shouldResetPrevSelection = resolvedDrugName != null &&
+                        !resolvedDrugName.equals(state.drugNameInput, ignoreCase = true)
                     state.copy(
                         isRecognizingOcr = false,
                         captureSession = updatedSession,
                         ocrBannerStatus = OcrBannerStatus.PRIMARY_CAPTURED,
                         resolvedCodeType = BatchCodeType.OCR_BOX,
-                        drugNameInput = merged.genericOrDrugName ?: state.drugNameInput,
-                        approvalOrNdcInput = merged.approvalOrNdcNumber ?: state.approvalOrNdcInput,
-                        manufacturerInput = merged.manufacturer ?: state.manufacturerInput,
-                        releaseMechanism = merged.releaseMechanism ?: state.releaseMechanism,
+                        selectedFormulation = if (shouldResetPrevSelection) null else state.selectedFormulation,
+                        selectedFormulationDetail = if (shouldResetPrevSelection) null else state.selectedFormulationDetail,
+                        selectedVariantId = if (shouldResetPrevSelection) null else state.selectedVariantId,
+                        drugNameInput = resolvedDrugName ?: state.drugNameInput,
+                        approvalOrNdcInput = parsed.approvalOrNdcNumber ?: state.approvalOrNdcInput,
+                        manufacturerInput = parsed.manufacturer ?: state.manufacturerInput,
+                        releaseMechanism = parsed.releaseMechanism
+                            ?: catalogMatchFromLines?.releaseMechanism
+                            ?: state.releaseMechanism,
                         originType = if (originGuess != ProductOriginType.UNKNOWN) originGuess else state.originType,
-                        strengthPerUnitInput = merged.strengthPerUnit
+                        strengthPerUnitInput = parsed.strengthPerUnit
                             ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
                             ?: state.strengthPerUnitInput,
-                        strengthUnitInput = merged.strengthUnit ?: state.strengthUnitInput,
-                        quantityInput = merged.packQuantity
+                        strengthUnitInput = parsed.strengthUnit ?: state.strengthUnitInput,
+                        quantityInput = parsed.packQuantity
                             ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
                             ?: state.quantityInput,
-                        qtyUnitInput = merged.quantityUnit ?: state.qtyUnitInput,
-                        lotNumberInput = merged.lotNumber ?: state.lotNumberInput,
-                        expiryEpochDay = merged.expiryEpochDay ?: state.expiryEpochDay,
-                        expirySource = if (merged.expiryEpochDay != null) ExpirySource.OCR else state.expirySource
+                        qtyUnitInput = parsed.quantityUnit ?: state.qtyUnitInput,
+                        lotNumberInput = parsed.lotNumber ?: merged.lotNumber ?: state.lotNumberInput,
+                        expiryEpochDay = parsed.expiryEpochDay ?: merged.expiryEpochDay ?: state.expiryEpochDay,
+                        expirySource = if (parsed.expiryEpochDay != null || merged.expiryEpochDay != null) {
+                            ExpirySource.OCR
+                        } else {
+                            state.expirySource
+                        }
                     )
                 }
                 runThreeTierMatching(
-                    drugName = merged.genericOrDrugName ?: _uiState.value.drugNameInput,
-                    approvalRaw = merged.approvalOrNdcNumber ?: _uiState.value.approvalOrNdcInput,
-                    approvalNorm = merged.approvalOrNdcNormalized,
+                    drugName = resolvedDrugName ?: _uiState.value.drugNameInput,
+                    approvalRaw = parsed.approvalOrNdcNumber ?: _uiState.value.approvalOrNdcInput,
+                    approvalNorm = parsed.approvalOrNdcNormalized ?: merged.approvalOrNdcNormalized,
                     traceCode = _uiState.value.rawCodeInput.takeIf { it.isNotBlank() },
-                    preferredRelease = merged.releaseMechanism ?: _uiState.value.releaseMechanism
+                    preferredRelease = _uiState.value.releaseMechanism
                 )
             }
         }
+    }
+
+    fun resetOcrCapture() {
+        _uiState.update { state ->
+            state.copy(
+                activeFaceRole = DrugBoxFaceRole.PRIMARY_INFO_FACE,
+                ocrBannerStatus = OcrBannerStatus.NONE,
+                captureSession = DrugBoxCaptureSession(),
+                selfLearningHit = false,
+                l2Candidates = emptyList(),
+                selectedFormulationDetail = null,
+                selectedFormulation = null,
+                selectedVariantId = null,
+                drugNameInput = "",
+                approvalOrNdcInput = "",
+                originType = ProductOriginType.UNKNOWN,
+                releaseMechanism = null,
+                quantityInput = "",
+                strengthPerUnitInput = "",
+                expiryEpochDay = null,
+                expirySource = ExpirySource.MANUAL,
+                lotNumberInput = "",
+                manufacturerInput = "",
+                brandNameInput = "",
+                validationError = null,
+                submitErrorMessage = null
+            )
+        }
+    }
+
+    fun applyRawOcrLineAsDrugName(rawLine: String) {
+        val cleaned = rawLine.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                drugNameInput = cleaned,
+                selectedFormulation = null,
+                selectedFormulationDetail = null,
+                selectedVariantId = null,
+                validationError = null
+            )
+        }
+        scheduleL2Search(cleaned, _uiState.value.releaseMechanism)
+    }
+
+    private suspend fun findBestCatalogFormulationFromRawLines(
+        rawLines: List<String>,
+        preferredRelease: ReleaseMechanism?
+    ): ClinicalFormulationDto? {
+        val candidates = ArrayList<ClinicalFormulationDto>()
+        val queries = linkedSetOf<String>()
+        for (line in rawLines) {
+            val trimmed = line.trim()
+            if (DrugBoxTextParser.isPlausibleDrugName(trimmed)) {
+                queries += trimmed
+            }
+            // 拆分常见空格/括号片段（例如 "CONCERTA 18mg" → "CONCERTA"）
+            trimmed.split(Regex("""[\s()（）/，,、:：]+"""))
+                .map { it.trim() }
+                .filter { DrugBoxTextParser.isPlausibleDrugName(it) && it.length >= 2 }
+                .forEach { queries += it }
+        }
+        for (q in queries.take(16)) {
+            val hits = runCatching { catalogReader.searchFormulations(q, limit = 5) }.getOrDefault(emptyList())
+            if (hits.isNotEmpty()) {
+                candidates += hits
+            }
+        }
+        if (candidates.isEmpty()) return null
+        val preferred = preferredRelease?.let { pref ->
+            candidates.firstOrNull { it.releaseMechanism == pref }
+        }
+        return preferred ?: candidates.first()
     }
 
     fun onBarcodeScanned(rawCode: String) {

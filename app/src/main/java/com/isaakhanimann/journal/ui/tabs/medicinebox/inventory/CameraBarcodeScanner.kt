@@ -2,13 +2,19 @@ package com.isaakhanimann.journal.ui.tabs.medicinebox.inventory
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.util.Size
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +38,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,11 +65,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.isaakhanimann.journal.R
 import zxingcpp.BarcodeReader
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 基于 CameraX ImageAnalysis + io.github.zxing-cpp:android (BarcodeReader Y 平面直读) 的辅助扫码组件：
- * - 支持中国 20 位药品流转码 (CODE_128)、69 码 EAN_13、UPC_A、欧盟/国际 GS1 DataMatrix 与 QR_CODE；
- * - TextMode.HRI 输出 GS1 括号格式，并可无缝交由 TraceCodeResolver / DrugCodePreParser 解析。
+ * 基于 CameraX 高清 ImageAnalysis (1080p) + io.github.zxing-cpp:android 的全制式/曲面优化扫码组件：
+ * - 覆盖中国 20 位流转码 (CODE_128)、69 码 (EAN_13)、欧美/加拿大橙色药瓶高频制式
+ *   (CODE_39 / CODE_93 / UPC_A / UPC_E / EAN_8 / ITF / CODABAR / PDF_417 / DATA_BAR / GS1 DataMatrix)；
+ * - 针对曲面瓶优化：1080p 解析流 + minLineCount=1 + LOCAL_AVERAGE + tryDownscale + 中心条带二次裁剪 +
+ *   点击画面对焦 + 1x / 1.8x / 2.5x 光学/数码变焦（退远并开 1.8x~2.5x 可大幅减轻圆柱瓶曲面畸变）。
  */
 @Composable
 fun CameraBarcodeScannerSection(
@@ -91,7 +104,9 @@ fun CameraBarcodeScannerSection(
 
     var camera by remember { mutableStateOf<Camera?>(null) }
     var isTorchEnabled by remember { mutableStateOf(false) }
+    var selectedZoom by remember { mutableFloatStateOf(1.8f) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val frameCounter = remember { AtomicInteger(0) }
 
     val barcodeReader = remember {
         BarcodeReader(
@@ -99,17 +114,37 @@ fun CameraBarcodeScannerSection(
                 formats = setOf(
                     BarcodeReader.Format.DATA_MATRIX,
                     BarcodeReader.Format.CODE_128,
+                    BarcodeReader.Format.CODE_39,
+                    BarcodeReader.Format.CODE_93,
                     BarcodeReader.Format.EAN_13,
+                    BarcodeReader.Format.EAN_8,
                     BarcodeReader.Format.UPC_A,
+                    BarcodeReader.Format.UPC_E,
+                    BarcodeReader.Format.ITF,
+                    BarcodeReader.Format.CODABAR,
+                    BarcodeReader.Format.PDF_417,
+                    BarcodeReader.Format.DATA_BAR,
+                    BarcodeReader.Format.DATA_BAR_EXPANDED,
+                    BarcodeReader.Format.DATA_BAR_LIMITED,
                     BarcodeReader.Format.QR_CODE
                 ),
                 tryHarder = true,
                 tryRotate = true,
                 tryInvert = true,
+                tryDownscale = true,
+                isPure = false,
+                binarizer = BarcodeReader.Binarizer.LOCAL_AVERAGE,
+                minLineCount = 1,
                 maxNumberOfSymbols = 1,
                 textMode = BarcodeReader.TextMode.HRI
             )
         )
+    }
+
+    fun applyZoom(cam: Camera?, targetRatio: Float) {
+        val zoomState = cam?.cameraInfo?.zoomState?.value ?: return
+        val clamped = targetRatio.coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+        runCatching { cam.cameraControl.setZoomRatio(clamped) }
     }
 
     DisposableEffect(Unit) {
@@ -173,6 +208,24 @@ fun CameraBarcodeScannerSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // 曲面药瓶推荐变焦快捷切换（退远 15~20cm 并开启 1.8x/2.5x 可大幅减轻圆柱畸变）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(1.0f to "1x", 1.8f to "1.8x", 2.5f to "2.5x").forEach { (ratio, label) ->
+                    FilterChip(
+                        selected = kotlin.math.abs(selectedZoom - ratio) < 0.05f,
+                        onClick = {
+                            selectedZoom = ratio
+                            applyZoom(camera, ratio)
+                        },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -219,6 +272,21 @@ fun CameraBarcodeScannerSection(
                                 val previewView = PreviewView(viewCtx).apply {
                                     scaleType = PreviewView.ScaleType.FILL_CENTER
                                 }
+                                previewView.setOnTouchListener { v, event ->
+                                    if (event.action == MotionEvent.ACTION_UP) {
+                                        val cam = camera
+                                        if (cam != null) {
+                                            val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                                            val action = FocusMeteringAction.Builder(
+                                                point,
+                                                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                                            runCatching { cam.cameraControl.startFocusAndMetering(action) }
+                                        }
+                                        v.performClick()
+                                    }
+                                    true
+                                }
                                 val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
                                 providerFuture.addListener(
                                     {
@@ -227,7 +295,16 @@ fun CameraBarcodeScannerSection(
                                             val preview = Preview.Builder().build().also {
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }
+                                            val resolutionSelector = ResolutionSelector.Builder()
+                                                .setResolutionStrategy(
+                                                    ResolutionStrategy(
+                                                        Size(1920, 1080),
+                                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                                    )
+                                                )
+                                                .build()
                                             val analysis = ImageAnalysis.Builder()
+                                                .setResolutionSelector(resolutionSelector)
                                                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                                 .build()
                                                 .also { useCase ->
@@ -235,6 +312,7 @@ fun CameraBarcodeScannerSection(
                                                         analyzeFrameWithZxingCpp(
                                                             imageProxy = proxy,
                                                             reader = barcodeReader,
+                                                            frameIndex = frameCounter.incrementAndGet(),
                                                             isPaused = { latestPaused },
                                                             onDecoded = { decoded ->
                                                                 ContextCompat.getMainExecutor(viewCtx).execute {
@@ -245,12 +323,26 @@ fun CameraBarcodeScannerSection(
                                                     }
                                                 }
                                             provider.unbindAll()
-                                            camera = provider.bindToLifecycle(
+                                            val bound = provider.bindToLifecycle(
                                                 lifecycleOwner,
                                                 CameraSelector.DEFAULT_BACK_CAMERA,
                                                 preview,
                                                 analysis
                                             )
+                                            camera = bound
+                                            applyZoom(bound, selectedZoom)
+                                            // 绑定后主动触发一次中心自动对焦
+                                            previewView.post {
+                                                val center = previewView.meteringPointFactory.createPoint(
+                                                    previewView.width / 2f,
+                                                    previewView.height / 2f
+                                                )
+                                                val af = FocusMeteringAction.Builder(
+                                                    center,
+                                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                                ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                                                runCatching { bound.cameraControl.startFocusAndMetering(af) }
+                                            }
                                         }
                                     },
                                     ContextCompat.getMainExecutor(viewCtx)
@@ -258,6 +350,20 @@ fun CameraBarcodeScannerSection(
                                 previewView
                             }
                         )
+
+                        // 中央扫描瞄准框（引导把曲面条码对准画面中心最平区域）
+                        if (!isPaused) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.76f)
+                                    .height(72.dp)
+                                    .border(
+                                        width = 1.5.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                            )
+                        }
 
                         if (isPaused) {
                             Surface(
@@ -295,16 +401,42 @@ fun CameraBarcodeScannerSection(
 private fun analyzeFrameWithZxingCpp(
     imageProxy: ImageProxy,
     reader: BarcodeReader,
+    frameIndex: Int,
     isPaused: () -> Boolean,
     onDecoded: (String) -> Unit
 ) {
     try {
         if (isPaused()) return
+        // 第一通：原生 Y 平面整帧高速解码
         val results = runCatching { reader.read(imageProxy) }.getOrNull().orEmpty()
-        val first = results.firstOrNull { !it.text.isNullOrBlank() } ?: return
-        val text = first.text?.trim() ?: return
-        if (text.isNotEmpty()) {
-            onDecoded(text)
+        val first = results.firstOrNull { !it.text.isNullOrBlank() }
+        if (first != null) {
+            val text = first.text?.trim().orEmpty()
+            if (text.isNotEmpty()) {
+                onDecoded(text)
+                return
+            }
+        }
+
+        // 第二通（每 3 帧一次）：针对曲面药瓶，裁切中心 64% 区域去除瓶身两侧强畸变反光干扰后再解码
+        if (frameIndex % 3 == 0) {
+            val bitmap = runCatching { imageProxy.toBitmap() }.getOrNull() ?: return
+            try {
+                val cropW = (bitmap.width * 0.64f).toInt().coerceAtLeast(64)
+                val cropH = (bitmap.height * 0.64f).toInt().coerceAtLeast(64)
+                val left = ((bitmap.width - cropW) / 2).coerceAtLeast(0)
+                val top = ((bitmap.height - cropH) / 2).coerceAtLeast(0)
+                val roi = Rect(left, top, left + cropW, top + cropH)
+                val cropResults = runCatching {
+                    reader.read(bitmap, roi, imageProxy.imageInfo.rotationDegrees)
+                }.getOrNull().orEmpty()
+                val cropHit = cropResults.firstOrNull { !it.text.isNullOrBlank() }?.text?.trim().orEmpty()
+                if (cropHit.isNotEmpty()) {
+                    onDecoded(cropHit)
+                }
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
         }
     } finally {
         imageProxy.close()

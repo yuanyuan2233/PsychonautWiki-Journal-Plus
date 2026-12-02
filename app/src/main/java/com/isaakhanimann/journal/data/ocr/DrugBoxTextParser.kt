@@ -6,9 +6,10 @@ import java.time.YearMonth
 
 /**
  * 纯 Kotlin 中英双语药盒/药瓶 OCR 文本解析器（零 Android 依赖）：
- * - 中文药盒：国药准字/进口注册证号、通用名、缓控释/肠溶/口崩/注射剂型、含量规格、盒装数量、批号与有效期；
- * - 国际/北美药瓶标签：NDC 编号、IR/ER/XR/SR/CR/DR/EC/ODT、mg/mcg/mL、QTY 数量、LOT 与 EXP / Discard After 效期；
- * - 支持「主信息面 + 补拍效期面」非空覆盖合并。
+ * - 中文药盒：国药准字/进口注册证号、通用名、缓控释/肠溶/口崩/注射剂型、含量规格、盒装数量、批号与多形态有效期；
+ * - 国际/北美/加拿大药瓶标签：NDC/DIN 编号、IR/ER/XR/SR/CR/DR/EC/ODT、mg/mcg/mL、QTY 数量、LOT 与 EXP/Discard After/英文月效期；
+ * - 严格过滤纯剂量/纯数字/标语行（杜绝 "18mg" 被误判为药名）；
+ * - 支持跨行效期、无分隔符 YYYYMM / YYYYMMDD 与效期面最晚合理日期兜底。
  */
 object DrugBoxTextParser {
 
@@ -18,6 +19,10 @@ object DrugBoxTextParser {
     )
     private val US_NDC_REGEX = Regex(
         """(?:NDC[:：\s#]*)(\d{4,5}-\d{3,4}-\d{1,2})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val CA_DIN_REGEX = Regex(
+        """(?:DIN[:：\s#]*)(\d{8})\b""",
         RegexOption.IGNORE_CASE
     )
     private val STRENGTH_REGEX = Regex(
@@ -33,21 +38,57 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
     private val LOT_REGEX = Regex(
-        """(?:产品批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9\-/]{2,24})""",
+        """(?:产品批号|生产批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9\-/]{2,24})""",
         RegexOption.IGNORE_CASE
     )
+
+    // 效期关键词（支持单行与跨行前导）
+    private val EXPIRY_KEYWORD_REGEX = Regex(
+        """(?:有效期\s*至?|有\s*效\s*期|失效期|效\s*期|EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY|BEST\s+BEFORE)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val MFG_KEYWORD_REGEX = Regex(
+        """(?:生产日期|制造日期|MFG|MFD|PACKED)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // 1) 带关键字的 YYYY-MM-DD / YYYY.MM / YYYY年MM月 / YYYY MM / YYYY,MM
     private val EXPIRY_YMD_REGEX = Regex(
-        """(?:有效期至?|失效期|EXP(?:IRES|IRY)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{4})\s*[./\-年]\s*(\d{1,2})(?:\s*[./\-月]\s*(\d{1,2})\s*日?)?""",
+        """(?:有效期\s*至?|有\s*效\s*期|失效期|效\s*期|EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{4})\s*[./\-年,，。:\s]\s*(\d{1,2})(?:\s*[./\-月,，。:\s]\s*(\d{1,2})\s*日?)?""",
         RegexOption.IGNORE_CASE
     )
+    // 2) 带关键字的无分隔符 6 位或 8 位数字（如 有效期至202705 / 有效期至20270531）
+    private val EXPIRY_COMPACT_REGEX = Regex(
+        """(?:有效期\s*至?|有\s*效\s*期|失效期|效\s*期|EXP(?:IRES|IRY|\.)?)\s*[:：]?\s*(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)""",
+        RegexOption.IGNORE_CASE
+    )
+    // 3) 带关键字的 MM/YYYY 或 MM.YYYY 或 MM/YY
     private val EXPIRY_MY_REGEX = Regex(
-        """(?:有效期至?|EXP(?:IRES|IRY)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})\s*[./\-]\s*(\d{4})""",
+        """(?:有效期\s*至?|有\s*效\s*期|EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})\s*[./\-]\s*(\d{2,4})""",
         RegexOption.IGNORE_CASE
     )
+    // 4) 美/加常见 MM/DD/YYYY
     private val EXPIRY_MDY_REGEX = Regex(
-        """(?:EXP(?:IRES|IRY)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})/(\d{1,2})/(\d{4})""",
+        """(?:EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})""",
         RegexOption.IGNORE_CASE
     )
+    // 5) 英文月份格式（如 EXP MAY 2027 / 2027-MAY-31 / 2027 OCT）
+    private val EXPIRY_EN_MONTH_REGEX = Regex(
+        """(?:(20\d{2})\s*[./\-\s]\s*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*(?:\s*[./\-\s]\s*(\d{1,2}))?|(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*\s*[./\-\s]\s*(20\d{2}))""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // 独立日期提取（用于跨行紧跟在“有效期至”之后，或效期面兜底）
+    private val STANDALONE_YMD_REGEX = Regex(
+        """(?<!\d)(20[2-4]\d)\s*[./\-年,，。:\s]\s*(0?[1-9]|1[0-2])(?:\s*[./\-月,，。:\s]\s*(0?[1-9]|[12]\d|3[01])\s*日?)?(?!\d)"""
+    )
+    private val STANDALONE_COMPACT_REGEX = Regex(
+        """(?<!\d)(20[2-4]\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)"""
+    )
+    private val STANDALONE_MY_REGEX = Regex(
+        """(?<!\d)(0?[1-9]|1[0-2])\s*[./\-]\s*(20[2-4]\d)(?!\d)"""
+    )
+
     private val CN_MANUFACTURER_REGEX = Regex(
         """(?:生产企业|上市许可持有人|生产厂家|制造企业)\s*[:：]?\s*([^\n]{2,40})"""
     )
@@ -61,7 +102,21 @@ object DrugBoxTextParser {
         """([\u4e00-\u9fa5A-Za-z0-9\-（）()]{2,28}(?:缓释片|缓释胶囊|控释片|肠溶片|肠溶胶囊|口崩片|分散片|咀嚼片|泡腾片|口服溶液|口服液|注射液|混悬液|滴眼液|气雾剂|贴剂|颗粒|胶囊|片|丸|散|栓))"""
     )
 
-    fun parse(blocks: List<DrugBoxTextBlock>): DrugBoxParsedDraft {
+    private val NOISE_LINE_KEYWORDS = listOf(
+        "请仔细阅读说明书", "凭医师处方", "在医师指导下", "处方药", "非处方药",
+        "不良反应", "注意事项", "用法用量", "贮藏", "密封", "避光", "阴凉处",
+        "执行标准", "批准文号", "药品上市许可", "有效期", "生产日期", "产品批号",
+        "生产批号", "规格", "包装", "成分", "性状", "适应症", "禁忌",
+        "KEEP OUT OF REACH", "RX ONLY", "DISPENSE", "REFILL", "PHARMACY", "DR."
+    )
+
+    fun parse(blocks: List<DrugBoxTextBlock>): DrugBoxParsedDraft =
+        parse(blocks, DrugBoxFaceRole.PRIMARY_INFO_FACE)
+
+    fun parse(
+        blocks: List<DrugBoxTextBlock>,
+        faceRole: DrugBoxFaceRole
+    ): DrugBoxParsedDraft {
         val lines = blocks
             .map { normalizeFullWidth(it.text).trim() }
             .filter { it.isNotEmpty() }
@@ -71,8 +126,8 @@ object DrugBoxTextParser {
         val releaseMechanism = detectReleaseMechanism(joined)
         val (strengthVal, strengthUnit) = extractStrength(joined)
         val (packQty, qtyUnit) = extractPackQuantity(joined)
-        val lotNumber = extractLotNumber(joined)
-        val (expiryDay, expiryRaw) = extractExpiry(joined)
+        val lotNumber = extractLotNumber(lines, joined)
+        val (expiryDay, expiryRaw) = extractExpiry(lines, joined, allowStandaloneFallback = faceRole == DrugBoxFaceRole.EXPIRY_LOT_FACE)
         val manufacturer = extractManufacturer(lines, joined)
         val genericName = extractGenericOrDrugName(lines, joined, approvalRaw, manufacturer)
 
@@ -127,7 +182,7 @@ object DrugBoxTextParser {
         return normalizeFullWidth(raw)
             .uppercase()
             .replace(Regex("""^(?:进口药品|医药产品)注册证号[:：\s]*"""), "")
-            .replace(Regex("""^NDC[:：\s#]*"""), "")
+            .replace(Regex("""^(?:NDC|DIN)[:：\s#]*"""), "")
             .replace(Regex("""[\s\-—–_]+"""), "")
             .trim()
     }
@@ -141,6 +196,10 @@ object DrugBoxTextParser {
             val raw = match.groupValues[1].trim()
             return raw to normalizeApprovalOrNdc(raw)
         }
+        CA_DIN_REGEX.find(text)?.let { match ->
+            val raw = "DIN ${match.groupValues[1].trim()}"
+            return raw to normalizeApprovalOrNdc(raw)
+        }
         return null to null
     }
 
@@ -148,7 +207,7 @@ object DrugBoxTextParser {
         val upper = text.uppercase()
         return when {
             text.contains("控释") || Regex("""\bCR\b""").containsMatchIn(upper) -> ReleaseMechanism.CR
-            text.contains("缓释") || Regex("""\b(?:ER|XR|SR|XL|LA)\b""").containsMatchIn(upper) -> ReleaseMechanism.ER
+            text.contains("缓释") || Regex("""\b(?:ER|XR|SR|XL|LA|OSMOTIC)\b""").containsMatchIn(upper) -> ReleaseMechanism.ER
             text.contains("肠溶") || Regex("""\b(?:EC|DR)\b""").containsMatchIn(upper) -> ReleaseMechanism.EC
             text.contains("口崩") || text.contains("口腔崩解") || Regex("""\bODT\b""").containsMatchIn(upper) -> ReleaseMechanism.ODT
             text.contains("长效注射") || text.contains("微球注射") || Regex("""\bDEPOT\b""").containsMatchIn(upper) -> ReleaseMechanism.DEPOT
@@ -187,36 +246,181 @@ object DrugBoxTextParser {
         return null to null
     }
 
-    private fun extractLotNumber(text: String): String? {
-        return LOT_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+    private fun extractLotNumber(lines: List<String>, joined: String): String? {
+        LOT_REGEX.find(joined)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            return it
+        }
+        // 支持跨行批号：上一行“产品批号/LOT”，下一行紧跟批号串
+        for (i in lines.indices) {
+            if (Regex("""(?:产品批号|生产批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?$""", RegexOption.IGNORE_CASE).containsMatchIn(lines[i])) {
+                val next = lines.getOrNull(i + 1)?.trim() ?: continue
+                if (Regex("""^[A-Za-z0-9][A-Za-z0-9\-/]{3,24}$""").matches(next)) {
+                    return next
+                }
+            }
+        }
+        return null
     }
 
-    private fun extractExpiry(text: String): Pair<Long?, String?> {
-        EXPIRY_MDY_REGEX.find(text)?.let { m ->
+    private fun extractExpiry(
+        lines: List<String>,
+        joined: String,
+        allowStandaloneFallback: Boolean
+    ): Pair<Long?, String?> {
+        // 1. 美加 MM/DD/YYYY
+        EXPIRY_MDY_REGEX.find(joined)?.let { m ->
             val month = m.groupValues[1].toIntOrNull()
             val day = m.groupValues[2].toIntOrNull()
             val year = m.groupValues[3].toIntOrNull()
-            val date = safeLocalDate(year, month, day)
-            if (date != null) return date.toEpochDay() to m.value.trim()
+            safeLocalDate(year, month, day)?.let { return it.toEpochDay() to m.value.trim() }
         }
-        EXPIRY_YMD_REGEX.find(text)?.let { m ->
+        // 2. 带关键字的 YYYY.MM / YYYY-MM-DD / YYYY年MM月 / YYYY 05
+        EXPIRY_YMD_REGEX.find(joined)?.let { m ->
             val year = m.groupValues[1].toIntOrNull()
             val month = m.groupValues[2].toIntOrNull()
             val day = m.groupValues[3].toIntOrNull()
-            val date = if (day != null) {
-                safeLocalDate(year, month, day)
-            } else {
-                safeEndOfMonth(year, month)
-            }
+            val date = if (day != null) safeLocalDate(year, month, day) else safeEndOfMonth(year, month)
             if (date != null) return date.toEpochDay() to m.value.trim()
         }
-        EXPIRY_MY_REGEX.find(text)?.let { m ->
-            val month = m.groupValues[1].toIntOrNull()
-            val year = m.groupValues[2].toIntOrNull()
-            val date = safeEndOfMonth(year, month)
+        // 3. 国产无分隔符 6/8 位数字（如 有效期至202705 / 有效期至20270531）
+        EXPIRY_COMPACT_REGEX.find(joined)?.let { m ->
+            val year = m.groupValues[1].toIntOrNull()
+            val month = m.groupValues[2].toIntOrNull()
+            val day = m.groupValues[3].toIntOrNull()
+            val date = if (day != null) safeLocalDate(year, month, day) else safeEndOfMonth(year, month)
             if (date != null) return date.toEpochDay() to m.value.trim()
+        }
+        // 4. 带关键字的 MM/YYYY 或 MM/YY
+        EXPIRY_MY_REGEX.find(joined)?.let { m ->
+            val month = m.groupValues[1].toIntOrNull()
+            val yearRaw = m.groupValues[2].toIntOrNull()
+            val year = if (yearRaw != null && yearRaw in 20..99) 2000 + yearRaw else yearRaw
+            safeEndOfMonth(year, month)?.let { return it.toEpochDay() to m.value.trim() }
+        }
+
+        // 5. 跨行效期：当某一行包含“有效期/EXP/Discard After”，检查同行或随后 2 行内的独立日期（含英文月份与纯数字）
+        for (i in lines.indices) {
+            if (!EXPIRY_KEYWORD_REGEX.containsMatchIn(lines[i])) continue
+            val window = (i..minOf(i + 2, lines.lastIndex))
+                .map { lines[it] }
+                .filterNot { idxLine -> idxLine != lines[i] && MFG_KEYWORD_REGEX.containsMatchIn(idxLine) }
+            for (candidateLine in window) {
+                parseAnyDateFromLine(candidateLine)?.let { return it }
+            }
+        }
+
+        // 6. 全文英文月份效期（如 EXP MAY 2027 / 2027-MAY）
+        EXPIRY_EN_MONTH_REGEX.find(joined)?.let { m ->
+            parseEnglishMonthMatch(m)?.let { return it }
+        }
+
+        // 7. 效期面兜底（或非生产日期行出现孤立未来年月）：提取全部合法日期，取最晚日期作为有效期（自动避开生产日期）
+        if (allowStandaloneFallback) {
+            val allDates = ArrayList<Pair<LocalDate, String>>()
+            for (line in lines) {
+                if (MFG_KEYWORD_REGEX.containsMatchIn(line) && !EXPIRY_KEYWORD_REGEX.containsMatchIn(line)) continue
+                allDates += collectStandaloneDates(line)
+            }
+            // 若全都没避开（比如生产日期和有效期写在同一行），再全量扫描取最晚日期
+            if (allDates.isEmpty()) {
+                for (line in lines) {
+                    allDates += collectStandaloneDates(line)
+                }
+            }
+            val latest = allDates.maxByOrNull { it.first }
+            if (latest != null) {
+                return latest.first.toEpochDay() to latest.second
+            }
         }
         return null to null
+    }
+
+    private fun parseAnyDateFromLine(line: String): Pair<Long, String>? {
+        EXPIRY_EN_MONTH_REGEX.find(line)?.let { m ->
+            parseEnglishMonthMatch(m)?.let { return it }
+        }
+        STANDALONE_YMD_REGEX.find(line)?.let { m ->
+            val y = m.groupValues[1].toIntOrNull()
+            val mo = m.groupValues[2].toIntOrNull()
+            val d = m.groupValues[3].toIntOrNull()
+            val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
+            if (date != null) return date.toEpochDay() to m.value.trim()
+        }
+        STANDALONE_COMPACT_REGEX.find(line)?.let { m ->
+            val y = m.groupValues[1].toIntOrNull()
+            val mo = m.groupValues[2].toIntOrNull()
+            val d = m.groupValues[3].toIntOrNull()
+            val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
+            if (date != null) return date.toEpochDay() to m.value.trim()
+        }
+        STANDALONE_MY_REGEX.find(line)?.let { m ->
+            val mo = m.groupValues[1].toIntOrNull()
+            val y = m.groupValues[2].toIntOrNull()
+            safeEndOfMonth(y, mo)?.let { return it.toEpochDay() to m.value.trim() }
+        }
+        return null
+    }
+
+    private fun collectStandaloneDates(line: String): List<Pair<LocalDate, String>> {
+        val out = ArrayList<Pair<LocalDate, String>>()
+        STANDALONE_YMD_REGEX.findAll(line).forEach { m ->
+            val y = m.groupValues[1].toIntOrNull()
+            val mo = m.groupValues[2].toIntOrNull()
+            val d = m.groupValues[3].toIntOrNull()
+            val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
+            if (date != null && date.year in 2024..2045) out += date to m.value.trim()
+        }
+        STANDALONE_COMPACT_REGEX.findAll(line).forEach { m ->
+            val y = m.groupValues[1].toIntOrNull()
+            val mo = m.groupValues[2].toIntOrNull()
+            val d = m.groupValues[3].toIntOrNull()
+            val date = if (d != null) safeLocalDate(y, mo, d) else safeEndOfMonth(y, mo)
+            if (date != null && date.year in 2024..2045) out += date to m.value.trim()
+        }
+        STANDALONE_MY_REGEX.findAll(line).forEach { m ->
+            val mo = m.groupValues[1].toIntOrNull()
+            val y = m.groupValues[2].toIntOrNull()
+            safeEndOfMonth(y, mo)?.takeIf { it.year in 2024..2045 }?.let { out += it to m.value.trim() }
+        }
+        EXPIRY_EN_MONTH_REGEX.findAll(line).forEach { m ->
+            parseEnglishMonthMatch(m)?.let { (epochDay, raw) ->
+                val date = LocalDate.ofEpochDay(epochDay)
+                if (date.year in 2024..2045) out += date to raw
+            }
+        }
+        return out
+    }
+
+    private fun parseEnglishMonthMatch(m: MatchResult): Pair<Long, String>? {
+        val y1 = m.groupValues[1].toIntOrNull()
+        val mon1 = parseEnglishMonth(m.groupValues[2])
+        val d1 = m.groupValues[3].toIntOrNull()
+        if (y1 != null && mon1 != null) {
+            val date = if (d1 != null) safeLocalDate(y1, mon1, d1) else safeEndOfMonth(y1, mon1)
+            if (date != null) return date.toEpochDay() to m.value.trim()
+        }
+        val mon2 = parseEnglishMonth(m.groupValues[4])
+        val y2 = m.groupValues[5].toIntOrNull()
+        if (y2 != null && mon2 != null) {
+            safeEndOfMonth(y2, mon2)?.let { return it.toEpochDay() to m.value.trim() }
+        }
+        return null
+    }
+
+    private fun parseEnglishMonth(raw: String): Int? = when (raw.uppercase()) {
+        "JAN" -> 1
+        "FEB" -> 2
+        "MAR" -> 3
+        "APR" -> 4
+        "MAY" -> 5
+        "JUN" -> 6
+        "JUL" -> 7
+        "AUG" -> 8
+        "SEP", "SEPT" -> 9
+        "OCT" -> 10
+        "NOV" -> 11
+        "DEC" -> 12
+        else -> null
     }
 
     private fun extractManufacturer(lines: List<String>, joined: String): String? {
@@ -238,34 +442,87 @@ object DrugBoxTextParser {
         approvalRaw: String?,
         manufacturer: String?
     ): String? {
+        // 1. 显式“通用名/药品名称”标签
         CN_GENERIC_LABEL_REGEX.find(joined)?.let { m ->
-            val v = m.groupValues[1].trim()
-            if (v.isNotEmpty()) return v
+            val v = cleanDrugTitleCandidate(m.groupValues[1])
+            if (isPlausibleDrugName(v)) return v
         }
+
+        // 2. 带中文剂型后缀的行（如 盐酸哌甲酯缓释片、布洛芬缓释胶囊）
         for (line in lines) {
-            if (approvalRaw != null && line.contains(approvalRaw)) continue
-            if (manufacturer != null && line.contains(manufacturer)) continue
+            if (shouldSkipLineAsDrugName(line, approvalRaw, manufacturer)) continue
             CN_DOSAGE_SUFFIX_REGEX.find(line)?.let { m ->
-                return m.groupValues[1].trim()
+                val v = cleanDrugTitleCandidate(m.groupValues[1])
+                if (isPlausibleDrugName(v)) return v
             }
         }
-        // 英文药瓶/药盒回退：寻找包含剂型或剂量单位的首行药品标题
+
+        // 3. 英文药瓶/药盒：包含剂型或规格的标题行，但严格要求剥离规格后仍保留有效药名（绝不把 "18mg" 当药名）
         for (line in lines) {
-            if (approvalRaw != null && line.contains(approvalRaw)) continue
-            if (line.startsWith("RX", ignoreCase = true) || line.startsWith("QTY", ignoreCase = true)) continue
-            if (line.startsWith("LOT", ignoreCase = true) || line.startsWith("EXP", ignoreCase = true)) continue
-            if (line.startsWith("DISCARD", ignoreCase = true)) continue
-            val hasLetter = line.any { it.isLetter() }
-            if (hasLetter && (STRENGTH_REGEX.containsMatchIn(line) || Regex("""\b(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT)\b""", RegexOption.IGNORE_CASE).containsMatchIn(line))) {
-                return line.replace(STRENGTH_REGEX, "").trim().trimEnd('-', ',')
-                    .ifBlank { line }
+            if (shouldSkipLineAsDrugName(line, approvalRaw, manufacturer)) continue
+            if (STRENGTH_REGEX.containsMatchIn(line) ||
+                Regex("""\b(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT|CONCERTA|RITALIN)\b""", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(line)
+            ) {
+                val stripped = cleanDrugTitleCandidate(line.replace(STRENGTH_REGEX, ""))
+                if (isPlausibleDrugName(stripped)) {
+                    return stripped
+                }
             }
         }
-        return lines.firstOrNull { line ->
-            (approvalRaw == null || !line.contains(approvalRaw)) &&
-                (manufacturer == null || !line.contains(manufacturer)) &&
-                line.length in 2..36
+
+        // 4. 温和回退：跳过纯剂量/纯数字/标语后，优先选含 2+ 中文或 3+ 连续英文字母的首条短行
+        for (line in lines) {
+            if (shouldSkipLineAsDrugName(line, approvalRaw, manufacturer)) continue
+            val cleaned = cleanDrugTitleCandidate(line)
+            if (isPlausibleDrugName(cleaned)) {
+                return cleaned
+            }
         }
+        return null
+    }
+
+    private fun shouldSkipLineAsDrugName(
+        line: String,
+        approvalRaw: String?,
+        manufacturer: String?
+    ): Boolean {
+        val trimmed = line.trim()
+        if (trimmed.length < 2 || trimmed.length > 44) return true
+        if (approvalRaw != null && trimmed.contains(approvalRaw)) return true
+        if (manufacturer != null && trimmed.contains(manufacturer)) return true
+        if (EXPIRY_KEYWORD_REGEX.containsMatchIn(trimmed) || MFG_KEYWORD_REGEX.containsMatchIn(trimmed)) return true
+        val upper = trimmed.uppercase()
+        if (upper == "OTC" || upper == "RX" || upper.startsWith("RX ") || upper.startsWith("QTY")) return true
+        if (upper.startsWith("LOT") || upper.startsWith("NDC") || upper.startsWith("DIN")) return true
+        if (NOISE_LINE_KEYWORDS.any { upper.contains(it) }) return true
+        return false
+    }
+
+    private fun cleanDrugTitleCandidate(raw: String): String {
+        return raw
+            .replace(STRENGTH_REGEX, " ")
+            .replace(CN_PACK_QTY_REGEX, " ")
+            .replace(Regex("""[×xX*]\s*\d+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('-', ',', '，', '、', ':', '：', '/', '(', ')', '（', '）', '[', ']')
+    }
+
+    /**
+     * 校验是否为可信药名：必须包含至少 2 个汉字，或至少 3 个连续英文字母；严禁把纯剂量/纯数字/单位误判为药名。
+     */
+    fun isPlausibleDrugName(candidate: String): Boolean {
+        val text = candidate.trim()
+        if (text.length !in 2..36) return false
+        val withoutUnits = text
+            .replace(STRENGTH_REGEX, "")
+            .replace(Regex("""(?i)\b(mg|mcg|ug|ml|iu|tab|tabs|cap|caps|qty|otc|rx|er|xr|ir|sr|cr|ec|dr|odt)\b"""), "")
+            .replace(Regex("""[\d\s.\-/,*×xX+()（）\[\]:：]+"""), "")
+        val cjkCount = withoutUnits.count { it in '\u4E00'..'\u9FFF' }
+        if (cjkCount >= 2) return true
+        val hasAlphaWord = Regex("""[A-Za-z]{3,}""").containsMatchIn(withoutUnits)
+        return hasAlphaWord
     }
 
     private fun safeLocalDate(year: Int?, month: Int?, day: Int?): LocalDate? {
