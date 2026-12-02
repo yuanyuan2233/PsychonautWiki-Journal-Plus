@@ -56,8 +56,14 @@ interface RoutineDao {
     @Query("SELECT * FROM RoutineOccurrence ORDER BY scheduledEpochMillis ASC")
     suspend fun getAllOccurrencesSorted(): List<RoutineOccurrence>
 
+    @Query("SELECT * FROM RoutineOccurrence ORDER BY scheduledEpochMillis ASC")
+    fun getAllOccurrencesSortedFlow(): Flow<List<RoutineOccurrence>>
+
     @Query("SELECT * FROM RoutineOccurrence WHERE id = :id LIMIT 1")
     suspend fun getOccurrenceById(id: Int): RoutineOccurrence?
+
+    @Query("SELECT * FROM RoutineOccurrence WHERE id = :id AND scheduleId = :scheduleId LIMIT 1")
+    suspend fun getOccurrenceByIdAndSchedule(id: Int, scheduleId: Int): RoutineOccurrence?
 
     @Query("SELECT id FROM Ingestion")
     suspend fun getAllIngestionIds(): List<Int>

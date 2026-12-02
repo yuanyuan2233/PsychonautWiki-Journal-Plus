@@ -92,9 +92,10 @@ class DefaultMedicationReminderController private constructor(
         profileId: String,
         nowEpochMillis: Long
     ): Boolean {
-        val occurrence = routineDao.getOccurrencesForSchedule(scheduleId)
-            .firstOrNull { it.id == occurrenceId }
-            ?: routineDao.getAllOccurrencesSorted().firstOrNull { it.id == occurrenceId }
+        val occurrence = routineDao.getOccurrenceByIdAndSchedule(
+            id = occurrenceId,
+            scheduleId = scheduleId
+        )
         if (occurrence?.reminderMuted == true) {
             return true
         }

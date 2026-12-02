@@ -5,9 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
+import android.util.Log
 import com.isaakhanimann.journal.data.room.DatabaseOpenState
 import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +36,10 @@ class RoutineBootReceiver : BroadcastReceiver() {
         receiverScope.launch {
             try {
                 schedulerManager.reconcileAndRescheduleAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "reconcileAndRescheduleAll failed on action=$action", e)
             } finally {
                 pendingResult.finish()
             }
@@ -40,13 +47,18 @@ class RoutineBootReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TAG = "RoutineBootReceiver"
         private val SUPPORTED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_USER_UNLOCKED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         )
-        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            Log.e(TAG, "Uncaught exception in RoutineBootReceiver scope", throwable)
+        }
+        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     }
 }

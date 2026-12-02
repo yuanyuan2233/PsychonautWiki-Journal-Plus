@@ -12,9 +12,11 @@ import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.routine.RecurrenceCalculator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -72,6 +74,19 @@ class DefaultMedicationMemoryEngine private constructor(
                 fromState = fromState,
                 targetState = targetState,
                 rejectionReason = "Illegal transition: $fromState -> $targetState (allowed: $legalTargets)",
+                lateTakeReferenceHint = null
+            )
+        }
+
+        if (targetState == MedicationMemoryState.TAKEN_CONFIRMED &&
+            fromState in ON_TIME_LIMITED_SOURCE_STATES &&
+            !isWithinOnTimeGraceWindow(scheduledEpochMillis = scheduledEpochMillis, actionTime = actionTime)
+        ) {
+            return MedicationMemoryTransitionDecision(
+                allowed = false,
+                fromState = fromState,
+                targetState = targetState,
+                rejectionReason = "已超出准点宽限期，请使用补服记录",
                 lateTakeReferenceHint = null
             )
         }
@@ -152,10 +167,10 @@ class DefaultMedicationMemoryEngine private constructor(
 
                 when (currentState) {
                     MedicationMemoryState.SCHEDULED -> {
-                        if (nowMillis >= scheduledEpochMillis) {
-                            MedicationMemoryState.DUE
-                        } else {
-                            MedicationMemoryState.SCHEDULED
+                        when {
+                            nowMillis >= uncertainAtMillis -> MedicationMemoryState.UNCERTAIN_MEMORY
+                            nowMillis >= scheduledEpochMillis -> MedicationMemoryState.DUE
+                            else -> MedicationMemoryState.SCHEDULED
                         }
                     }
 
@@ -174,7 +189,7 @@ class DefaultMedicationMemoryEngine private constructor(
                             } else {
                                 val effectiveUncertainAt = maxOf(
                                     uncertainAtMillis,
-                                    snoozeUntilEpochMillis + SNOOZE_WAKE_GRACE_MILLIS
+                                    saturatingAdd(snoozeUntilEpochMillis, SNOOZE_WAKE_GRACE_MILLIS)
                                 ).coerceAtMost(expireAtMillis)
                                 if (nowMillis >= effectiveUncertainAt) {
                                     MedicationMemoryState.UNCERTAIN_MEMORY
@@ -234,10 +249,11 @@ class DefaultMedicationMemoryEngine private constructor(
     override fun observePendingMemoryItems(profileId: String): Flow<List<MedicationMemoryPendingItem>> {
         return combine(
             routineDao.getAllSchedulesFlow(),
+            routineDao.getAllOccurrencesSortedFlow(),
             reminderController.stateVersion,
             reminderController.observeAllMutedSchedules(),
             reminderController.observeAllMutedProfiles()
-        ) { schedules, _, mutedSchedules, mutedProfiles ->
+        ) { schedules, occurrences, _, mutedSchedules, mutedProfiles ->
             val now = clock.instant()
             val nowMillis = now.toEpochMilli()
             val profileSchedulesById = schedules
@@ -249,7 +265,6 @@ class DefaultMedicationMemoryEngine private constructor(
             }
 
             val profileMutedUntil = mutedProfiles[profileId]
-            val occurrences = routineDao.getAllOccurrencesSorted()
 
             occurrences.mapNotNull { occ ->
                 val schedule = profileSchedulesById[occ.scheduleId] ?: return@mapNotNull null
@@ -276,7 +291,7 @@ class DefaultMedicationMemoryEngine private constructor(
 
                 val hint = if (
                     effectiveState == MedicationMemoryState.UNCERTAIN_MEMORY ||
-                    nowMillis > occ.scheduledEpochMillis + ON_TIME_GRACE_MILLIS
+                    nowMillis > saturatingAdd(occ.scheduledEpochMillis, ON_TIME_GRACE_MILLIS)
                 ) {
                     buildNonDirectiveLateTakeHint(
                         scheduledEpochMillis = occ.scheduledEpochMillis,
@@ -304,7 +319,7 @@ class DefaultMedicationMemoryEngine private constructor(
                 compareBy<MedicationMemoryPendingItem> { it.scheduledEpochMillis }
                     .thenBy { it.occurrenceId }
             )
-        }.distinctUntilChanged()
+        }.distinctUntilChanged().flowOn(Dispatchers.IO)
     }
 
     /**
@@ -324,8 +339,8 @@ class DefaultMedicationMemoryEngine private constructor(
                 if (schedule.recurrenceType == RecurrenceType.EVERY_N_MINUTES) {
                     ZoneOffset.UTC
                 } else {
-                    // 使用该计划时刻对应的固定偏移量，避免本地夏令时跳变改变实际 UTC 间隔
-                    zoneId.rules.getOffset(scheduledInstant)
+                    // 锁定创建时刻的固定 UTC 偏移量，避免跨越夏令时切换日后次日发生偏移漂移
+                    zoneId.rules.getOffset(schedule.createdAt)
                 }
             }
         }
@@ -343,7 +358,7 @@ class DefaultMedicationMemoryEngine private constructor(
         scheduledEpochMillis: Long,
         actionTime: Instant = clock.instant()
     ): Boolean {
-        val deltaMillis = actionTime.toEpochMilli() - scheduledEpochMillis
+        val deltaMillis = saturatingSub(actionTime.toEpochMilli(), scheduledEpochMillis)
         return deltaMillis in -ON_TIME_GRACE_MILLIS..ON_TIME_GRACE_MILLIS
     }
 
@@ -357,9 +372,9 @@ class DefaultMedicationMemoryEngine private constructor(
         actionTime: Instant = clock.instant()
     ): LateTakeReferenceHint {
         val actionMillis = actionTime.toEpochMilli()
-        val minutesPast = ((actionMillis - scheduledEpochMillis) / MILLIS_PER_MINUTE).coerceAtLeast(0L)
+        val minutesPast = (saturatingSub(actionMillis, scheduledEpochMillis) / MILLIS_PER_MINUTE).coerceAtLeast(0L)
         val minutesUntilNext = nextScheduledEpochMillis?.let {
-            ((it - actionMillis) / MILLIS_PER_MINUTE).coerceAtLeast(0L)
+            (saturatingSub(it, actionMillis) / MILLIS_PER_MINUTE).coerceAtLeast(0L)
         }
         val validMinInterval = minIntervalHoursRef?.takeIf { it.isFinite() && it > 0.0 }
         val minIntervalMinutes = validMinInterval?.let { (it * 60.0).roundToLong() }
@@ -405,7 +420,7 @@ class DefaultMedicationMemoryEngine private constructor(
         nextScheduledEpochMillis: Long?
     ): Long {
         return nextScheduledEpochMillis?.takeIf { it > scheduledEpochMillis }
-            ?: (scheduledEpochMillis + DEFAULT_EXPIRATION_MILLIS)
+            ?: saturatingAdd(scheduledEpochMillis, DEFAULT_EXPIRATION_MILLIS)
     }
 
     private fun resolveUncertainThresholdEpochMillis(
@@ -413,13 +428,25 @@ class DefaultMedicationMemoryEngine private constructor(
         nextScheduledEpochMillis: Long?
     ): Long {
         val validNext = nextScheduledEpochMillis?.takeIf { it > scheduledEpochMillis }
-            ?: return scheduledEpochMillis + UNCERTAIN_TIMEOUT_MILLIS
-        val cycleSpan = validNext - scheduledEpochMillis
+            ?: return saturatingAdd(scheduledEpochMillis, UNCERTAIN_TIMEOUT_MILLIS)
+        val cycleSpan = saturatingSub(validNext, scheduledEpochMillis)
         val boundedOffset = minOf(
             UNCERTAIN_TIMEOUT_MILLIS,
             maxOf(ON_TIME_GRACE_MILLIS, cycleSpan / 2L)
         ).coerceAtMost(cycleSpan)
-        return scheduledEpochMillis + boundedOffset
+        return saturatingAdd(scheduledEpochMillis, boundedOffset)
+    }
+
+    private fun saturatingAdd(a: Long, b: Long): Long {
+        if (b > 0L && a > Long.MAX_VALUE - b) return Long.MAX_VALUE
+        if (b < 0L && a < Long.MIN_VALUE - b) return Long.MIN_VALUE
+        return a + b
+    }
+
+    private fun saturatingSub(a: Long, b: Long): Long {
+        if (b < 0L && a > Long.MAX_VALUE + b) return Long.MAX_VALUE
+        if (b > 0L && a < Long.MIN_VALUE + b) return Long.MIN_VALUE
+        return a - b
     }
 
     private fun formatCompactHours(hours: Double): String {
@@ -439,6 +466,12 @@ class DefaultMedicationMemoryEngine private constructor(
         private const val UNCERTAIN_TIMEOUT_MILLIS: Long = UNCERTAIN_TIMEOUT_MINUTES * MILLIS_PER_MINUTE
         private const val SNOOZE_WAKE_GRACE_MILLIS: Long = SNOOZE_WAKE_GRACE_MINUTES * MILLIS_PER_MINUTE
         private const val DEFAULT_EXPIRATION_MILLIS: Long = DEFAULT_EXPIRATION_HOURS * 3_600_000L
+
+        private val ON_TIME_LIMITED_SOURCE_STATES = setOf(
+            MedicationMemoryState.SCHEDULED,
+            MedicationMemoryState.DUE,
+            MedicationMemoryState.SNOOZED
+        )
 
         private val PENDING_STATES = setOf(
             MedicationMemoryState.DUE,

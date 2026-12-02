@@ -47,7 +47,7 @@ import java.util.Locale
 
 internal class FakeRoutineDao : RoutineDao {
     private val schedulesFlow = MutableStateFlow<List<MedicationSchedule>>(emptyList())
-    private val occurrences = mutableListOf<RoutineOccurrence>()
+    private val occurrencesFlow = MutableStateFlow<List<RoutineOccurrence>>(emptyList())
     private val ingestions = mutableListOf<Ingestion>()
     private val experiences = mutableListOf<Experience>()
     private val companions = mutableListOf<SubstanceCompanion>()
@@ -63,8 +63,7 @@ internal class FakeRoutineDao : RoutineDao {
     }
 
     fun seedOccurrences(vararg items: RoutineOccurrence) {
-        occurrences.clear()
-        occurrences.addAll(items)
+        occurrencesFlow.value = items.toList()
         nextOccurrenceId = (items.maxOfOrNull { it.id } ?: 0) + 1
     }
 
@@ -107,7 +106,7 @@ internal class FakeRoutineDao : RoutineDao {
 
     override suspend fun deleteSchedule(schedule: MedicationSchedule) {
         schedulesFlow.update { list -> list.filterNot { it.id == schedule.id } }
-        occurrences.removeAll { it.scheduleId == schedule.id }
+        occurrencesFlow.update { list -> list.filterNot { it.scheduleId == schedule.id } }
     }
 
     override suspend fun setScheduleEnabled(scheduleId: Int, isEnabled: Boolean, updatedAt: Instant) {
@@ -117,41 +116,51 @@ internal class FakeRoutineDao : RoutineDao {
     }
 
     override suspend fun getAllOccurrencesSorted(): List<RoutineOccurrence> =
-        occurrences.sortedBy { it.scheduledEpochMillis }
+        occurrencesFlow.value.sortedBy { it.scheduledEpochMillis }
+
+    override fun getAllOccurrencesSortedFlow(): Flow<List<RoutineOccurrence>> =
+        occurrencesFlow.map { list -> list.sortedBy { it.scheduledEpochMillis } }
 
     override suspend fun getOccurrenceById(id: Int): RoutineOccurrence? =
-        occurrences.firstOrNull { it.id == id }
+        occurrencesFlow.value.firstOrNull { it.id == id }
+
+    override suspend fun getOccurrenceByIdAndSchedule(id: Int, scheduleId: Int): RoutineOccurrence? =
+        occurrencesFlow.value.firstOrNull { it.id == id && it.scheduleId == scheduleId }
 
     override suspend fun getAllIngestionIds(): List<Int> =
         ingestions.map { it.id }
 
     override suspend fun getOccurrencesForSchedule(scheduleId: Int): List<RoutineOccurrence> =
-        occurrences.filter { it.scheduleId == scheduleId }.sortedBy { it.scheduledEpochMillis }
+        occurrencesFlow.value.filter { it.scheduleId == scheduleId }.sortedBy { it.scheduledEpochMillis }
 
     override suspend fun getOccurrenceByKey(
         scheduleId: Int,
         scheduledEpochMillis: Long,
         slotId: String
-    ): RoutineOccurrence? = occurrences.firstOrNull {
+    ): RoutineOccurrence? = occurrencesFlow.value.firstOrNull {
         it.scheduleId == scheduleId && it.scheduledEpochMillis == scheduledEpochMillis && it.slotId == slotId
     }
 
     override suspend fun getOccurrenceByIngestionId(ingestionId: Int): RoutineOccurrence? =
-        occurrences.firstOrNull { it.ingestionId == ingestionId }
+        occurrencesFlow.value.firstOrNull { it.ingestionId == ingestionId }
 
     override suspend fun insertOccurrence(occurrence: RoutineOccurrence): Long {
         val dup = getOccurrenceByKey(occurrence.scheduleId, occurrence.scheduledEpochMillis, occurrence.slotId)
         if (dup != null) return -1L
         val resolved = if (occurrence.id <= 0) occurrence.copy(id = nextOccurrenceId++) else occurrence
-        occurrences.add(resolved)
+        occurrencesFlow.update { it + resolved }
         return resolved.id.toLong()
     }
 
     override suspend fun insertOccurrences(occurrences: List<RoutineOccurrence>) {
-        for (occ in occurrences) {
-            val resolved = if (occ.id <= 0) occ.copy(id = nextOccurrenceId++) else occ
-            this.occurrences.removeAll { it.id == resolved.id }
-            this.occurrences.add(resolved)
+        occurrencesFlow.update { current ->
+            val updated = current.toMutableList()
+            for (occ in occurrences) {
+                val resolved = if (occ.id <= 0) occ.copy(id = nextOccurrenceId++) else occ
+                updated.removeAll { it.id == resolved.id }
+                updated.add(resolved)
+            }
+            updated
         }
     }
 
@@ -161,13 +170,14 @@ internal class FakeRoutineDao : RoutineDao {
         ingestionId: Int?,
         handledAt: Instant
     ) {
-        val index = occurrences.indexOfFirst { it.id == id }
-        if (index >= 0) {
-            occurrences[index] = occurrences[index].copy(
-                status = status,
-                ingestionId = ingestionId,
-                handledAt = handledAt
-            )
+        occurrencesFlow.update { list ->
+            list.map {
+                if (it.id == id) {
+                    it.copy(status = status, ingestionId = ingestionId, handledAt = handledAt)
+                } else {
+                    it
+                }
+            }
         }
     }
 
@@ -181,30 +191,36 @@ internal class FakeRoutineDao : RoutineDao {
         graceWindowEnd: Long?,
         handledAt: Instant
     ): Int {
-        val index = occurrences.indexOfFirst { it.id == id && it.stateVersion == expectedVersion }
-        if (index < 0) return 0
-        val current = occurrences[index]
-        occurrences[index] = current.copy(
-            memoryState = memoryState,
-            status = status,
-            snoozeUntil = snoozeUntil,
-            alarmDeliveredAt = alarmDeliveredAt,
-            graceWindowEnd = graceWindowEnd,
-            stateVersion = current.stateVersion + 1,
-            handledAt = handledAt
-        )
-        return 1
+        var updatedCount = 0
+        occurrencesFlow.update { list ->
+            list.map { current ->
+                if (current.id == id && current.stateVersion == expectedVersion) {
+                    updatedCount = 1
+                    current.copy(
+                        memoryState = memoryState,
+                        status = status,
+                        snoozeUntil = snoozeUntil,
+                        alarmDeliveredAt = alarmDeliveredAt,
+                        graceWindowEnd = graceWindowEnd,
+                        stateVersion = current.stateVersion + 1,
+                        handledAt = handledAt
+                    )
+                } else {
+                    current
+                }
+            }
+        }
+        return updatedCount
     }
 
     override suspend fun setOccurrenceReminderMuted(id: Int, muted: Boolean) {
-        val index = occurrences.indexOfFirst { it.id == id }
-        if (index >= 0) {
-            occurrences[index] = occurrences[index].copy(reminderMuted = muted)
+        occurrencesFlow.update { list ->
+            list.map { if (it.id == id) it.copy(reminderMuted = muted) else it }
         }
     }
 
     override suspend fun deleteOccurrencesForSchedule(scheduleId: Int) {
-        occurrences.removeAll { it.scheduleId == scheduleId }
+        occurrencesFlow.update { list -> list.filterNot { it.scheduleId == scheduleId } }
     }
 
     override fun getRoutineIngestionsWithDetailsFlow(): Flow<List<IngestionWithCompanionAndCustomUnit>> =
@@ -224,9 +240,13 @@ internal class FakeRoutineDao : RoutineDao {
         status: RoutineOccurrenceStatus,
         handledAt: Instant
     ) {
-        for (i in occurrences.indices) {
-            if (occurrences[i].ingestionId == ingestionId) {
-                occurrences[i] = occurrences[i].copy(status = status, ingestionId = null, handledAt = handledAt)
+        occurrencesFlow.update { list ->
+            list.map {
+                if (it.ingestionId == ingestionId) {
+                    it.copy(status = status, ingestionId = null, handledAt = handledAt)
+                } else {
+                    it
+                }
             }
         }
     }

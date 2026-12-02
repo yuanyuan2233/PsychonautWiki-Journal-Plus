@@ -4,11 +4,16 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.util.Log
+import androidx.room.withTransaction
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
+import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
+import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
@@ -19,28 +24,54 @@ import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithI
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 @Singleton
 class RoutineSchedulerManager @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    private val appDatabase: AppDatabase,
     private val routineDao: RoutineDao,
     private val substanceRepository: SubstanceRepository,
     private val userPreferences: UserPreferences,
     private val notificationHelper: RoutineNotificationHelper,
     private val reminderController: MedicationReminderController
 ) {
+    private class SyncLockContextElement : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<SyncLockContextElement>
+    }
+
     private val syncMutex = Mutex()
+    private val alarmRegistryLock = Any()
+    private val alarmRegistryPrefs by lazy {
+        appContext.getSharedPreferences(ALARM_REGISTRY_PREFS, Context.MODE_PRIVATE)
+    }
     private val alarmManager: AlarmManager?
         get() = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+
+    private suspend fun <T> withSyncLock(block: suspend () -> T): T {
+        if (currentCoroutineContext()[SyncLockContextElement] != null) {
+            return block()
+        }
+        return syncMutex.withLock {
+            withContext(SyncLockContextElement()) {
+                block()
+            }
+        }
+    }
 
     fun canScheduleExactAlarms(): Boolean {
         val manager = alarmManager ?: return false
@@ -52,7 +83,7 @@ class RoutineSchedulerManager @Inject constructor(
     }
 
     suspend fun reconcileAndRescheduleAll(now: Instant = Instant.now()) {
-        syncMutex.withLock {
+        withSyncLock {
             reconcileAndRescheduleAllLocked(now)
         }
     }
@@ -61,27 +92,30 @@ class RoutineSchedulerManager @Inject constructor(
      * Runs [block] exclusively under [syncMutex] so lifecycle reconciliation or alarm triggers
      * cannot interleave with full-database import, export snapshots, or deletion.
      *
-     * Note: [syncMutex] is non-reentrant; callers must not invoke public [RoutineSchedulerManager]
-     * methods inside [block].
+     * Supports same-coroutine reentrancy via [SyncLockContextElement].
      */
     suspend fun <T> runWithSyncLock(
         cancelAlarmsFirst: Boolean = false,
         reconcileAfter: Boolean = false,
         block: suspend () -> T
     ): T {
-        return syncMutex.withLock {
+        return withSyncLock {
             if (cancelAlarmsFirst) {
                 cancelAllAlarmsLocked()
             }
             try {
                 val result = block()
                 if (reconcileAfter) {
-                    reconcileAndRescheduleAllLocked()
+                    withContext(NonCancellable) {
+                        reconcileAndRescheduleAllLocked()
+                    }
                 }
                 result
             } catch (e: Throwable) {
                 if (reconcileAfter) {
-                    runCatching { reconcileAndRescheduleAllLocked() }
+                    withContext(NonCancellable) {
+                        runCatching { reconcileAndRescheduleAllLocked() }
+                    }
                 }
                 throw e
             }
@@ -115,13 +149,13 @@ class RoutineSchedulerManager @Inject constructor(
         slotId: String,
         scheduledEpochMillis: Long
     ) {
-        syncMutex.withLock {
+        withSyncLock {
             val localizedContext = notificationHelper.getLocalizedContext()
             notificationHelper.ensureNotificationChannel(localizedContext)
             val schedule = routineDao.getSchedule(scheduleId)
             if (schedule == null || !schedule.isEnabled) {
-                cancelAlarmForSchedule(scheduleId)
-                return
+                cancelAlarmForSchedule(scheduleId, schedule)
+                return@withSyncLock
             }
             val now = maxOf(Instant.now(), Instant.ofEpochMilli(scheduledEpochMillis))
             val catchUpDays = userPreferences.routineCatchUpDaysFlow.first()
@@ -138,14 +172,16 @@ class RoutineSchedulerManager @Inject constructor(
     }
 
     suspend fun saveScheduleAndReschedule(schedule: MedicationSchedule): Int {
-        return syncMutex.withLock {
-            val savedId = if (schedule.id == 0) {
-                routineDao.insertSchedule(schedule).toInt()
-            } else {
-                routineDao.updateSchedule(schedule)
-                schedule.id
+        return withSyncLock {
+            val (savedId, persisted) = appDatabase.withTransaction {
+                val id = if (schedule.id == 0) {
+                    requireValidRowId(routineDao.insertSchedule(schedule), "insertSchedule")
+                } else {
+                    routineDao.updateSchedule(schedule)
+                    schedule.id
+                }
+                id to routineDao.getSchedule(id)
             }
-            val persisted = routineDao.getSchedule(savedId)
             if (persisted != null && persisted.isEnabled) {
                 val localizedContext = notificationHelper.getLocalizedContext()
                 notificationHelper.ensureNotificationChannel(localizedContext)
@@ -159,16 +195,18 @@ class RoutineSchedulerManager @Inject constructor(
                     zoneId = ZoneId.systemDefault()
                 )
             } else {
-                cancelAlarmForSchedule(savedId)
+                cancelAlarmForSchedule(savedId, persisted ?: schedule)
             }
             savedId
         }
     }
 
     suspend fun setScheduleEnabled(scheduleId: Int, isEnabled: Boolean) {
-        syncMutex.withLock {
-            routineDao.setScheduleEnabled(scheduleId, isEnabled, Instant.now())
-            val schedule = routineDao.getSchedule(scheduleId)
+        withSyncLock {
+            val schedule = appDatabase.withTransaction {
+                routineDao.setScheduleEnabled(scheduleId, isEnabled, Instant.now())
+                routineDao.getSchedule(scheduleId)
+            }
             if (schedule != null && isEnabled) {
                 val localizedContext = notificationHelper.getLocalizedContext()
                 val catchUpDays = userPreferences.routineCatchUpDaysFlow.first()
@@ -181,37 +219,50 @@ class RoutineSchedulerManager @Inject constructor(
                     zoneId = ZoneId.systemDefault()
                 )
             } else {
-                cancelAlarmForSchedule(scheduleId)
+                cancelAlarmForSchedule(scheduleId, schedule)
             }
         }
     }
 
     suspend fun deleteSchedule(schedule: MedicationSchedule) {
-        syncMutex.withLock {
-            cancelAlarmForSchedule(schedule.id)
-            routineDao.deleteOccurrencesForSchedule(schedule.id)
-            routineDao.deleteSchedule(schedule)
+        withSyncLock {
+            cancelAlarmForSchedule(schedule.id, schedule)
+            appDatabase.withTransaction {
+                routineDao.deleteOccurrencesForSchedule(schedule.id)
+                routineDao.deleteSchedule(schedule)
+            }
         }
     }
 
     suspend fun confirmDose(ingestionId: Int, notificationId: Int = 0) {
-        syncMutex.withLock {
-            val ingestion = routineDao.getIngestionById(ingestionId)
-            val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-            if (ingestion != null) {
-                routineDao.setIngestionConfirmed(ingestionId, true)
-                val scheduleId = ingestion.routineScheduleId
-                val scheduledMillis = ingestion.scheduledEpochMillis
+        withSyncLock {
+            val cancelTarget = appDatabase.withTransaction {
+                val ingestion = routineDao.getIngestionById(ingestionId)
+                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
+                if (ingestion != null) {
+                    routineDao.setIngestionConfirmed(ingestionId, true)
+                }
+                if (occ != null) {
+                    routineDao.updateOccurrenceStatus(
+                        id = occ.id,
+                        status = RoutineOccurrenceStatus.CONFIRMED,
+                        ingestionId = ingestionId,
+                        handledAt = Instant.now()
+                    )
+                }
+                val scheduleId = ingestion?.routineScheduleId
+                val scheduledMillis = ingestion?.scheduledEpochMillis
                 if (scheduleId != null && scheduledMillis != null) {
-                    notificationHelper.cancelNotification(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
+                    Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
+                } else {
+                    null
                 }
             }
-            if (occ != null) {
-                routineDao.updateOccurrenceStatus(
-                    id = occ.id,
-                    status = RoutineOccurrenceStatus.CONFIRMED,
-                    ingestionId = ingestionId,
-                    handledAt = Instant.now()
+            if (cancelTarget != null) {
+                notificationHelper.cancelNotification(
+                    cancelTarget.first,
+                    cancelTarget.second,
+                    cancelTarget.third
                 )
             }
             notificationHelper.cancelNotificationById(notificationId)
@@ -219,97 +270,128 @@ class RoutineSchedulerManager @Inject constructor(
     }
 
     suspend fun markDoseUnconfirmed(ingestionId: Int) {
-        syncMutex.withLock {
-            routineDao.setIngestionConfirmed(ingestionId, false)
-            val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-            if (occ != null) {
-                routineDao.updateOccurrenceStatus(
-                    id = occ.id,
-                    status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
-                    ingestionId = ingestionId,
-                    handledAt = Instant.now()
-                )
+        withSyncLock {
+            appDatabase.withTransaction {
+                routineDao.setIngestionConfirmed(ingestionId, false)
+                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
+                if (occ != null) {
+                    routineDao.updateOccurrenceStatus(
+                        id = occ.id,
+                        status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                        ingestionId = ingestionId,
+                        handledAt = Instant.now()
+                    )
+                }
             }
         }
     }
 
     suspend fun skipOrDeleteRoutineIngestion(ingestionId: Int, notificationId: Int = 0) {
-        syncMutex.withLock {
-            val ingestion = routineDao.getIngestionById(ingestionId)
-            val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-            if (occ != null) {
-                routineDao.updateOccurrenceStatus(
-                    id = occ.id,
-                    status = RoutineOccurrenceStatus.SKIPPED,
-                    ingestionId = null,
-                    handledAt = Instant.now()
-                )
-            }
-            if (ingestion != null) {
-                routineDao.deleteIngestionById(ingestionId)
-                cleanupExperienceIfEmptyRoutineContainerLocked(ingestion.experienceId)
-                val scheduleId = ingestion.routineScheduleId
-                val scheduledMillis = ingestion.scheduledEpochMillis
-                if (scheduleId != null && scheduledMillis != null) {
-                    notificationHelper.cancelNotification(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
+        withSyncLock {
+            val cancelTarget = appDatabase.withTransaction {
+                val ingestion = routineDao.getIngestionById(ingestionId)
+                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
+                if (occ != null) {
+                    routineDao.updateOccurrenceStatus(
+                        id = occ.id,
+                        status = RoutineOccurrenceStatus.SKIPPED,
+                        ingestionId = null,
+                        handledAt = Instant.now()
+                    )
                 }
+                if (ingestion != null) {
+                    routineDao.deleteIngestionById(ingestionId)
+                    cleanupExperienceIfEmptyRoutineContainerLocked(ingestion.experienceId)
+                    val scheduleId = ingestion.routineScheduleId
+                    val scheduledMillis = ingestion.scheduledEpochMillis
+                    if (scheduleId != null && scheduledMillis != null) {
+                        Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            }
+            if (cancelTarget != null) {
+                notificationHelper.cancelNotification(
+                    cancelTarget.first,
+                    cancelTarget.second,
+                    cancelTarget.third
+                )
             }
             notificationHelper.cancelNotificationById(notificationId)
         }
     }
 
     suspend fun onExperienceDeleted(experienceId: Int) {
-        syncMutex.withLock {
-            val routineIngestions = routineDao.getRoutineIngestionsByExperienceId(experienceId)
-            val now = Instant.now()
-            for (ing in routineIngestions) {
-                val occ = routineDao.getOccurrenceByIngestionId(ing.id)
-                routineDao.markOccurrenceByIngestionId(
-                    ingestionId = ing.id,
-                    status = RoutineOccurrenceStatus.SKIPPED,
-                    handledAt = now
-                )
-                val scheduleId = ing.routineScheduleId
-                val scheduledMillis = ing.scheduledEpochMillis
-                if (scheduleId != null && scheduledMillis != null) {
-                    notificationHelper.cancelNotification(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
+        withSyncLock {
+            val cancelTargets = appDatabase.withTransaction {
+                val routineIngestions = routineDao.getRoutineIngestionsByExperienceId(experienceId)
+                val now = Instant.now()
+                buildList {
+                    for (ing in routineIngestions) {
+                        val occ = routineDao.getOccurrenceByIngestionId(ing.id)
+                        routineDao.markOccurrenceByIngestionId(
+                            ingestionId = ing.id,
+                            status = RoutineOccurrenceStatus.SKIPPED,
+                            handledAt = now
+                        )
+                        val scheduleId = ing.routineScheduleId
+                        val scheduledMillis = ing.scheduledEpochMillis
+                        if (scheduleId != null && scheduledMillis != null) {
+                            add(Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty()))
+                        }
+                    }
                 }
+            }
+            for (target in cancelTargets) {
+                notificationHelper.cancelNotification(target.first, target.second, target.third)
             }
         }
     }
 
     suspend fun confirmAllUnconfirmed() {
-        syncMutex.withLock {
-            val unconfirmed = routineDao.getUnconfirmedRoutineIngestions()
-            val now = Instant.now()
-            for (ing in unconfirmed) {
-                routineDao.setIngestionConfirmed(ing.id, true)
-                val occ = routineDao.getOccurrenceByIngestionId(ing.id)
-                if (occ != null) {
-                    routineDao.updateOccurrenceStatus(
-                        id = occ.id,
-                        status = RoutineOccurrenceStatus.CONFIRMED,
-                        ingestionId = ing.id,
-                        handledAt = now
-                    )
+        withSyncLock {
+            val cancelTargets = appDatabase.withTransaction {
+                val unconfirmed = routineDao.getUnconfirmedRoutineIngestions()
+                val now = Instant.now()
+                buildList {
+                    for (ing in unconfirmed) {
+                        routineDao.setIngestionConfirmed(ing.id, true)
+                        val occ = routineDao.getOccurrenceByIngestionId(ing.id)
+                        if (occ != null) {
+                            routineDao.updateOccurrenceStatus(
+                                id = occ.id,
+                                status = RoutineOccurrenceStatus.CONFIRMED,
+                                ingestionId = ing.id,
+                                handledAt = now
+                            )
+                        }
+                        val scheduleId = ing.routineScheduleId
+                        val scheduledMillis = ing.scheduledEpochMillis
+                        if (scheduleId != null && scheduledMillis != null) {
+                            add(Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty()))
+                        }
+                    }
                 }
-                val scheduleId = ing.routineScheduleId
-                val scheduledMillis = ing.scheduledEpochMillis
-                if (scheduleId != null && scheduledMillis != null) {
-                    notificationHelper.cancelNotification(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
-                }
+            }
+            for (target in cancelTargets) {
+                notificationHelper.cancelNotification(target.first, target.second, target.third)
             }
         }
     }
 
     suspend fun syncRoutineContainersWithExistingExperiences() {
-        syncMutex.withLock {
-            attachRoutineContainerDosesToNonRoutineExperiencesLocked(ZoneId.systemDefault())
+        withSyncLock {
+            appDatabase.withTransaction {
+                attachRoutineContainerDosesToNonRoutineExperiencesLocked(ZoneId.systemDefault())
+            }
         }
     }
 
     suspend fun cancelAllAlarms() {
-        syncMutex.withLock {
+        withSyncLock {
             cancelAllAlarmsLocked()
         }
     }
@@ -317,7 +399,7 @@ class RoutineSchedulerManager @Inject constructor(
     private suspend fun cancelAllAlarmsLocked() {
         val allSchedules = routineDao.getAllSchedulesSorted()
         for (schedule in allSchedules) {
-            cancelAlarmForSchedule(schedule.id)
+            cancelAlarmForSchedule(schedule.id, schedule)
         }
     }
 
@@ -378,11 +460,20 @@ class RoutineSchedulerManager @Inject constructor(
             zoneId = zoneId
         )
         if (next != null) {
+            cancelAlarmForSchedule(schedule.id, schedule, keepEntryKey = alarmRegistryKey(next.slotId, next.scheduledEpochMillis))
             scheduleAlarmForOccurrence(schedule.id, next)
         } else {
-            cancelAlarmForSchedule(schedule.id)
+            cancelAlarmForSchedule(schedule.id, schedule)
         }
     }
+
+    private data class PendingReminderNotification(
+        val occurrenceId: Int,
+        val ingestionId: Int,
+        val experienceId: Int,
+        val customUnit: CustomUnit?,
+        val nowMillis: Long
+    )
 
     private suspend fun processOccurrenceIdempotentlyLocked(
         schedule: MedicationSchedule,
@@ -391,92 +482,108 @@ class RoutineSchedulerManager @Inject constructor(
         localizedContext: Context,
         zoneId: ZoneId
     ) {
-        val existing = routineDao.getOccurrenceByKey(
-            scheduleId = schedule.id,
-            scheduledEpochMillis = occ.scheduledEpochMillis,
-            slotId = occ.slotId
-        )
-        if (existing != null) return
-
-        val substance = substanceRepository.getSubstance(schedule.substanceName)
-        val windowHours = SmartExperienceSelector.resolveSmartWindowHours(
-            customHalfLifeHours = schedule.customHalfLifeHours,
-            substance = substance,
-            route = schedule.administrationRoute
-        )
-        val allExperiences = routineDao.getAllExperiencesWithIngestionsSorted()
-        val targetExperienceId = selectOrCreateExperienceLocked(
-            doseTime = occ.scheduledInstant,
-            windowHours = windowHours,
-            allExperiences = allExperiences,
-            localizedContext = localizedContext,
-            zoneId = zoneId
-        )
-
-        ensureSubstanceCompanionExistsLocked(schedule.substanceName)
-        val customUnit = schedule.customUnitId?.let { routineDao.getCustomUnitById(it) }
-        val resolvedUnits = occ.slot.units?.takeIf { it.isNotBlank() }
-            ?: customUnit?.unit
-        val combinedNote = listOfNotNull(
-            occ.slot.notes?.takeIf { it.isNotBlank() },
-            schedule.note?.takeIf { it.isNotBlank() }
-        ).distinct().joinToString(" · ").takeIf { it.isNotBlank() }
-
-        val newIngestion = Ingestion(
-            substanceName = schedule.substanceName,
-            time = occ.scheduledInstant,
-            endTime = null,
-            creationDate = Instant.now(),
-            administrationRoute = schedule.administrationRoute,
-            dose = occ.slot.dose,
-            isDoseAnEstimate = occ.slot.isDoseAnEstimate,
-            estimatedDoseStandardDeviation = occ.slot.estimatedDoseStandardDeviation,
-            units = resolvedUnits,
-            experienceId = targetExperienceId,
-            notes = combinedNote,
-            stomachFullness = null,
-            consumerName = schedule.consumerName?.takeIf { it.isNotBlank() },
-            customUnitId = customUnit?.id,
-            isConfirmed = false,
-            routineScheduleId = schedule.id,
-            scheduledEpochMillis = occ.scheduledEpochMillis
-        )
-        val ingestionId = routineDao.insertIngestion(newIngestion).toInt()
-        val nowMillis = System.currentTimeMillis()
-        val insertedRowId = routineDao.insertOccurrence(
-            RoutineOccurrence(
+        val pending = appDatabase.withTransaction {
+            val existing = routineDao.getOccurrenceByKey(
                 scheduleId = schedule.id,
-                slotId = occ.slotId,
                 scheduledEpochMillis = occ.scheduledEpochMillis,
-                status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
-                ingestionId = ingestionId,
-                handledAt = Instant.ofEpochMilli(nowMillis),
-                alarmDeliveredAt = nowMillis
+                slotId = occ.slotId
             )
-        )
-        if (insertedRowId == -1L) {
-            routineDao.deleteIngestionById(ingestionId)
-            cleanupExperienceIfEmptyRoutineContainerLocked(targetExperienceId)
-            return
-        }
+            if (existing != null) return@withTransaction null
+
+            val substance = substanceRepository.getSubstance(schedule.substanceName)
+            val windowHours = SmartExperienceSelector.resolveSmartWindowHours(
+                customHalfLifeHours = schedule.customHalfLifeHours,
+                substance = substance,
+                route = schedule.administrationRoute
+            )
+            val allExperiences = routineDao.getAllExperiencesWithIngestionsSorted()
+            val targetExperienceId = selectOrCreateExperienceLocked(
+                doseTime = occ.scheduledInstant,
+                windowHours = windowHours,
+                allExperiences = allExperiences,
+                localizedContext = localizedContext,
+                zoneId = zoneId
+            )
+
+            ensureSubstanceCompanionExistsLocked(schedule.substanceName)
+            val customUnit = schedule.customUnitId?.let { routineDao.getCustomUnitById(it) }
+            val resolvedUnits = occ.slot.units?.takeIf { it.isNotBlank() }
+                ?: customUnit?.unit
+            val combinedNote = listOfNotNull(
+                occ.slot.notes?.takeIf { it.isNotBlank() },
+                schedule.note?.takeIf { it.isNotBlank() }
+            ).distinct().joinToString(" · ").takeIf { it.isNotBlank() }
+
+            val newIngestion = Ingestion(
+                substanceName = schedule.substanceName,
+                time = occ.scheduledInstant,
+                endTime = null,
+                creationDate = Instant.now(),
+                administrationRoute = schedule.administrationRoute,
+                dose = occ.slot.dose,
+                isDoseAnEstimate = occ.slot.isDoseAnEstimate,
+                estimatedDoseStandardDeviation = occ.slot.estimatedDoseStandardDeviation,
+                units = resolvedUnits,
+                experienceId = targetExperienceId,
+                notes = combinedNote,
+                stomachFullness = null,
+                consumerName = schedule.consumerName?.takeIf { it.isNotBlank() },
+                customUnitId = customUnit?.id,
+                isConfirmed = false,
+                routineScheduleId = schedule.id,
+                scheduledEpochMillis = occ.scheduledEpochMillis
+            )
+            val ingestionId = requireValidRowId(routineDao.insertIngestion(newIngestion), "insertIngestion")
+            val nowMillis = System.currentTimeMillis()
+            val insertedRowId = routineDao.insertOccurrence(
+                RoutineOccurrence(
+                    scheduleId = schedule.id,
+                    slotId = occ.slotId,
+                    scheduledEpochMillis = occ.scheduledEpochMillis,
+                    status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                    ingestionId = ingestionId,
+                    handledAt = Instant.ofEpochMilli(nowMillis),
+                    alarmDeliveredAt = nowMillis
+                )
+            )
+            if (insertedRowId == -1L) {
+                routineDao.deleteIngestionById(ingestionId)
+                cleanupExperienceIfEmptyRoutineContainerLocked(targetExperienceId)
+                return@withTransaction null
+            }
+
+            val occurrenceId = requireValidRowId(insertedRowId, "insertOccurrence")
+            PendingReminderNotification(
+                occurrenceId = occurrenceId,
+                ingestionId = ingestionId,
+                experienceId = targetExperienceId,
+                customUnit = customUnit,
+                nowMillis = nowMillis
+            )
+        } ?: return
 
         if (showNotification) {
-            val isMuted = runCatching {
+            val isMuted = try {
                 reminderController.isReminderMuted(
-                    occurrenceId = insertedRowId.toInt(),
+                    occurrenceId = pending.occurrenceId,
                     scheduleId = schedule.id,
                     profileId = schedule.profileId,
-                    nowEpochMillis = nowMillis
+                    nowEpochMillis = pending.nowMillis
                 )
-            }.getOrDefault(false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to check reminder mute state; failing closed (muted)", e)
+                true
+            }
             if (!isMuted) {
                 notificationHelper.showReminderNotification(
-                    ingestionId = ingestionId,
-                    experienceId = targetExperienceId,
+                    ingestionId = pending.ingestionId,
+                    experienceId = pending.experienceId,
                     schedule = schedule,
                     slot = occ.slot,
                     scheduledInstant = occ.scheduledInstant,
-                    customUnit = customUnit
+                    customUnit = pending.customUnit
                 )
             }
         }
@@ -543,7 +650,7 @@ class RoutineSchedulerManager @Inject constructor(
             location = null,
             isRoutineOnly = true
         )
-        return routineDao.insertExperience(container).toInt()
+        return requireValidRowId(routineDao.insertExperience(container), "insertExperience")
     }
 
     private suspend fun cleanupExperienceIfEmptyRoutineContainerLocked(experienceId: Int) {
@@ -579,6 +686,7 @@ class RoutineSchedulerManager @Inject constructor(
             scheduledEpochMillis = occ.scheduledEpochMillis,
             flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         ) ?: return
+        recordScheduledAlarmKey(scheduleId, occ.slotId, occ.scheduledEpochMillis)
         val triggerAtMillis = occ.scheduledEpochMillis
         if (canScheduleExactAlarms()) {
             try {
@@ -591,12 +699,57 @@ class RoutineSchedulerManager @Inject constructor(
         }
     }
 
-    private fun cancelAlarmForSchedule(scheduleId: Int) {
+    private fun cancelAlarmForSchedule(
+        scheduleId: Int,
+        schedule: MedicationSchedule? = null,
+        keepEntryKey: String? = null
+    ) {
         val manager = alarmManager ?: return
+        val trackedEntries = synchronized(alarmRegistryLock) {
+            val prefKey = alarmPrefsKey(scheduleId)
+            val current = alarmRegistryPrefs.getStringSet(prefKey, emptySet()).orEmpty()
+            val toCancel = if (keepEntryKey == null) current else current.filterNot { it == keepEntryKey }
+            if (keepEntryKey == null) {
+                alarmRegistryPrefs.edit().remove(prefKey).apply()
+            } else {
+                val retained = current.filterTo(LinkedHashSet()) { it == keepEntryKey }
+                alarmRegistryPrefs.edit().apply {
+                    if (retained.isEmpty()) remove(prefKey) else putStringSet(prefKey, retained)
+                }.apply()
+            }
+            toCancel
+        }
+
+        for (entry in trackedEntries) {
+            val sep = entry.indexOf('|')
+            if (sep <= 0) continue
+            val epochMillis = entry.substring(0, sep).toLongOrNull() ?: continue
+            val slotId = entry.substring(sep + 1)
+            cancelPendingAlarmIntent(manager, scheduleId, slotId, epochMillis)
+        }
+
+        // 兼容取消尚未录入注册表的 slot 兜底槽位
+        if (keepEntryKey == null) {
+            val slotIds = buildSet {
+                add("")
+                schedule?.decodedSlots()?.forEach { add(it.id) }
+            }
+            for (slotId in slotIds) {
+                cancelPendingAlarmIntent(manager, scheduleId, slotId, 0L)
+            }
+        }
+    }
+
+    private fun cancelPendingAlarmIntent(
+        manager: AlarmManager,
+        scheduleId: Int,
+        slotId: String,
+        scheduledEpochMillis: Long
+    ) {
         val pendingIntent = buildAlarmPendingIntent(
             scheduleId = scheduleId,
-            slotId = "",
-            scheduledEpochMillis = 0L,
+            slotId = slotId,
+            scheduledEpochMillis = scheduledEpochMillis,
             flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         ) ?: return
         manager.cancel(pendingIntent)
@@ -611,20 +764,67 @@ class RoutineSchedulerManager @Inject constructor(
     ): PendingIntent? {
         val intent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
             action = RoutineNotificationHelper.ACTION_TRIGGER_SCHEDULE
+            data = Uri.parse(
+                "routine://alarm/$scheduleId/${Uri.encode(slotId)}/$scheduledEpochMillis"
+            )
             putExtra(RoutineNotificationHelper.EXTRA_SCHEDULE_ID, scheduleId)
             putExtra(RoutineNotificationHelper.EXTRA_SLOT_ID, slotId)
             putExtra(RoutineNotificationHelper.EXTRA_SCHEDULED_MILLIS, scheduledEpochMillis)
         }
         return PendingIntent.getBroadcast(
             appContext,
-            ALARM_REQUEST_CODE_BASE + scheduleId,
+            buildAlarmRequestCode(scheduleId, slotId, scheduledEpochMillis),
             intent,
             flags
         )
     }
 
+    private fun buildAlarmRequestCode(
+        scheduleId: Int,
+        slotId: String,
+        scheduledEpochMillis: Long
+    ): Int {
+        // 固定映射到 [0x1000_0000, 0x1FFF_FFFF] 正区间，避免与通知栏 ID 区间及 Int 溢出冲突
+        val mixed = (scheduleId.toLong() * 0x9E37_79B9L) xor
+            (slotId.hashCode().toLong() * 0x85EB_CA6BL) xor
+            scheduledEpochMillis
+        val masked = (mixed xor (mixed ushr 32)).toInt() and ALARM_REQUEST_CODE_MASK
+        return ALARM_REQUEST_CODE_BASE or masked
+    }
+
+    private fun recordScheduledAlarmKey(
+        scheduleId: Int,
+        slotId: String,
+        scheduledEpochMillis: Long
+    ) {
+        val entry = alarmRegistryKey(slotId, scheduledEpochMillis)
+        synchronized(alarmRegistryLock) {
+            val prefKey = alarmPrefsKey(scheduleId)
+            val updated = alarmRegistryPrefs.getStringSet(prefKey, emptySet())
+                .orEmpty()
+                .toMutableSet()
+            updated.add(entry)
+            alarmRegistryPrefs.edit().putStringSet(prefKey, updated).apply()
+        }
+    }
+
+    private fun alarmPrefsKey(scheduleId: Int): String = "sched_$scheduleId"
+
+    private fun alarmRegistryKey(slotId: String, scheduledEpochMillis: Long): String =
+        "$scheduledEpochMillis|$slotId"
+
+    private fun requireValidRowId(rowId: Long, label: String): Int {
+        require(rowId in 1L..Int.MAX_VALUE.toLong()) {
+            "$label returned invalid or overflowed rowId: $rowId"
+        }
+        return rowId.toInt()
+    }
+
     companion object {
-        private const val ALARM_REQUEST_CODE_BASE = 50_000
+        private const val TAG = "RoutineSchedulerMgr"
+        private const val ALARM_REGISTRY_PREFS = "routine_alarm_registry"
+        private const val ALARM_REQUEST_CODE_BASE = 0x1000_0000
+        private const val ALARM_REQUEST_CODE_MASK = 0x0FFF_FFFF
         private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     }
 }

@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -23,6 +24,7 @@ import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.search.substance.roa.toReadableString
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.ZoneId
@@ -63,7 +65,7 @@ class RoutineNotificationHelper @Inject constructor(
                 description = desc
                 enableVibration(true)
                 setShowBadge(true)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
             }
             manager.createNotificationChannel(channel)
         } else if (existing.name != name || existing.description != desc) {
@@ -87,17 +89,26 @@ class RoutineNotificationHelper @Inject constructor(
         if (!hasNotificationPermission()) return
 
         val notificationId = notificationIdFor(schedule.id, scheduledInstant.toEpochMilli(), slot.id)
-        val isDiscreet = runCatching { userPreferences.isDiscreetNotificationsEnabledFlow.first() }.getOrDefault(false)
+        val isDiscreet = try {
+            userPreferences.isDiscreetNotificationsEnabledFlow.first()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read discreet mode pref; failing closed to discreet notification", e)
+            true
+        }
         val isZh = localizedContext.resources.configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
+        val discreetTitle = if (isZh) "日程提醒" else "Schedule Reminder"
+        val discreetBody = if (isZh) {
+            "您有一项待确认的个人日程，请打开应用查看详情。"
+        } else {
+            "You have a pending personal schedule check. Open the app to view details."
+        }
         val contentTitle: String
         val fullBody: String
         if (isDiscreet) {
-            contentTitle = if (isZh) "日程提醒" else "Schedule Reminder"
-            fullBody = if (isZh) {
-                "您有一项待确认的个人日程，请打开应用查看详情。"
-            } else {
-                "You have a pending personal schedule check. Open the app to view details."
-            }
+            contentTitle = discreetTitle
+            fullBody = discreetBody
         } else {
             val substanceDisplayName = SubstanceLocalizationHelper.getSubstanceDisplayName(schedule.substanceName)
             val timeText = TIME_FORMATTER.format(scheduledInstant.atZone(ZoneId.systemDefault()))
@@ -119,57 +130,77 @@ class RoutineNotificationHelper @Inject constructor(
         }
         val openPendingIntent = PendingIntent.getActivity(
             appContext,
-            notificationId * 4,
+            pendingIntentRequestCode(notificationId, slotOffset = 0),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val confirmIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
-            action = ACTION_CONFIRM_DOSE
-            putExtra(EXTRA_INGESTION_ID, ingestionId)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-        }
-        val confirmPendingIntent = PendingIntent.getBroadcast(
-            appContext,
-            notificationId * 4 + 1,
-            confirmIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val publicVersionNotification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(discreetTitle)
+            .setContentText(discreetBody)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .setContentIntent(openPendingIntent)
+            .build()
 
-        val skipIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
-            action = ACTION_SKIP_DOSE
-            putExtra(EXTRA_INGESTION_ID, ingestionId)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+        val smallIconRes = if (isDiscreet) {
+            android.R.drawable.ic_popup_reminder
+        } else {
+            R.drawable.ic_medication_reminder
         }
-        val skipPendingIntent = PendingIntent.getBroadcast(
-            appContext,
-            notificationId * 4 + 2,
-            skipIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
         val builder = NotificationCompat.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_medication_reminder)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(contentTitle)
             .setContentText(fullBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(fullBody))
             .setVisibility(
                 if (isDiscreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
             )
+            .setPublicVersion(publicVersionNotification)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
-            .addAction(
-                0,
-                localizedContext.getString(R.string.routine_notification_action_confirm),
-                confirmPendingIntent
+
+        if (!isDiscreet) {
+            val confirmIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
+                action = ACTION_CONFIRM_DOSE
+                putExtra(EXTRA_INGESTION_ID, ingestionId)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val confirmPendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                pendingIntentRequestCode(notificationId, slotOffset = 1),
+                confirmIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            .addAction(
-                0,
-                localizedContext.getString(R.string.routine_notification_action_skip),
-                skipPendingIntent
+
+            val skipIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
+                action = ACTION_SKIP_DOSE
+                putExtra(EXTRA_INGESTION_ID, ingestionId)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val skipPendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                pendingIntentRequestCode(notificationId, slotOffset = 2),
+                skipIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+
+            builder
+                .addAction(
+                    0,
+                    localizedContext.getString(R.string.routine_notification_action_confirm),
+                    confirmPendingIntent
+                )
+                .addAction(
+                    0,
+                    localizedContext.getString(R.string.routine_notification_action_skip),
+                    skipPendingIntent
+                )
+        }
 
         NotificationManagerCompat.from(appContext).notify(notificationId, builder.build())
     }
@@ -220,12 +251,21 @@ class RoutineNotificationHelper @Inject constructor(
         const val EXTRA_OPEN_EXPERIENCE_ID = "extra_routine_open_experience_id"
         const val EXTRA_OPEN_ROUTINE_RECORDS = "extra_routine_open_records"
 
+        private const val TAG = "RoutineNotificationHelp"
         private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
         fun notificationIdFor(scheduleId: Int, scheduledEpochMillis: Long, slotId: String = ""): Int {
             val minuteBucket = (scheduledEpochMillis / 60_000L).toInt()
-            val raw = ((scheduleId * 1_000_003) xor (minuteBucket * 31) xor slotId.hashCode()) and 0x0FFF_FFFF
+            val raw = ((scheduleId * 1_000_003) xor (minuteBucket * 31) xor slotId.hashCode()) and 0x00FF_FFFF
             return 10_000 + raw
+        }
+
+        /**
+         * 使用独立位段 [0x2000_0000, 0x2FFF_FFFF] 分配通知 PendingIntent requestCode，
+         * 避免 notificationId * 4 整型溢出并与闹钟区间 [0x1000_0000, 0x1FFF_FFFF] 完全隔离。
+         */
+        fun pendingIntentRequestCode(notificationId: Int, slotOffset: Int): Int {
+            return 0x2000_0000 or ((notificationId and 0x03FF_FFFF) shl 2) or (slotOffset and 0x3)
         }
     }
 }

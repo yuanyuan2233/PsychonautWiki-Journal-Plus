@@ -3,9 +3,13 @@ package com.isaakhanimann.journal.data.routine
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.UserManager
+import android.util.Log
 import com.isaakhanimann.journal.data.room.DatabaseOpenState
 import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,9 +27,12 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action !in SUPPORTED_ACTIONS) return
         if (databaseOpenStateHolder.state.value is DatabaseOpenState.Failed) {
             return
         }
+        val userManager = context.getSystemService(Context.USER_SERVICE) as? UserManager
+        if (userManager != null && !userManager.isUserUnlocked) return
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
@@ -59,6 +66,10 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "RoutineAlarmReceiver failed on action=$action", e)
             } finally {
                 pendingResult.finish()
             }
@@ -66,6 +77,15 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private const val TAG = "RoutineAlarmReceiver"
+        private val SUPPORTED_ACTIONS = setOf(
+            RoutineNotificationHelper.ACTION_TRIGGER_SCHEDULE,
+            RoutineNotificationHelper.ACTION_CONFIRM_DOSE,
+            RoutineNotificationHelper.ACTION_SKIP_DOSE
+        )
+        private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            Log.e(TAG, "Uncaught exception in RoutineAlarmReceiver scope", throwable)
+        }
+        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     }
 }
