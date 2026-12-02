@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.room.v2
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
@@ -21,6 +22,7 @@ import com.isaakhanimann.journal.ui.tabs.settings.SavedPharmacySerializable
 import com.isaakhanimann.journal.ui.tabs.settings.TimedNoteSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.ToleranceCustomizationExport
 import com.isaakhanimann.journal.ui.tabs.settings.UserProfileSerializable
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,7 +49,7 @@ class JournalBackupCoordinator @Inject constructor(
     suspend fun buildFullExport(
         toleranceCustomizations: List<ToleranceCustomizationExport>,
         pkCustomizations: List<PkCustomizationExport>
-    ): JournalExport {
+    ): JournalExport = appDatabase.withTransaction {
         val experiencesWithDetails =
             experienceRepository.getAllExperiencesWithIngestionsTimedNotesAndRatingsSorted()
         val experiencesSerializable = experiencesWithDetails.map { item ->
@@ -297,7 +299,7 @@ class JournalBackupCoordinator @Inject constructor(
             )
         }
 
-        return JournalExport(
+        JournalExport(
             exportVersion = JournalExport.CURRENT_EXPORT_VERSION,
             minReaderVersion = JournalExport.CURRENT_EXPORT_VERSION,
             experiences = experiencesSerializable,
@@ -322,17 +324,22 @@ class JournalBackupCoordinator @Inject constructor(
             // 1. 按外键反向顺序清空 v2 个人业务表（严禁触碰物理隔离的 AnonymousContributionOutbox）
             clearV2PersonalTablesLocked()
 
-            // 2. 还原旧表（Experience / Ingestion / CustomUnit / MedicationSchedule / RoutineOccurrence）
-            experienceRepository.replaceEverything(journalExport)
+            // 2. 还原旧表（Experience / Ingestion / CustomUnit / MedicationSchedule / RoutineOccurrence）并获取重映射表
+            val idMap = experienceRepository.replaceEverythingWithMapping(journalExport)
 
-            // 3. 还原 UserProfile（兼容旧版 v1 JSON 备份，始终确保 "self" 存在）
+            // 3. 还原 UserProfile（兼容旧版 v1 JSON 备份，始终确保 "self" 存在，收集有效 profileId 集合）
+            val validProfileIds = LinkedHashSet<String>().apply {
+                add(UserProfile.DEFAULT_ID)
+            }
             journalExport.userProfiles
                 .filter { it.id.isNotBlank() }
                 .forEach { p ->
+                    val normalizedId = p.id.trim()
+                    validProfileIds.add(normalizedId)
                     userProfileDao.upsert(
                         UserProfile(
-                            id = p.id,
-                            displayName = p.displayName.ifBlank { p.id },
+                            id = normalizedId,
+                            displayName = p.displayName.ifBlank { normalizedId },
                             avatarColor = p.avatarColor,
                             isDefault = p.isDefault,
                             isArchived = p.isArchived,
@@ -349,6 +356,9 @@ class JournalBackupCoordinator @Inject constructor(
                 )
             )
 
+            // 预加载当前事务内有效的 ingestionId 集合，避免循环内 N+1 查询
+            val validIngestionIds = routineDao.getAllIngestionIds().toSet()
+
             // 4. 还原 InventoryBatch 并建立 oldBatchId -> newBatchId 映射
             val batchIdMap = HashMap<Long, Long>()
             val seenBatchUids = HashSet<String>()
@@ -359,7 +369,7 @@ class JournalBackupCoordinator @Inject constructor(
                     InventoryBatch(
                         id = 0L,
                         uid = safeUid,
-                        profileId = b.profileId.ifBlank { UserProfile.DEFAULT_ID },
+                        profileId = resolveValidProfileId(b.profileId, validProfileIds),
                         groupKey = b.groupKey.ifBlank { b.legacyName ?: "unknown" },
                         formulationId = b.formulationId,
                         variantId = b.variantId,
@@ -390,21 +400,23 @@ class JournalBackupCoordinator @Inject constructor(
                 }
             }
 
-            // 5. 还原 InventoryTransaction（重映射 batchId，未知枚举或孤儿 batchId 安全跳过）
+            // 5. 还原 InventoryTransaction（重映射 batchId / ingestionId，未知枚举或孤儿 batchId 安全跳过）
             val txIdMap = HashMap<Long, Long>()
             val seenTxUids = HashSet<String>()
             for (t in journalExport.inventoryTransactions) {
                 val mappedBatchId = batchIdMap[t.batchId] ?: continue
-                val txType = runCatching { InventoryTxType.valueOf(t.txType.trim().uppercase()) }.getOrNull()
+                val txType = runCatching { InventoryTxType.valueOf(t.txType.trim().uppercase(Locale.ROOT)) }.getOrNull()
                     ?: continue
                 val safeUid = t.uid.takeIf { it.isNotBlank() && seenTxUids.add(it) }
                     ?: UUID.randomUUID().toString()
-                val validIngestionId = t.ingestionId?.takeIf { routineDao.getIngestionById(it) != null }
+                val validIngestionId = t.ingestionId
+                    ?.let { idMap.ingestionIdMap[it] ?: it }
+                    ?.takeIf { it in validIngestionIds }
                 val newTxId = inventoryDao.insertTransaction(
                     InventoryTransaction(
                         id = 0L,
                         uid = safeUid,
-                        profileId = t.profileId.ifBlank { UserProfile.DEFAULT_ID },
+                        profileId = resolveValidProfileId(t.profileId, validProfileIds),
                         batchId = mappedBatchId,
                         ingestionId = validIngestionId,
                         txType = txType,
@@ -431,7 +443,7 @@ class JournalBackupCoordinator @Inject constructor(
                     InventoryReplenishmentPolicy(
                         id = 0L,
                         uid = safeUid,
-                        profileId = p.profileId.ifBlank { UserProfile.DEFAULT_ID },
+                        profileId = resolveValidProfileId(p.profileId, validProfileIds),
                         targetScope = parseEnumOrDefault(p.targetScope, ReplenishScope.GROUP),
                         targetKey = p.targetKey,
                         baselineMode = parseEnumOrDefault(p.baselineMode, StockBaselineMode.ACTIVE_BATCHES_INITIAL),
@@ -449,50 +461,66 @@ class JournalBackupCoordinator @Inject constructor(
                 )
             }
 
-            // 7. 还原 MemoryStateTransition（结合导出中的 RoutineOccurrence 与当前 DB 节点映射新 occurrenceId / scheduleId）
+            // 7. 还原 MemoryStateTransition（优先精确 ID 映射，其次结合 scheduleIdMap + (scheduledEpochMillis, slotId) 定位）
             val currentSchedules = routineDao.getAllSchedulesSorted()
             val validScheduleIds = currentSchedules.map { it.id }.toSet()
             val currentOccurrences = routineDao.getAllOccurrencesSorted()
             val validOccurrenceIds = currentOccurrences.map { it.id }.toSet()
+            val currentOccurrencesById = currentOccurrences.associateBy { it.id }
 
-            // 构建 oldOccId -> (scheduleId, scheduledEpochMillis, slotId) 索引
             val oldOccKeyById = journalExport.routineOccurrences
                 .filter { it.id > 0 }
                 .associate { it.id to Triple(it.scheduleId, it.scheduledEpochMillis, it.slotId) }
-            // 当前库按 (scheduleId, scheduledEpochMillis, slotId) 定位新节点
             val currentOccByComposite = currentOccurrences.associateBy {
                 Triple(it.scheduleId, it.scheduledEpochMillis, it.slotId)
             }
-            // 当前库按 (scheduledEpochMillis, slotId) 兜底定位（当 scheduleId 重映射变化时使用）
             val currentOccByTimeSlot = currentOccurrences.groupBy { it.scheduledEpochMillis to it.slotId }
 
             val seenTransitionUids = HashSet<String>()
             for (m in journalExport.memoryStateTransitions) {
-                val resolvedOcc = oldOccKeyById[m.occurrenceId]?.let { key ->
-                    currentOccByComposite[key]
-                        ?: currentOccByTimeSlot[key.second to key.third]?.singleOrNull()
+                val mappedOccById = idMap.occurrenceIdMap[m.occurrenceId]?.let { currentOccurrencesById[it] }
+                val mappedScheduleId = idMap.scheduleIdMap[m.scheduleId]
+                val resolvedOcc = mappedOccById ?: oldOccKeyById[m.occurrenceId]?.let { key ->
+                    val resolvedOldScheduleId = idMap.scheduleIdMap[key.first] ?: key.first
+                    currentOccByComposite[Triple(resolvedOldScheduleId, key.second, key.third)]
+                        ?: currentOccByTimeSlot[key.second to key.third]?.let { candidates ->
+                            when {
+                                candidates.size == 1 -> candidates.first()
+                                mappedScheduleId != null -> candidates.firstOrNull { it.scheduleId == mappedScheduleId }
+                                    ?: candidates.first().also {
+                                        Log.w(TAG, "Ambiguous occurrence slot match for transition ${m.uid}; bound to occ#${it.id}")
+                                    }
+                                else -> candidates.first().also {
+                                    Log.w(TAG, "Ambiguous occurrence slot match for transition ${m.uid}; bound to occ#${it.id}")
+                                }
+                            }
+                        }
                 }
                 val targetOccId = resolvedOcc?.id ?: m.occurrenceId.takeIf { it in validOccurrenceIds }
                     ?: continue
-                val targetScheduleId = resolvedOcc?.scheduleId ?: m.scheduleId.takeIf { it in validScheduleIds }
+                val targetScheduleId = resolvedOcc?.scheduleId
+                    ?: mappedScheduleId?.takeIf { it in validScheduleIds }
+                    ?: m.scheduleId.takeIf { it in validScheduleIds }
                     ?: continue
                 if (targetScheduleId !in validScheduleIds || targetOccId !in validOccurrenceIds) continue
 
-                val toState = runCatching { MedicationMemoryState.valueOf(m.toState.trim().uppercase()) }.getOrNull()
+                val toState = runCatching { MedicationMemoryState.valueOf(m.toState.trim().uppercase(Locale.ROOT)) }.getOrNull()
                     ?: continue
                 val fromState = m.fromState?.let {
-                    runCatching { MedicationMemoryState.valueOf(it.trim().uppercase()) }.getOrNull()
+                    runCatching { MedicationMemoryState.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull()
                 }
                 val trigger = parseEnumOrDefault(m.triggerSource, MemoryTriggerSource.USER)
                 val safeUid = m.uid.takeIf { it.isNotBlank() && seenTransitionUids.add(it) }
                     ?: UUID.randomUUID().toString()
-                val validIngestionId = m.ingestionId?.takeIf { routineDao.getIngestionById(it) != null }
+                val validIngestionId = m.ingestionId
+                    ?.let { idMap.ingestionIdMap[it] ?: it }
+                    ?.takeIf { it in validIngestionIds }
                 val mappedTxId = m.inventoryTxId?.let { txIdMap[it] }
                 memoryTransitionDao.insert(
                     MemoryStateTransition(
                         id = 0L,
                         uid = safeUid,
-                        profileId = m.profileId.ifBlank { UserProfile.DEFAULT_ID },
+                        profileId = resolveValidProfileId(m.profileId, validProfileIds),
                         scheduleId = targetScheduleId,
                         occurrenceId = targetOccId,
                         ingestionId = validIngestionId,
@@ -560,8 +588,17 @@ class JournalBackupCoordinator @Inject constructor(
         userProfileDao.deleteAll()
     }
 
+    private fun resolveValidProfileId(raw: String, validProfileIds: Set<String>): String {
+        val trimmed = raw.trim()
+        return if (trimmed.isNotEmpty() && trimmed in validProfileIds) trimmed else UserProfile.DEFAULT_ID
+    }
+
     private inline fun <reified T : Enum<T>> parseEnumOrDefault(raw: String?, defaultValue: T): T {
         if (raw.isNullOrBlank()) return defaultValue
-        return runCatching { enumValueOf<T>(raw.trim().uppercase()) }.getOrDefault(defaultValue)
+        return runCatching { enumValueOf<T>(raw.trim().uppercase(Locale.ROOT)) }.getOrDefault(defaultValue)
+    }
+
+    companion object {
+        private const val TAG = "JournalBackupCoord"
     }
 }

@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.coordinator
 
+import android.util.Log
 import androidx.room.withTransaction
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
 import com.isaakhanimann.journal.data.room.AppDatabase
@@ -19,11 +20,12 @@ import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
 import com.isaakhanimann.journal.data.room.v2.TraceSyncState
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -131,6 +133,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         summary = "已入库 ${request.initialQty} ${request.qtyUnit.trim()}"
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CoordinatorActionResult.Rejected("入库失败：${e.message ?: e::class.java.simpleName}")
             }
@@ -175,6 +179,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     ): CoordinatorActionResult = withContext(Dispatchers.IO) {
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                var cancelScheduledMillis: Long? = null
+                var cancelSlotId: String? = null
                 val result = appDatabase.withTransaction {
                     val occurrences = routineDao.getOccurrencesForSchedule(scheduleId)
                     val occurrence = occurrences.firstOrNull { it.id == occurrenceId }
@@ -246,7 +252,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         handledAt = actionTime
                     )
                     if (updatedRows == 0) {
-                        return@withTransaction CoordinatorActionResult.Rejected("记录状态已变更，请刷新后重试")
+                        throw OptimisticLockConflictException("记录状态已变更，请刷新后重试")
                     }
                     routineDao.updateOccurrenceStatus(
                         id = occurrence.id,
@@ -285,11 +291,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         )
                     )
 
-                    notificationHelper.cancelNotification(
-                        scheduleId = scheduleId,
-                        scheduledEpochMillis = occurrence.scheduledEpochMillis,
-                        slotId = occurrence.slotId
-                    )
+                    cancelScheduledMillis = occurrence.scheduledEpochMillis
+                    cancelSlotId = occurrence.slotId
 
                     val summary = if (deduction.deductedQty > 0.0) {
                         "已确认服药并自动扣减库存 ${formatQty(deduction.deductedQty)}"
@@ -301,8 +304,19 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         summary = summary
                     )
                 }
+                if (result is CoordinatorActionResult.Success && cancelScheduledMillis != null && cancelSlotId != null) {
+                    notificationHelper.cancelNotification(
+                        scheduleId = scheduleId,
+                        scheduledEpochMillis = cancelScheduledMillis!!,
+                        slotId = cancelSlotId!!
+                    )
+                }
                 result
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OptimisticLockConflictException) {
+            CoordinatorActionResult.Rejected(e.reason)
         } catch (e: Exception) {
             CoordinatorActionResult.Rejected("确认服药失败：${e.message ?: e::class.java.simpleName}")
         }
@@ -313,8 +327,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             try {
                 schedulerManager.runWithSyncLock(reconcileAfter = false) {
                     appDatabase.withTransaction {
-                        val occurrence = routineDao.getAllOccurrencesSorted()
-                            .firstOrNull { it.id == request.occurrenceId }
+                        val occurrence = routineDao.getOccurrenceById(request.occurrenceId)
                             ?: return@withTransaction CoordinatorActionResult.Rejected("未找到待撤回的记录（#${request.occurrenceId}）")
 
                         val fromState = occurrence.memoryState
@@ -336,15 +349,21 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         val nowMillis = request.actionTime.toEpochMilli()
                         var firstRevertTxId: Long? = null
                         var totalRevertedQty = 0.0
+                        var skippedDeletedBatchCount = 0
 
                         val ingestionId = occurrence.ingestionId
                         if (ingestionId != null) {
-                            val consumeTxs = inventoryDao.getTransactionsForIngestion(ingestionId)
-                                .filter { it.txType == InventoryTxType.CONSUME && it.deltaQty < 0.0 }
-                            for (tx in consumeTxs) {
-                                val batch = inventoryDao.getBatchById(tx.batchId) ?: continue
-                                val restoreQty = abs(tx.deltaQty)
-                                val newBalance = batch.currentQty + restoreQty
+                            val txs = inventoryDao.getTransactionsForIngestion(ingestionId)
+                            val netByBatch = computeNetRevertQtyByBatch(txs)
+                            for ((batchId, netToRestore) in netByBatch) {
+                                if (netToRestore <= EPSILON) continue
+                                val batch = inventoryDao.getBatchById(batchId)
+                                if (batch == null) {
+                                    skippedDeletedBatchCount++
+                                    Log.w(TAG, "revertConfirmedDose: batch #$batchId not found for ingestion #$ingestionId")
+                                    continue
+                                }
+                                val newBalance = batch.currentQty + netToRestore
                                 // 若上次因扣空自动归档，撤回冲销时对称恢复为活跃批次
                                 val shouldUnarchive = batch.isArchived && batch.currentQty <= EPSILON
                                 inventoryDao.updateBatchQty(
@@ -359,7 +378,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                         batchId = batch.id,
                                         ingestionId = ingestionId,
                                         txType = InventoryTxType.REVERT,
-                                        deltaQty = restoreQty,
+                                        deltaQty = netToRestore,
                                         balanceAfter = newBalance,
                                         reasonCode = "REVERT_OCCURRENCE_${occurrence.id}",
                                         note = request.reason?.takeIf { it.isNotBlank() },
@@ -367,7 +386,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                     )
                                 )
                                 if (firstRevertTxId == null) firstRevertTxId = revertTxId
-                                totalRevertedQty += restoreQty
+                                totalRevertedQty += netToRestore
                             }
                             routineDao.setIngestionConfirmed(ingestionId, false)
                         }
@@ -383,7 +402,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             handledAt = request.actionTime
                         )
                         if (updatedRows == 0) {
-                            return@withTransaction CoordinatorActionResult.Rejected("记录状态已变更，请刷新后重试")
+                            throw OptimisticLockConflictException("记录状态已变更，请刷新后重试")
                         }
 
                         memoryTransitionDao.insert(
@@ -401,10 +420,15 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             )
                         )
 
-                        val summary = if (totalRevertedQty > 0.0) {
-                            "已撤回确认并冲销回补库存 ${formatQty(totalRevertedQty)}"
-                        } else {
-                            "已撤回服药确认"
+                        val summary = buildString {
+                            if (totalRevertedQty > 0.0) {
+                                append("已撤回确认并冲销回补库存 ${formatQty(totalRevertedQty)}")
+                            } else {
+                                append("已撤回服药确认")
+                            }
+                            if (skippedDeletedBatchCount > 0) {
+                                append("（有 $skippedDeletedBatchCount 个关联药盒批次已不存在，未能回补）")
+                            }
                         }
                         CoordinatorActionResult.Success(
                             affectedRecordId = occurrence.id.toLong(),
@@ -412,6 +436,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OptimisticLockConflictException) {
+                CoordinatorActionResult.Rejected(e.reason)
             } catch (e: Exception) {
                 CoordinatorActionResult.Rejected("撤回失败：${e.message ?: e::class.java.simpleName}")
             }
@@ -453,6 +481,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         summary = "已校准余量为 ${formatQty(request.targetCurrentQty)} ${batch.qtyUnit}"
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CoordinatorActionResult.Rejected("盘点校准失败：${e.message ?: e::class.java.simpleName}")
             }
@@ -490,6 +520,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         summary = "已报废归档该批次（清零 ${formatQty(discardedQty)} ${batch.qtyUnit}）"
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 CoordinatorActionResult.Rejected("报废操作失败：${e.message ?: e::class.java.simpleName}")
             }
@@ -560,23 +592,16 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         actionTime: Instant,
         note: String?
     ): FefoDeductionResult {
-        val todayEpochDay = LocalDate.now(ZoneId.systemDefault()).toEpochDay()
+        val todayEpochDay = actionTime.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
         val rawCandidates: List<InventoryBatch> = if (!formulationId.isNullOrBlank()) {
             inventoryDao.getFefoCandidates(profileId, formulationId)
         } else {
-            val normalizedName = legacySubstanceName.trim().lowercase()
-            inventoryDao.getAllBatches()
-                .filter {
-                    it.profileId == profileId &&
-                        !it.isArchived &&
-                        it.currentQty > EPSILON &&
-                        it.legacyName?.trim()?.lowercase() == normalizedName
-                }
-                .sortedWith(
-                    compareBy<InventoryBatch> { it.expiryEpochDay == null }
-                        .thenBy { it.expiryEpochDay ?: Long.MAX_VALUE }
-                        .thenBy { it.id }
-                )
+            val normalizedName = legacySubstanceName.trim().lowercase(Locale.ROOT)
+            if (normalizedName.isEmpty()) {
+                emptyList()
+            } else {
+                inventoryDao.getFefoCandidatesByLegacyName(profileId, normalizedName)
+            }
         }
 
         // FEFO 铁律：自动跳过已过期药盒
@@ -633,7 +658,28 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         return if (abs(qty - rounded.toDouble()) < 1e-6) rounded.toString() else "%.2f".format(qty)
     }
 
+    private class OptimisticLockConflictException(val reason: String) : RuntimeException(reason)
+
     companion object {
+        private const val TAG = "MedicationActionCoord"
         private const val EPSILON = 1e-6
+
+        internal fun computeNetRevertQtyByBatch(txs: List<InventoryTransaction>): Map<Long, Double> {
+            val netByBatch = LinkedHashMap<Long, Double>()
+            for (tx in txs) {
+                val delta = tx.deltaQty
+                if (!delta.isFinite()) continue
+                when (tx.txType) {
+                    InventoryTxType.CONSUME -> if (delta < 0.0) {
+                        netByBatch[tx.batchId] = (netByBatch[tx.batchId] ?: 0.0) + abs(delta)
+                    }
+                    InventoryTxType.REVERT -> if (delta > 0.0) {
+                        netByBatch[tx.batchId] = (netByBatch[tx.batchId] ?: 0.0) - delta
+                    }
+                    else -> Unit
+                }
+            }
+            return netByBatch.filterValues { it.isFinite() && it > EPSILON }
+        }
     }
 }

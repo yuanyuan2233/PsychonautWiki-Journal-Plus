@@ -1,0 +1,314 @@
+package com.isaakhanimann.journal.ui.rescue
+
+import android.app.Application
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.net.Uri
+import android.util.JsonWriter
+import android.util.Log
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.R
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.BufferedWriter
+import java.io.File
+import java.io.FileInputStream
+import java.io.OutputStreamWriter
+import java.util.Base64
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+data class RescueStatusFeedback(
+    @StringRes val messageRes: Int,
+    val formatArgs: List<Any> = emptyList(),
+    val isError: Boolean = false
+)
+
+data class RescueUiState(
+    val isExporting: Boolean = false,
+    val statusFeedback: RescueStatusFeedback? = null
+)
+
+/**
+ * 零 Room 依赖的故障救援视图模型（严禁引入 AppDatabase 或任何 DAO）：
+ * - 绑定 viewModelScope，配置变更/旋转屏幕不会中断导出任务；
+ * - 校验 bakFilePath 必须落在私有备份目录或数据库目录内，防止任意路径读取；
+ * - 导出原始库时自动打包伴随 -wal/-shm（ZIP），抢救 JSON 采用 JsonWriter 流式写入与 Base64 BLOB 保留。
+ */
+class RescueViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _uiState = MutableStateFlow(RescueUiState())
+    val uiState: StateFlow<RescueUiState> = _uiState.asStateFlow()
+
+    fun resolveSafeSourceFile(bakFilePath: String?): File? {
+        val context = getApplication<Application>()
+        val backupDirCanonical = runCatching {
+            File(context.filesDir, BACKUP_DIR_NAME).canonicalFile.toPath()
+        }.getOrNull()
+        val liveDbFile = context.getDatabasePath(LIVE_DB_NAME)
+        val dbDirCanonical = runCatching {
+            liveDbFile.parentFile?.canonicalFile?.toPath()
+        }.getOrNull()
+
+        val explicitCandidate = bakFilePath
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let(::File)
+            ?.takeIf { candidate ->
+                val canonical = runCatching { candidate.canonicalFile.toPath() }.getOrNull() ?: return@takeIf false
+                val inBackupDir = backupDirCanonical != null && canonical.startsWith(backupDirCanonical)
+                val inDbDir = dbDirCanonical != null && canonical.startsWith(dbDirCanonical)
+                (inBackupDir || inDbDir) && candidate.isFile && candidate.length() > 0L
+            }
+
+        return explicitCandidate ?: liveDbFile.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    fun hasCompanionWal(sourceFile: File?): Boolean {
+        if (sourceFile == null) return false
+        val walFile = File("${sourceFile.absolutePath}-wal")
+        return walFile.isFile && walFile.length() > 0L
+    }
+
+    fun exportRawSnapshot(uri: Uri, bakFilePath: String?) {
+        val source = resolveSafeSourceFile(bakFilePath) ?: return
+        if (_uiState.value.isExporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, statusFeedback = null) }
+            try {
+                val feedback = withContext(Dispatchers.IO) {
+                    exportRawSnapshotInternal(source, uri)
+                }
+                _uiState.update { it.copy(statusFeedback = feedback) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "exportRawSnapshot failed", e)
+                _uiState.update {
+                    it.copy(
+                        statusFeedback = RescueStatusFeedback(
+                            messageRes = R.string.rescue_export_bak_failed,
+                            isError = true
+                        )
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isExporting = false) }
+            }
+        }
+    }
+
+    fun salvageTablesToJson(uri: Uri, bakFilePath: String?) {
+        val source = resolveSafeSourceFile(bakFilePath) ?: return
+        if (_uiState.value.isExporting) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExporting = true, statusFeedback = null) }
+            try {
+                val feedback = withContext(Dispatchers.IO) {
+                    salvageTablesToJsonInternal(source, uri)
+                }
+                _uiState.update { it.copy(statusFeedback = feedback) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "salvageTablesToJson failed", e)
+                _uiState.update {
+                    it.copy(
+                        statusFeedback = RescueStatusFeedback(
+                            messageRes = R.string.rescue_salvage_json_failed,
+                            isError = true
+                        )
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isExporting = false) }
+            }
+        }
+    }
+
+    private fun exportRawSnapshotInternal(source: File, uri: Uri): RescueStatusFeedback {
+        val context = getApplication<Application>()
+        val walFile = File("${source.absolutePath}-wal").takeIf { it.isFile && it.length() > 0L }
+        val shmFile = File("${source.absolutePath}-shm").takeIf { it.isFile && it.length() > 0L }
+
+        return if (walFile != null || shmFile != null) {
+            val filesToZip = listOfNotNull(source, walFile, shmFile)
+            var totalBytes = 0L
+            context.contentResolver.openOutputStream(uri)?.use { os ->
+                ZipOutputStream(BufferedOutputStream(os)).use { zos ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    for (file in filesToZip) {
+                        zos.putNextEntry(ZipEntry(file.name))
+                        BufferedInputStream(FileInputStream(file)).use { bis ->
+                            while (true) {
+                                val read = bis.read(buffer)
+                                if (read <= 0) break
+                                zos.write(buffer, 0, read)
+                                totalBytes += read
+                            }
+                        }
+                        zos.closeEntry()
+                    }
+                    zos.finish()
+                }
+            } ?: error("Output stream unavailable")
+            RescueStatusFeedback(
+                messageRes = R.string.rescue_export_zip_success,
+                formatArgs = listOf(totalBytes / 1024L),
+                isError = false
+            )
+        } else {
+            context.contentResolver.openOutputStream(uri)?.use { fos ->
+                BufferedInputStream(FileInputStream(source)).use { bis ->
+                    bis.copyTo(fos)
+                }
+            } ?: error("Output stream unavailable")
+            RescueStatusFeedback(
+                messageRes = R.string.rescue_export_bak_success,
+                formatArgs = listOf(source.length() / 1024L),
+                isError = false
+            )
+        }
+    }
+
+    private fun salvageTablesToJsonInternal(source: File, uri: Uri): RescueStatusFeedback {
+        val context = getApplication<Application>()
+        var stagingDir: File? = null
+        var db: SQLiteDatabase? = null
+        try {
+            val walFile = File("${source.absolutePath}-wal").takeIf { it.isFile && it.length() > 0L }
+            val shmFile = File("${source.absolutePath}-shm").takeIf { it.isFile && it.length() > 0L }
+            val dbToOpen: File = if (walFile != null) {
+                val tmpDir = File(context.cacheDir, "rescue_ro_${System.currentTimeMillis()}").apply { mkdirs() }
+                stagingDir = tmpDir
+                val copiedDb = File(tmpDir, source.name)
+                source.copyTo(copiedDb, overwrite = true)
+                walFile.copyTo(File(tmpDir, walFile.name), overwrite = true)
+                shmFile?.copyTo(File(tmpDir, shmFile.name), overwrite = true)
+                copiedDb
+            } else {
+                source
+            }
+
+            db = SQLiteDatabase.openDatabase(
+                dbToOpen.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS
+            )
+
+            var rescuedRows = 0
+            val tableErrors = LinkedHashMap<String, String>()
+            val base64Encoder = Base64.getEncoder()
+
+            context.contentResolver.openOutputStream(uri)?.use { fos ->
+                JsonWriter(BufferedWriter(OutputStreamWriter(fos, Charsets.UTF_8))).use { writer ->
+                    writer.setIndent("  ")
+                    writer.beginObject()
+                    for (table in CANDIDATE_TABLES) {
+                        val exists = db.rawQuery(
+                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+                            arrayOf(table)
+                        ).use { it.moveToFirst() }
+                        if (!exists) continue
+
+                        writer.name(table)
+                        writer.beginArray()
+                        try {
+                            db.rawQuery("SELECT * FROM \"$table\"", null).use { cursor ->
+                                val cols = cursor.columnNames
+                                while (cursor.moveToNext()) {
+                                    writer.beginObject()
+                                    for (i in cols.indices) {
+                                        writer.name(cols[i])
+                                        when (cursor.getType(i)) {
+                                            Cursor.FIELD_TYPE_NULL -> writer.nullValue()
+                                            Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(i))
+                                            Cursor.FIELD_TYPE_FLOAT -> {
+                                                val v = cursor.getDouble(i)
+                                                if (v.isFinite()) writer.value(v) else writer.nullValue()
+                                            }
+                                            Cursor.FIELD_TYPE_STRING -> writer.value(cursor.getString(i))
+                                            Cursor.FIELD_TYPE_BLOB -> {
+                                                val encoded = base64Encoder.encodeToString(cursor.getBlob(i))
+                                                writer.value("base64:$encoded")
+                                            }
+                                            else -> writer.nullValue()
+                                        }
+                                    }
+                                    writer.endObject()
+                                    rescuedRows++
+                                }
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Salvage failed on table $table", e)
+                            tableErrors[table] = e::class.java.simpleName
+                        }
+                        writer.endArray()
+                    }
+                    if (tableErrors.isNotEmpty()) {
+                        writer.name("_salvageErrors")
+                        writer.beginObject()
+                        for ((table, errType) in tableErrors) {
+                            writer.name(table).value(errType)
+                        }
+                        writer.endObject()
+                    }
+                    writer.endObject()
+                    writer.flush()
+                }
+            } ?: error("Output stream unavailable")
+
+            return if (tableErrors.isEmpty()) {
+                RescueStatusFeedback(
+                    messageRes = R.string.rescue_salvage_json_success,
+                    formatArgs = listOf(rescuedRows),
+                    isError = false
+                )
+            } else {
+                RescueStatusFeedback(
+                    messageRes = R.string.rescue_salvage_json_partial,
+                    formatArgs = listOf(rescuedRows, tableErrors.size),
+                    isError = true
+                )
+            }
+        } finally {
+            runCatching { db?.close() }
+            runCatching { stagingDir?.deleteRecursively() }
+        }
+    }
+
+    companion object {
+        private const val TAG = "RescueViewModel"
+        private const val BACKUP_DIR_NAME = "db_migration_backups"
+        private const val LIVE_DB_NAME = "experiences_db"
+
+        // 包含全部个人业务与临床记忆表，严守隐私隔离红线排除 AnonymousContributionOutbox
+        private val CANDIDATE_TABLES = listOf(
+            "Experience",
+            "Ingestion",
+            "CustomUnit",
+            "CustomSubstance",
+            "SubstanceCompanion",
+            "ShulginRating",
+            "TimedNote",
+            "MedicationSchedule",
+            "RoutineOccurrence",
+            "UserProfile",
+            "InventoryBatch",
+            "InventoryTransaction",
+            "InventoryReplenishmentPolicy",
+            "MemoryStateTransition",
+            "SavedPharmacy"
+        )
+    }
+}

@@ -201,5 +201,167 @@ class JournalExportCompatibilityTest {
         assertNull("脱敏副本应清除临床告警快照", sanitized.memoryStateTransitions.first().warningSnapshotJson)
         assertNull("脱敏副本应清除精确纬度", sanitized.experiences.first().location?.latitude)
         assertNull("脱敏副本应清除精确经度", sanitized.experiences.first().location?.longitude)
+        assertNull("脱敏副本应清除完整地点信息", sanitized.experiences.first().location)
+        assertEquals("", sanitized.experiences.first().title)
+        assertEquals("", sanitized.experiences.first().text)
+        assertNull("脱敏副本应清除药房名称", sanitized.inventoryBatches.first().pharmacyName)
+    }
+
+    @Test
+    fun aes256GcmEncryptedBackupRoundTripAndLegacyDetection() {
+        val plaintext = """{"exportVersion":2,"minReaderVersion":2,"experiences":[{"title":"T","text":"","creationDate":1700000000000,"sortDate":1700000000000}]}"""
+        assertFalse(JournalBackupCrypto.isEncryptedBackupEnvelope(plaintext))
+
+        val encrypted = JournalBackupCrypto.encrypt(plaintext, "S3cure-Passphrase!".toCharArray())
+        assertTrue(JournalBackupCrypto.isEncryptedBackupEnvelope(encrypted))
+        assertFalse(encrypted.contains("exportVersion"))
+
+        val decrypted = JournalBackupCrypto.decrypt(encrypted, "S3cure-Passphrase!".toCharArray())
+        assertEquals(plaintext, decrypted)
+
+        val wrongResult = runCatching {
+            JournalBackupCrypto.decrypt(encrypted, "wrong-pass".toCharArray())
+        }
+        assertTrue(wrongResult.exceptionOrNull() is InvalidBackupPassphraseException)
+    }
+
+    @Test
+    fun sanitizedForSharingStripsProfilesLotsNotesAndMetadata() {
+        val t0 = Instant.ofEpochMilli(1_760_000_000_000L)
+        val export = JournalExport(
+            experiences = listOf(
+                ExperienceSerializable(
+                    title = "Private Title",
+                    text = "Private Diary",
+                    creationDate = t0,
+                    sortDate = t0,
+                    location = LocationSerializable("Home Clinic", 31.2, 121.4),
+                    ingestions = listOf(
+                        IngestionSerializable(
+                            substanceName = "Ibuprofen",
+                            time = t0,
+                            endTime = null,
+                            administrationRoute = AdministrationRoute.ORAL,
+                            dose = 200.0,
+                            isDoseAnEstimate = false,
+                            notes = "Took after dinner",
+                            consumerName = "Alice",
+                            snapshotJson = """{"secret":"x"}"""
+                        )
+                    ),
+                    timedNotes = listOf(
+                        TimedNoteSerializable(
+                            creationDate = t0,
+                            time = t0,
+                            note = "Felt dizzy",
+                            color = com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor.BLUE,
+                            isPartOfTimeline = true
+                        )
+                    )
+                )
+            ),
+            medicationSchedules = listOf(
+                MedicationScheduleSerializable(
+                    id = 1,
+                    substanceName = "Ibuprofen",
+                    administrationRoute = AdministrationRoute.ORAL,
+                    consumerName = "Alice",
+                    note = "Private schedule note",
+                    timeSlots = listOf(ScheduleTimeSlot(id = "am", hour = 8, minute = 0, notes = "Slot secret"))
+                )
+            ),
+            userProfiles = listOf(
+                UserProfileSerializable(id = "u1", displayName = "Alice Real Name", metaJson = """{"phone":"123"}""")
+            ),
+            inventoryBatches = listOf(
+                InventoryBatchSerializable(
+                    uid = "b1",
+                    groupKey = "g1",
+                    lotNumber = "LOT2026A",
+                    traceCode = "81234567890123456789",
+                    pharmacyId = "p1",
+                    pharmacyName = "Hospital Pharmacy",
+                    initialQty = 10.0,
+                    currentQty = 10.0,
+                    qtyUnit = "片",
+                    snapshotJson = """{"rx":"1"}""",
+                    metaJson = """{"k":"v"}"""
+                )
+            ),
+            inventoryTransactions = listOf(
+                InventoryTransactionSerializable(
+                    uid = "tx1",
+                    batchId = 1L,
+                    txType = "PURCHASE",
+                    deltaQty = 10.0,
+                    balanceAfter = 10.0,
+                    note = "Bought at clinic",
+                    metaJson = """{"m":1}"""
+                )
+            ),
+            replenishmentPolicies = listOf(
+                ReplenishmentPolicySerializable(uid = "pol1", targetKey = "g1", metaJson = """{"tag":"p"}""")
+            ),
+            memoryStateTransitions = listOf(
+                MemoryStateTransitionSerializable(
+                    uid = "tr1",
+                    scheduleId = 1,
+                    occurrenceId = 1,
+                    toState = "TAKEN_CONFIRMED",
+                    eventType = "CONFIRM",
+                    triggerSource = "USER",
+                    warningSnapshotJson = """{"w":1}""",
+                    metaJson = """{"m":2}"""
+                )
+            )
+        )
+
+        val sanitized = export.sanitizedForSharing()
+        val exp = sanitized.experiences.first()
+        assertEquals("", exp.title)
+        assertEquals("", exp.text)
+        assertNull(exp.location)
+        assertTrue(exp.timedNotes.isEmpty())
+        assertNull(exp.ingestions.first().notes)
+        assertNull(exp.ingestions.first().consumerName)
+        assertNull(exp.ingestions.first().snapshotJson)
+
+        val sched = sanitized.medicationSchedules.first()
+        assertNull(sched.consumerName)
+        assertNull(sched.note)
+        assertNull(sched.timeSlots.first().notes)
+
+        val prof = sanitized.userProfiles.first()
+        assertFalse(prof.displayName.contains("Alice"))
+        assertNull(prof.metaJson)
+
+        val batch = sanitized.inventoryBatches.first()
+        assertNull(batch.lotNumber)
+        assertNull(batch.traceCode)
+        assertNull(batch.pharmacyId)
+        assertNull(batch.pharmacyName)
+        assertNull(batch.snapshotJson)
+        assertNull(batch.metaJson)
+
+        assertNull(sanitized.inventoryTransactions.first().note)
+        assertNull(sanitized.inventoryTransactions.first().metaJson)
+        assertNull(sanitized.replenishmentPolicies.first().metaJson)
+        assertNull(sanitized.memoryStateTransitions.first().warningSnapshotJson)
+        assertNull(sanitized.memoryStateTransitions.first().metaJson)
+    }
+
+    @Test
+    fun nonPositiveAndInconsistentSchemaVersionsAreRejected() {
+        val zeroExport = json.decodeFromString<JournalExport>("""{"exportVersion":0,"minReaderVersion":1,"experiences":[]}""")
+        assertFalse(zeroExport.isReadableByCurrentVersion())
+        assertTrue(runCatching { zeroExport.assertCompatibleImport() }.isFailure)
+
+        val negativeReader = json.decodeFromString<JournalExport>("""{"exportVersion":2,"minReaderVersion":0,"experiences":[]}""")
+        assertFalse(negativeReader.isReadableByCurrentVersion())
+        assertTrue(runCatching { negativeReader.assertCompatibleImport() }.isFailure)
+
+        val inverted = json.decodeFromString<JournalExport>("""{"exportVersion":1,"minReaderVersion":2,"experiences":[]}""")
+        assertFalse(inverted.isReadableByCurrentVersion())
+        assertTrue(runCatching { inverted.assertCompatibleImport() }.isFailure)
     }
 }

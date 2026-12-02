@@ -81,29 +81,86 @@ data class JournalExport(
     }
 
     /**
-     * 校验当前客户端是否能够安全读取该备份（拒绝高于本客户端支持的未来不兼容版本）。
+     * 校验当前客户端是否能够安全读取该备份（拒绝非法 <= 0 版本或高于本客户端支持的未来不兼容版本）。
      */
     fun isReadableByCurrentVersion(): Boolean =
-        minReaderVersion in 1..MAX_SUPPORTED_READER_VERSION
+        exportVersion >= 1 &&
+            minReaderVersion in 1..MAX_SUPPORTED_READER_VERSION &&
+            minReaderVersion <= exportVersion
 
     /**
-     * 返回剥离高敏隐私字段的脱敏副本（移除精确经纬度、收藏药房与医保标识、药品追溯码及临床告警快照）。
+     * 显式断言备份版本兼容；不兼容时抛出 [IllegalArgumentException]。
+     */
+    fun assertCompatibleImport() {
+        require(exportVersion >= 1) { "Invalid backup exportVersion: $exportVersion" }
+        require(minReaderVersion in 1..MAX_SUPPORTED_READER_VERSION) {
+            "Unsupported backup minReaderVersion: $minReaderVersion (maxSupported=$MAX_SUPPORTED_READER_VERSION)"
+        }
+        require(minReaderVersion <= exportVersion) {
+            "Inconsistent backup versions: minReaderVersion=$minReaderVersion > exportVersion=$exportVersion"
+        }
+    }
+
+    /**
+     * 返回剥离高敏隐私字段的脱敏副本（移除精确位置与地点名、日记/备注/服用者姓名、成员档案展示名、
+     * 批号/追溯码/药房信息、临床告警快照及扩展元数据 JSON）。
      */
     fun sanitizedForSharing(): JournalExport = copy(
         experiences = experiences.map { exp ->
             exp.copy(
-                location = exp.location?.copy(latitude = null, longitude = null)
+                title = "",
+                text = "",
+                location = null,
+                timedNotes = emptyList(),
+                ingestions = exp.ingestions.map { ing ->
+                    ing.copy(
+                        notes = null,
+                        consumerName = null,
+                        snapshotJson = null
+                    )
+                }
+            )
+        },
+        customUnits = customUnits.map { unit ->
+            unit.copy(note = "")
+        },
+        medicationSchedules = medicationSchedules.map { schedule ->
+            schedule.copy(
+                consumerName = null,
+                note = null,
+                timeSlots = schedule.timeSlots.map { slot -> slot.copy(notes = null) }
+            )
+        },
+        userProfiles = userProfiles.mapIndexed { idx, profile ->
+            profile.copy(
+                displayName = if (profile.isDefault) "default_profile" else "profile_${idx + 1}",
+                metaJson = null
             )
         },
         inventoryBatches = inventoryBatches.map { batch ->
             batch.copy(
                 traceCode = null,
+                lotNumber = null,
                 pharmacyId = null,
-                pharmacyName = null
+                pharmacyName = null,
+                snapshotJson = null,
+                metaJson = null
             )
         },
+        inventoryTransactions = inventoryTransactions.map { tx ->
+            tx.copy(
+                note = null,
+                metaJson = null
+            )
+        },
+        replenishmentPolicies = replenishmentPolicies.map { policy ->
+            policy.copy(metaJson = null)
+        },
         memoryStateTransitions = memoryStateTransitions.map { transition ->
-            transition.copy(warningSnapshotJson = null)
+            transition.copy(
+                warningSnapshotJson = null,
+                metaJson = null
+            )
         },
         savedPharmacies = emptyList()
     )

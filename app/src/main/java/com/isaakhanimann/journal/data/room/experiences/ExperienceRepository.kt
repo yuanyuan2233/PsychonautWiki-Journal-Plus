@@ -68,6 +68,10 @@ class ExperienceRepository @Inject constructor(private val experienceDao: Experi
         journalExport: JournalExport
     ) = experienceDao.replaceEverything(journalExport)
 
+    suspend fun replaceEverythingWithMapping(
+        journalExport: JournalExport
+    ): ReplaceImportIdMap = experienceDao.replaceEverythingWithMapping(journalExport)
+
     suspend fun insertIngestionAndCompanion(
         ingestion: Ingestion,
         substanceCompanion: SubstanceCompanion

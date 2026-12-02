@@ -84,6 +84,10 @@ object AppModule {
     fun provideAnonymousContributionOutboxDao(appDatabase: AppDatabase): AnonymousContributionOutboxDao =
         appDatabase.anonymousContributionOutboxDao()
 
+    /**
+     * 提供主库 Room 实例；onOpen 仅在非只读模式下幂等注入默认档案。
+     * 说明：SQLCipher 全库静态加密（含存量明文迁移与救援页解密）拆为独立后续里程碑。
+     */
     @Singleton
     @Provides
     fun provideAppDatabase(
@@ -109,7 +113,9 @@ object AppModule {
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
                     super.onOpen(db)
-                    db.execSQL(AppDatabase.SEED_DEFAULT_PROFILE_SQL)
+                    if (!db.isReadOnly) {
+                        db.execSQL(AppDatabase.SEED_DEFAULT_PROFILE_SQL)
+                    }
                 }
             })
             .build()

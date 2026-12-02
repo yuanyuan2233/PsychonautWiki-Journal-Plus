@@ -44,12 +44,22 @@ import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithI
 import com.isaakhanimann.journal.data.room.experiences.relations.IngestionWithCompanion
 import com.isaakhanimann.journal.data.room.experiences.relations.IngestionWithCompanionAndCustomUnit
 import com.isaakhanimann.journal.data.room.experiences.relations.IngestionWithExperienceAndCustomUnit
+import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
+import com.isaakhanimann.journal.data.room.v2.UserProfile
 import com.isaakhanimann.journal.ui.tabs.settings.CustomUnitSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.JournalExport
 import com.isaakhanimann.journal.ui.tabs.settings.MedicationScheduleSerializable
 import kotlinx.coroutines.flow.Flow
 import java.time.Instant
+import java.util.Locale
 import kotlin.math.sqrt
+
+data class ReplaceImportIdMap(
+    val scheduleIdMap: Map<Int, Int> = emptyMap(),
+    val ingestionIdMap: Map<Int, Int> = emptyMap(),
+    val occurrenceIdMap: Map<Int, Int> = emptyMap()
+)
 
 @Dao
 interface ExperienceDao {
@@ -297,7 +307,19 @@ interface ExperienceDao {
 
     @Transaction
     suspend fun replaceEverything(journalExport: JournalExport) {
+        replaceEverythingWithMapping(journalExport)
+    }
+
+    @Transaction
+    suspend fun replaceEverythingWithMapping(journalExport: JournalExport): ReplaceImportIdMap {
         deleteEverything()
+        val validProfileIds = buildSet {
+            add(UserProfile.DEFAULT_ID)
+            journalExport.userProfiles
+                .map { it.id.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { add(it) }
+        }
         val customUnitIdMap = mutableMapOf<Int, Int>()
         val seenOldCustomUnitIds = mutableSetOf<Int>()
         val deferredCustomUnits = mutableListOf<CustomUnitSerializable>()
@@ -334,7 +356,8 @@ interface ExperienceDao {
                 val insertedRowId = insertMedicationScheduleOrAbort(
                     scheduleSerializable.toMedicationSchedule(
                         idOverride = scheduleSerializable.id,
-                        customUnitIdOverride = mappedCustomUnitId
+                        customUnitIdOverride = mappedCustomUnitId,
+                        validProfileIds = validProfileIds
                     )
                 )
                 val newId = insertedRowId.toInt()
@@ -351,7 +374,8 @@ interface ExperienceDao {
             val insertedRowId = insertMedicationScheduleOrAbort(
                 scheduleSerializable.toMedicationSchedule(
                     idOverride = 0,
-                    customUnitIdOverride = mappedCustomUnitId
+                    customUnitIdOverride = mappedCustomUnitId,
+                    validProfileIds = validProfileIds
                 )
             )
             val newId = insertedRowId.toInt()
@@ -363,6 +387,7 @@ interface ExperienceDao {
             }
         }
 
+        val ingestionIdMap = mutableMapOf<Int, Int>()
         val importedIngestionIdsByKey = mutableMapOf<Pair<Int, Long>, ArrayDeque<Int>>()
         journalExport.experiences.forEachIndexed { indexExperience, experienceSerializable ->
             val experienceID = indexExperience + 1
@@ -392,6 +417,8 @@ interface ExperienceDao {
                 val mappedScheduleId = ingestionSerializable.routineScheduleId?.let { oldScheduleId ->
                     scheduleIdMap[oldScheduleId]?.takeIf { it in insertedScheduleIds }
                 }
+                val safeProfileId = ingestionSerializable.profileId.trim()
+                    .takeIf { it.isNotEmpty() && it in validProfileIds } ?: UserProfile.DEFAULT_ID
                 val newIngestion = Ingestion(
                     substanceName = ingestionSerializable.substanceName,
                     time = ingestionSerializable.time,
@@ -409,9 +436,17 @@ interface ExperienceDao {
                     customUnitId = mappedCustomUnitId,
                     isConfirmed = ingestionSerializable.isConfirmed,
                     routineScheduleId = mappedScheduleId,
-                    scheduledEpochMillis = ingestionSerializable.scheduledEpochMillis
+                    scheduledEpochMillis = ingestionSerializable.scheduledEpochMillis,
+                    profileId = safeProfileId,
+                    formulationId = ingestionSerializable.formulationId,
+                    variantId = ingestionSerializable.variantId,
+                    snapshotJson = ingestionSerializable.snapshotJson
                 )
                 val insertedIngestionId = insertIngestionReturningId(newIngestion).toInt()
+                val exportId = ingestionSerializable.exportId
+                if (exportId != null && exportId > 0 && insertedIngestionId > 0) {
+                    ingestionIdMap[exportId] = insertedIngestionId
+                }
                 val scheduledMillis = ingestionSerializable.scheduledEpochMillis
                 if (mappedScheduleId != null && scheduledMillis != null && insertedIngestionId > 0) {
                     importedIngestionIdsByKey
@@ -442,24 +477,44 @@ interface ExperienceDao {
         }
         journalExport.substanceCompanions.forEach { insert(it) }
         journalExport.customSubstances.forEach { insert(it) }
+        val occurrenceIdMap = mutableMapOf<Int, Int>()
         journalExport.routineOccurrences.forEach { occSerializable ->
             val mappedScheduleId = scheduleIdMap[occSerializable.scheduleId]
                 ?.takeIf { it in insertedScheduleIds }
                 ?: return@forEach
-            val remappedIngestionId = importedIngestionIdsByKey[
+            val remappedIngestionId = occSerializable.ingestionId?.let { oldIngId ->
+                ingestionIdMap[oldIngId]
+            } ?: importedIngestionIdsByKey[
                 mappedScheduleId to occSerializable.scheduledEpochMillis
             ]?.removeFirstOrNull()
-            insert(
+            val memoryState = runCatching {
+                MedicationMemoryState.valueOf(occSerializable.memoryState.trim().uppercase(Locale.ROOT))
+            }.getOrElse { MedicationMemoryState.fromLegacyStatus(occSerializable.status) }
+            val insertedOccId = insert(
                 RoutineOccurrence(
                     scheduleId = mappedScheduleId,
                     slotId = occSerializable.slotId,
                     scheduledEpochMillis = occSerializable.scheduledEpochMillis,
                     status = occSerializable.status,
                     ingestionId = remappedIngestionId,
-                    handledAt = occSerializable.handledAt
+                    handledAt = occSerializable.handledAt,
+                    memoryState = memoryState,
+                    snoozeUntil = occSerializable.snoozeUntil,
+                    alarmDeliveredAt = occSerializable.alarmDeliveredAt,
+                    graceWindowEnd = occSerializable.graceWindowEnd,
+                    reminderMuted = occSerializable.reminderMuted,
+                    stateVersion = occSerializable.stateVersion.coerceAtLeast(0)
                 )
-            )
+            ).toInt()
+            if (occSerializable.id > 0 && insertedOccId > 0) {
+                occurrenceIdMap[occSerializable.id] = insertedOccId
+            }
         }
+        return ReplaceImportIdMap(
+            scheduleIdMap = scheduleIdMap,
+            ingestionIdMap = ingestionIdMap,
+            occurrenceIdMap = occurrenceIdMap
+        )
     }
 
 
@@ -674,8 +729,14 @@ private fun CustomUnitSerializable.toCustomUnit(idOverride: Int): CustomUnit {
 
 private fun MedicationScheduleSerializable.toMedicationSchedule(
     idOverride: Int,
-    customUnitIdOverride: Int?
+    customUnitIdOverride: Int?,
+    validProfileIds: Set<String>
 ): MedicationSchedule {
+    val safeProfileId = profileId.trim().takeIf { it.isNotEmpty() && it in validProfileIds }
+        ?: UserProfile.DEFAULT_ID
+    val anchorMode = runCatching {
+        TimeAnchorMode.valueOf(timeAnchorMode.trim().uppercase(Locale.ROOT))
+    }.getOrDefault(TimeAnchorMode.LOCAL_WALL_CLOCK)
     return MedicationSchedule(
         id = idOverride,
         substanceName = substanceName,
@@ -698,7 +759,11 @@ private fun MedicationScheduleSerializable.toMedicationSchedule(
         customHalfLifeHours = customHalfLifeHours,
         note = note,
         createdAt = createdAt,
-        updatedAt = updatedAt
+        updatedAt = updatedAt,
+        profileId = safeProfileId,
+        formulationId = formulationId,
+        variantId = variantId,
+        timeAnchorMode = anchorMode
     )
 }
 

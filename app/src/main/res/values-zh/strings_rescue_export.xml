@@ -7,4 +7,20 @@
     <string name="rescue_retry_btn">重试打开数据库</string>
     <string name="import_skip_report_title">备份导入兼容与跳过报告</string>
     <string name="import_skip_report_ok">知道了</string>
+    <string name="settings_export_passphrase_label">加密口令（可选，留空则导出明文）</string>
+    <string name="settings_export_passphrase_confirm_label">确认口令</string>
+    <string name="settings_export_passphrase_mismatch">两次输入的口令不一致</string>
+    <string name="settings_export_plaintext_warning">未设置口令：导出的 JSON 文件将包含未加密的个人用药与位置记录。</string>
+    <string name="settings_import_passphrase_title">解密加密备份</string>
+    <string name="settings_import_passphrase_desc">检测到 AES-256-GCM 加密备份文件，请输入导出时设置的口令以解密并导入。</string>
+    <string name="settings_import_passphrase_label">备份口令</string>
+    <string name="settings_import_passphrase_wrong">口令错误或密文已损坏，请核对后重试。</string>
+    <string name="settings_import_passphrase_unlock">解密并导入</string>
+    <string name="rescue_export_bak_success">已导出原始数据库快照（%1$d KB）。</string>
+    <string name="rescue_export_zip_success">已导出含 WAL 日志的完整数据库压缩快照（%1$d KB）。</string>
+    <string name="rescue_export_bak_failed">导出数据库快照失败，请检查存储空间或目标文件权限。</string>
+    <string name="rescue_salvage_json_success">已通过原生只读模式抢救导出 %1$d 条记录。</string>
+    <string name="rescue_salvage_json_partial">已抢救导出 %1$d 条记录（另有 %2$d 张表读取失败）。</string>
+    <string name="rescue_salvage_json_failed">抢救导出 JSON 失败，数据库文件可能已损坏。</string>
+    <string name="rescue_open_failed_safe_reason">本地数据库未通过完整性或迁移校验，建议先导出备份快照再重试。</string>
 </resources>

@@ -119,6 +119,12 @@ internal class FakeRoutineDao : RoutineDao {
     override suspend fun getAllOccurrencesSorted(): List<RoutineOccurrence> =
         occurrences.sortedBy { it.scheduledEpochMillis }
 
+    override suspend fun getOccurrenceById(id: Int): RoutineOccurrence? =
+        occurrences.firstOrNull { it.id == id }
+
+    override suspend fun getAllIngestionIds(): List<Int> =
+        ingestions.map { it.id }
+
     override suspend fun getOccurrencesForSchedule(scheduleId: Int): List<RoutineOccurrence> =
         occurrences.filter { it.scheduleId == scheduleId }.sortedBy { it.scheduledEpochMillis }
 
@@ -344,6 +350,21 @@ internal class FakeInventoryDao : InventoryDao {
     override suspend fun getFefoCandidates(profileId: String, formulationId: String): List<InventoryBatch> =
         batchesFlow.value.filter {
             it.profileId == profileId && it.formulationId == formulationId && !it.isArchived && it.currentQty > 0.0
+        }.sortedWith(
+            compareBy<InventoryBatch> { it.expiryEpochDay == null }
+                .thenBy { it.expiryEpochDay ?: Long.MAX_VALUE }
+                .thenBy { it.id }
+        )
+
+    override suspend fun getFefoCandidatesByLegacyName(
+        profileId: String,
+        normalizedLegacyName: String
+    ): List<InventoryBatch> =
+        batchesFlow.value.filter {
+            it.profileId == profileId &&
+                !it.isArchived &&
+                it.currentQty > 0.0 &&
+                it.legacyName?.trim()?.lowercase() == normalizedLegacyName
         }.sortedWith(
             compareBy<InventoryBatch> { it.expiryEpochDay == null }
                 .thenBy { it.expiryEpochDay ?: Long.MAX_VALUE }

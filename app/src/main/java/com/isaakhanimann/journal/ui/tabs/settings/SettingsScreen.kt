@@ -61,6 +61,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -85,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -110,7 +112,7 @@ fun SettingsPreview() {
         navigateToCustomUnits = {},
         navigateToDonate = {},
         importFile = {},
-        exportFile = {},
+        exportFile = { _, _ -> },
         snackbarHostState = remember { SnackbarHostState() },
         areDosageDotsHidden = false,
         saveDosageDotsAreHidden = {},
@@ -158,7 +160,10 @@ fun SettingsScreen(
         navigateToAnonymousOutbox = navigateToAnonymousOutbox,
         deleteEverything = viewModel::deleteEverything,
         importFile = viewModel::importFile,
-        exportFile = viewModel::exportFile,
+        exportFile = { uri, passphrase -> viewModel.exportFile(uri, passphrase) },
+        importPassphrasePrompt = viewModel.importPassphrasePromptFlow.collectAsStateWithLifecycle().value,
+        onSubmitImportPassphrase = viewModel::submitImportPassphrase,
+        onDismissImportPassphrasePrompt = viewModel::dismissImportPassphrasePrompt,
         snackbarHostState = viewModel.snackbarHostState,
         areDosageDotsHidden = viewModel.areDosageDotsHiddenFlow.collectAsStateWithLifecycle().value,
         saveDosageDotsAreHidden = viewModel::saveDosageDotsAreHidden,
@@ -184,7 +189,7 @@ fun SettingsScreen(
     navigateToDonate: () -> Unit,
     deleteEverything: () -> Unit,
     importFile: (uri: Uri) -> Unit,
-    exportFile: (uri: Uri) -> Unit,
+    exportFile: (uri: Uri, passphrase: String?) -> Unit,
     snackbarHostState: SnackbarHostState,
     areDosageDotsHidden: Boolean,
     saveDosageDotsAreHidden: (Boolean) -> Unit,
@@ -201,6 +206,9 @@ fun SettingsScreen(
     updateCheckState: UpdateCheckUiState = UpdateCheckUiState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
+    importPassphrasePrompt: ImportPassphrasePromptState? = null,
+    onSubmitImportPassphrase: (String) -> Unit = {},
+    onDismissImportPassphrasePrompt: () -> Unit = {},
 ) {
     Scaffold(
         topBar = {
@@ -383,7 +391,12 @@ fun SettingsScreen(
             )
             CardWithTitle(title = stringResource(R.string.settings_section_app_data), innerPaddingHorizontal = 0.dp) {
                 var isShowingExportDialog by remember { mutableStateOf(false) }
+                var exportPassphrase by remember { mutableStateOf("") }
+                var exportPassphraseConfirm by remember { mutableStateOf("") }
+                var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
                 SettingsButton(imageVector = Icons.Outlined.FileUpload, text = stringResource(R.string.settings_export_file)) {
+                    exportPassphrase = ""
+                    exportPassphraseConfirm = ""
                     isShowingExportDialog = true
                 }
                 val jsonMIMEType = "application/json"
@@ -393,22 +406,67 @@ fun SettingsScreen(
                             mimeType = jsonMIMEType
                         )
                     ) { uri ->
+                        val passphraseToUse = pendingExportPassphrase
+                        pendingExportPassphrase = null
                         if (uri != null) {
-                            exportFile(uri)
+                            exportFile(uri, passphraseToUse)
                         }
                     }
                 AnimatedVisibility(visible = isShowingExportDialog) {
+                    val passphraseMismatch = exportPassphrase.isNotEmpty() && exportPassphrase != exportPassphraseConfirm
                     AlertDialog(
-                        onDismissRequest = { isShowingExportDialog = false },
+                        onDismissRequest = {
+                            exportPassphrase = ""
+                            exportPassphraseConfirm = ""
+                            isShowingExportDialog = false
+                        },
                         title = {
                             Text(text = stringResource(R.string.settings_export_dialog_title))
                         },
                         text = {
-                            Text(stringResource(R.string.settings_export_dialog_text))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.settings_export_dialog_text))
+                                OutlinedTextField(
+                                    value = exportPassphrase,
+                                    onValueChange = { exportPassphrase = it },
+                                    label = { Text(stringResource(R.string.settings_export_passphrase_label)) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (exportPassphrase.isNotEmpty()) {
+                                    OutlinedTextField(
+                                        value = exportPassphraseConfirm,
+                                        onValueChange = { exportPassphraseConfirm = it },
+                                        label = { Text(stringResource(R.string.settings_export_passphrase_confirm_label)) },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        isError = passphraseMismatch,
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (passphraseMismatch) {
+                                    Text(
+                                        text = stringResource(R.string.settings_export_passphrase_mismatch),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                } else if (exportPassphrase.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.settings_export_plaintext_warning),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         },
                         confirmButton = {
                             TextButton(
+                                enabled = !passphraseMismatch,
                                 onClick = {
+                                    pendingExportPassphrase = exportPassphrase.takeIf { it.isNotEmpty() }
+                                    exportPassphrase = ""
+                                    exportPassphraseConfirm = ""
                                     isShowingExportDialog = false
                                     try {
                                         launcherExport.launch(
@@ -417,6 +475,7 @@ fun SettingsScreen(
                                             }.json"
                                         )
                                     } catch (_: ActivityNotFoundException) {
+                                        pendingExportPassphrase = null
                                         showSnackbarMessage(R.string.settings_no_file_picker)
                                     }
                                 }
@@ -426,7 +485,66 @@ fun SettingsScreen(
                         },
                         dismissButton = {
                             TextButton(
-                                onClick = { isShowingExportDialog = false }
+                                onClick = {
+                                    exportPassphrase = ""
+                                    exportPassphraseConfirm = ""
+                                    isShowingExportDialog = false
+                                }
+                            ) {
+                                Text(stringResource(R.string.settings_cancel))
+                            }
+                        }
+                    )
+                }
+                if (importPassphrasePrompt != null) {
+                    var decryptPassphrase by remember(importPassphrasePrompt) { mutableStateOf("") }
+                    AlertDialog(
+                        onDismissRequest = {
+                            decryptPassphrase = ""
+                            onDismissImportPassphrasePrompt()
+                        },
+                        title = {
+                            Text(text = stringResource(R.string.settings_import_passphrase_title))
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.settings_import_passphrase_desc))
+                                OutlinedTextField(
+                                    value = decryptPassphrase,
+                                    onValueChange = { decryptPassphrase = it },
+                                    label = { Text(stringResource(R.string.settings_import_passphrase_label)) },
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    isError = importPassphrasePrompt.isWrongPassphrase,
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (importPassphrasePrompt.isWrongPassphrase) {
+                                    Text(
+                                        text = stringResource(R.string.settings_import_passphrase_wrong),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = decryptPassphrase.isNotEmpty(),
+                                onClick = {
+                                    val candidate = decryptPassphrase
+                                    decryptPassphrase = ""
+                                    onSubmitImportPassphrase(candidate)
+                                }
+                            ) {
+                                Text(stringResource(R.string.settings_import_passphrase_unlock))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(
+                                onClick = {
+                                    decryptPassphrase = ""
+                                    onDismissImportPassphrasePrompt()
+                                }
                             ) {
                                 Text(stringResource(R.string.settings_cancel))
                             }

@@ -36,6 +36,7 @@ import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.tabs.stats.tolerance.SubstanceToleranceCustomization
 import com.isaakhanimann.journal.ui.tabs.stats.tolerance.ToleranceCustomizationStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -57,6 +58,11 @@ import javax.inject.Inject
 data class SettingsSnackbarEvent(
     @StringRes val messageRes: Int,
     val duration: SnackbarDuration = SnackbarDuration.Short
+)
+
+data class ImportPassphrasePromptState(
+    val encryptedEnvelopeText: String,
+    val isWrongPassphrase: Boolean = false
 )
 
 @HiltViewModel
@@ -135,11 +141,47 @@ class SettingsViewModel @Inject constructor(
 
     private val dataOperationMutex = Mutex()
 
+    private val _importPassphrasePrompt = MutableStateFlow<ImportPassphrasePromptState?>(null)
+    val importPassphrasePromptFlow = _importPassphrasePrompt.asStateFlow()
+
     private suspend fun emitSnackbar(
         @StringRes messageRes: Int,
         duration: SnackbarDuration = SnackbarDuration.Short
     ) {
         _snackbarEvents.send(SettingsSnackbarEvent(messageRes = messageRes, duration = duration))
+    }
+
+    fun dismissImportPassphrasePrompt() {
+        _importPassphrasePrompt.value = null
+    }
+
+    fun submitImportPassphrase(passphrase: String) {
+        val pending = _importPassphrasePrompt.value ?: return
+        viewModelScope.launch {
+            dataOperationMutex.withLock {
+                val decryptedText = try {
+                    withContext(Dispatchers.Default) {
+                        JournalBackupCrypto.decrypt(
+                            envelopeJson = pending.encryptedEnvelopeText,
+                            passphrase = passphrase.toCharArray()
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: InvalidBackupPassphraseException) {
+                    _importPassphrasePrompt.value = pending.copy(isWrongPassphrase = true)
+                    return@withLock
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error when decrypting backup container", e)
+                    _importPassphrasePrompt.value = null
+                    emitSnackbar(R.string.settings_decoding_file_failed)
+                    return@withLock
+                }
+
+                _importPassphrasePrompt.value = null
+                importDecodedJsonTextLocked(decryptedText.removePrefix("\uFEFF"))
+            }
+        }
     }
 
     fun importFile(uri: Uri) {
@@ -149,6 +191,8 @@ class SettingsViewModel @Inject constructor(
                     withContext(Dispatchers.IO) {
                         fileSystemConnection.getTextFromUri(uri)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: SecurityException) {
                     Log.w(TAG, "Failed to read import URI: $uri", e)
                     emitSnackbar(R.string.settings_import_permission_denied)
@@ -173,73 +217,92 @@ class SettingsViewModel @Inject constructor(
                     return@withLock
                 }
 
-                val journalExport = try {
-                    withContext(Dispatchers.Default) {
-                        val json = Json {
-                            ignoreUnknownKeys = true
-                            coerceInputValues = true
-                        }
-                        json.decodeFromString<JournalExport>(text)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error when decoding backup JSON", e)
-                    emitSnackbar(R.string.settings_decoding_file_failed)
-                    return@withLock
-                }
-
-                if (!journalExport.isReadableByCurrentVersion()) {
-                    Log.w(
-                        TAG,
-                        "Unsupported backup minReaderVersion=${journalExport.minReaderVersion} " +
-                            "(maxSupported=${JournalExport.MAX_SUPPORTED_READER_VERSION})"
+                if (JournalBackupCrypto.isEncryptedBackupEnvelope(text)) {
+                    _importPassphrasePrompt.value = ImportPassphrasePromptState(
+                        encryptedEnvelopeText = text,
+                        isWrongPassphrase = false
                     )
-                    emitSnackbar(R.string.settings_decoding_file_failed)
                     return@withLock
                 }
 
-                if (journalExport.isEmpty()) {
-                    emitSnackbar(R.string.settings_import_empty_backup)
-                    return@withLock
-                }
-
-                try {
-                    withContext(Dispatchers.IO) {
-                        routineSchedulerManager.runWithSyncLock(
-                            cancelAlarmsFirst = true,
-                            reconcileAfter = true
-                        ) {
-                            backupCoordinator.replaceEverythingV2(journalExport)
-                            val customizations = journalExport.toleranceCustomizations
-                                .filter { it.substanceName.isNotBlank() }
-                                .map { exportItem ->
-                                    SubstanceToleranceCustomization(
-                                        substanceName = exportItem.substanceName,
-                                        customFullDays = exportItem.customFullDays?.takeIf { it.isFinite() && it >= 0.0 },
-                                        customZeroDays = exportItem.customZeroDays?.takeIf { it.isFinite() && it >= 0.0 },
-                                        manualResetInstant = exportItem.manualResetInstant
-                                    )
-                                }
-                            if (!toleranceCustomizationStore.replaceAllCustomizations(customizations)) {
-                                throw IOException("Failed to restore tolerance customizations")
-                            }
-                            val pkCustomizations = journalExport.pkCustomizations
-                                .filter { it.substanceName.isNotBlank() }
-                                .map { it.toDomain() }
-                            if (!pkCustomizationStore.replaceAllCustomizations(pkCustomizations)) {
-                                throw IOException("Failed to restore PK customizations")
-                            }
-                        }
-                    }
-                    emitSnackbar(R.string.settings_import_successful)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error when importing backup JSON", e)
-                    emitSnackbar(R.string.settings_import_failed)
-                }
+                importDecodedJsonTextLocked(text)
             }
         }
     }
 
-    fun exportFile(uri: Uri) {
+    private suspend fun importDecodedJsonTextLocked(text: String) {
+        if (text.isBlank()) {
+            emitSnackbar(R.string.settings_import_empty_backup)
+            return
+        }
+
+        val journalExport = try {
+            withContext(Dispatchers.Default) {
+                val json = Json {
+                    ignoreUnknownKeys = true
+                    coerceInputValues = true
+                }
+                json.decodeFromString<JournalExport>(text)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error when decoding backup JSON", e)
+            emitSnackbar(R.string.settings_decoding_file_failed)
+            return
+        }
+
+        try {
+            journalExport.assertCompatibleImport()
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Incompatible backup version: ${e.message}")
+            emitSnackbar(R.string.settings_decoding_file_failed)
+            return
+        }
+
+        if (journalExport.isEmpty()) {
+            emitSnackbar(R.string.settings_import_empty_backup)
+            return
+        }
+
+        try {
+            withContext(Dispatchers.IO) {
+                routineSchedulerManager.runWithSyncLock(
+                    cancelAlarmsFirst = true,
+                    reconcileAfter = true
+                ) {
+                    backupCoordinator.replaceEverythingV2(journalExport)
+                    val customizations = journalExport.toleranceCustomizations
+                        .filter { it.substanceName.isNotBlank() }
+                        .map { exportItem ->
+                            SubstanceToleranceCustomization(
+                                substanceName = exportItem.substanceName,
+                                customFullDays = exportItem.customFullDays?.takeIf { it.isFinite() && it >= 0.0 },
+                                customZeroDays = exportItem.customZeroDays?.takeIf { it.isFinite() && it >= 0.0 },
+                                manualResetInstant = exportItem.manualResetInstant
+                            )
+                        }
+                    if (!toleranceCustomizationStore.replaceAllCustomizations(customizations)) {
+                        throw IOException("Failed to restore tolerance customizations")
+                    }
+                    val pkCustomizations = journalExport.pkCustomizations
+                        .filter { it.substanceName.isNotBlank() }
+                        .map { it.toDomain() }
+                    if (!pkCustomizationStore.replaceAllCustomizations(pkCustomizations)) {
+                        throw IOException("Failed to restore PK customizations")
+                    }
+                }
+            }
+            emitSnackbar(R.string.settings_import_successful)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error when importing backup JSON", e)
+            emitSnackbar(R.string.settings_import_failed)
+        }
+    }
+
+    fun exportFile(uri: Uri, passphrase: String? = null) {
         viewModelScope.launch {
             dataOperationMutex.withLock {
                 try {
@@ -264,13 +327,23 @@ class SettingsViewModel @Inject constructor(
                             )
                         }
                     }
-                    val jsonText = withContext(Dispatchers.Default) {
-                        Json.encodeToString(journalExport)
+                    val outputText = withContext(Dispatchers.Default) {
+                        val jsonText = Json.encodeToString(journalExport)
+                        if (!passphrase.isNullOrEmpty()) {
+                            JournalBackupCrypto.encrypt(
+                                plaintextUtf8 = jsonText,
+                                passphrase = passphrase.toCharArray()
+                            )
+                        } else {
+                            jsonText
+                        }
                     }
                     withContext(Dispatchers.IO) {
-                        fileSystemConnection.saveTextInUri(uri, text = jsonText)
+                        fileSystemConnection.saveTextInUri(uri, text = outputText)
                     }
                     emitSnackbar(R.string.settings_export_successful)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error when exporting backup JSON", e)
                     emitSnackbar(R.string.settings_export_failed)
@@ -298,6 +371,8 @@ class SettingsViewModel @Inject constructor(
                         }
                     }
                     emitSnackbar(R.string.settings_deleted_everything_snackbar)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Error when deleting everything", e)
                     emitSnackbar(R.string.settings_delete_everything_failed)

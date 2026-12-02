@@ -104,6 +104,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE `MedicationSchedule` SET `customUnitId` = NULL WHERE `customUnitId` IS NOT NULL AND `customUnitId` NOT IN (SELECT `id` FROM `CustomUnit`)"
                 )
+                db.execSQL("DROP TABLE IF EXISTS `MedicationSchedule_new`")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `MedicationSchedule_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `substanceName` TEXT NOT NULL, `administrationRoute` TEXT NOT NULL, `customUnitId` INTEGER, `consumerName` TEXT, `isEnabled` INTEGER NOT NULL, `notifyOnTrigger` INTEGER NOT NULL, `recurrenceType` TEXT NOT NULL, `daysOfWeekMask` INTEGER NOT NULL, `intervalDays` INTEGER NOT NULL, `intervalMinutes` INTEGER NOT NULL, `cycleOnDays` INTEGER NOT NULL, `cycleOffDays` INTEGER NOT NULL, `timeSlotsJson` TEXT NOT NULL, `anchorEpochMillis` INTEGER NOT NULL, `startEpochDay` INTEGER, `endEpochDay` INTEGER, `maxOccurrences` INTEGER, `customHalfLifeHours` REAL, `note` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, FOREIGN KEY(`customUnitId`) REFERENCES `CustomUnit`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )"
                 )
@@ -125,6 +126,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE `Ingestion` SET `routineScheduleId` = NULL WHERE `routineScheduleId` IS NOT NULL AND `routineScheduleId` NOT IN (SELECT `id` FROM `MedicationSchedule`)"
                 )
+                db.execSQL("DROP TABLE IF EXISTS `Ingestion_new`")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `Ingestion_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `substanceName` TEXT NOT NULL, `time` INTEGER NOT NULL, `endTime` INTEGER, `creationDate` INTEGER, `administrationRoute` TEXT NOT NULL, `dose` REAL, `isDoseAnEstimate` INTEGER NOT NULL, `estimatedDoseStandardDeviation` REAL, `units` TEXT, `experienceId` INTEGER NOT NULL, `notes` TEXT, `stomachFullness` TEXT, `consumerName` TEXT, `customUnitId` INTEGER, `isConfirmed` INTEGER NOT NULL DEFAULT 1, `routineScheduleId` INTEGER, `scheduledEpochMillis` INTEGER, FOREIGN KEY(`experienceId`) REFERENCES `Experience`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`customUnitId`) REFERENCES `CustomUnit`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL , FOREIGN KEY(`routineScheduleId`) REFERENCES `MedicationSchedule`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )"
                 )
@@ -152,6 +154,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "DELETE FROM `ShulginRating` WHERE `experienceId` NOT IN (SELECT `id` FROM `Experience`)"
                 )
+                db.execSQL("DROP TABLE IF EXISTS `ShulginRating_new`")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `ShulginRating_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `time` INTEGER, `creationDate` INTEGER, `option` TEXT NOT NULL, `experienceId` INTEGER NOT NULL, FOREIGN KEY(`experienceId`) REFERENCES `Experience`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
                 )
@@ -167,6 +170,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "DELETE FROM `TimedNote` WHERE `experienceId` NOT IN (SELECT `id` FROM `Experience`)"
                 )
+                db.execSQL("DROP TABLE IF EXISTS `TimedNote_new`")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `TimedNote_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `creationDate` INTEGER NOT NULL, `time` INTEGER NOT NULL, `note` TEXT NOT NULL, `color` TEXT NOT NULL, `experienceId` INTEGER NOT NULL, `isPartOfTimeline` INTEGER NOT NULL, FOREIGN KEY(`experienceId`) REFERENCES `Experience`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )"
                 )
@@ -185,6 +189,7 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE `RoutineOccurrence` SET `ingestionId` = NULL WHERE `ingestionId` IS NOT NULL AND `ingestionId` NOT IN (SELECT `id` FROM `Ingestion`)"
                 )
+                db.execSQL("DROP TABLE IF EXISTS `RoutineOccurrence_new`")
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `RoutineOccurrence_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `scheduleId` INTEGER NOT NULL, `slotId` TEXT NOT NULL, `scheduledEpochMillis` INTEGER NOT NULL, `status` TEXT NOT NULL, `ingestionId` INTEGER, `handledAt` INTEGER NOT NULL, FOREIGN KEY(`scheduleId`) REFERENCES `MedicationSchedule`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`ingestionId`) REFERENCES `Ingestion`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )"
                 )
@@ -204,17 +209,17 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `halfLifeHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `tMaxHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `washoutHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `bioavailabilityFraction` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `pkRole` TEXT")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `commonDose` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `activeMetaboliteName` TEXT")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `activeMetaboliteHalfLifeHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `onsetHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `peakHours` REAL")
-                db.execSQL("ALTER TABLE `CustomSubstance` ADD COLUMN `totalDurationHours` REAL")
+                addColumnIfMissing(db, "CustomSubstance", "halfLifeHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "tMaxHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "washoutHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "bioavailabilityFraction", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "pkRole", "TEXT")
+                addColumnIfMissing(db, "CustomSubstance", "commonDose", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "activeMetaboliteName", "TEXT")
+                addColumnIfMissing(db, "CustomSubstance", "activeMetaboliteHalfLifeHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "onsetHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "peakHours", "REAL")
+                addColumnIfMissing(db, "CustomSubstance", "totalDurationHours", "REAL")
             }
         }
 
@@ -440,40 +445,88 @@ abstract class AppDatabase : RoomDatabase() {
                         "ON `AnonymousContributionOutbox` (`status`, `updatedAt`)"
                 )
 
-                // 2. 3 张旧表纯追加列（无表重建、无跨表 SQL 外键）
-                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT 'self'")
-                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `formulationId` TEXT")
-                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `variantId` TEXT")
-                db.execSQL("ALTER TABLE `Ingestion` ADD COLUMN `snapshotJson` TEXT")
+                // 2. 3 张旧表幂等纯追加列（无表重建、无跨表 SQL 外键）
+                addColumnIfMissing(db, "Ingestion", "profileId", "TEXT NOT NULL DEFAULT 'self'")
+                addColumnIfMissing(db, "Ingestion", "formulationId", "TEXT")
+                addColumnIfMissing(db, "Ingestion", "variantId", "TEXT")
+                addColumnIfMissing(db, "Ingestion", "snapshotJson", "TEXT")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_Ingestion_profileId_time` ON `Ingestion` (`profileId`, `time`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_Ingestion_formulationId_time` ON `Ingestion` (`formulationId`, `time`)")
 
-                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT 'self'")
-                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `formulationId` TEXT")
-                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `variantId` TEXT")
-                db.execSQL("ALTER TABLE `MedicationSchedule` ADD COLUMN `timeAnchorMode` TEXT NOT NULL DEFAULT 'LOCAL_WALL_CLOCK'")
+                addColumnIfMissing(db, "MedicationSchedule", "profileId", "TEXT NOT NULL DEFAULT 'self'")
+                addColumnIfMissing(db, "MedicationSchedule", "formulationId", "TEXT")
+                addColumnIfMissing(db, "MedicationSchedule", "variantId", "TEXT")
+                addColumnIfMissing(db, "MedicationSchedule", "timeAnchorMode", "TEXT NOT NULL DEFAULT 'LOCAL_WALL_CLOCK'")
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_MedicationSchedule_profileId_isEnabled` " +
                         "ON `MedicationSchedule` (`profileId`, `isEnabled`)"
                 )
 
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `memoryState` TEXT NOT NULL DEFAULT 'DUE'")
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `snoozeUntil` INTEGER")
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `alarmDeliveredAt` INTEGER")
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `graceWindowEnd` INTEGER")
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `reminderMuted` INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("ALTER TABLE `RoutineOccurrence` ADD COLUMN `stateVersion` INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "RoutineOccurrence", "memoryState", "TEXT NOT NULL DEFAULT 'DUE'")
+                addColumnIfMissing(db, "RoutineOccurrence", "snoozeUntil", "INTEGER")
+                addColumnIfMissing(db, "RoutineOccurrence", "alarmDeliveredAt", "INTEGER")
+                addColumnIfMissing(db, "RoutineOccurrence", "graceWindowEnd", "INTEGER")
+                addColumnIfMissing(db, "RoutineOccurrence", "reminderMuted", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "RoutineOccurrence", "stateVersion", "INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_RoutineOccurrence_memoryState` ON `RoutineOccurrence` (`memoryState`)")
 
-                // 3. 幂等回填旧 RoutineOccurrence.status -> memoryState
+                // 3. 幂等回填旧 RoutineOccurrence.status -> memoryState（保留未知状态不被盲目覆写）
                 db.execSQL(
                     "UPDATE `RoutineOccurrence` " +
                         "SET `memoryState` = CASE `status` " +
                         "WHEN 'CONFIRMED' THEN 'TAKEN_CONFIRMED' " +
                         "WHEN 'SKIPPED' THEN 'SKIPPED' " +
-                        "ELSE 'DUE' END " +
+                        "WHEN 'RECORDED_UNCONFIRMED' THEN 'DUE' " +
+                        "ELSE `memoryState` END " +
                         "WHERE `memoryState` = 'DUE'"
                 )
+
+                // 4. 逻辑外键收敛：确保空或悬空 profileId 统一归属默认档案 'self'
+                db.execSQL(
+                    "UPDATE `Ingestion` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+                db.execSQL(
+                    "UPDATE `MedicationSchedule` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+                db.execSQL(
+                    "UPDATE `InventoryBatch` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+                db.execSQL(
+                    "UPDATE `InventoryTransaction` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+                db.execSQL(
+                    "UPDATE `InventoryReplenishmentPolicy` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+                db.execSQL(
+                    "UPDATE `MemoryStateTransition` SET `profileId` = 'self' " +
+                        "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+            }
+        }
+
+        private fun addColumnIfMissing(
+            db: SupportSQLiteDatabase,
+            tableName: String,
+            columnName: String,
+            columnDefinition: String
+        ) {
+            val exists = db.query("PRAGMA table_info(`$tableName`)").use { cursor ->
+                var found = false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(1).equals(columnName, ignoreCase = true)) {
+                        found = true
+                        break
+                    }
+                }
+                found
+            }
+            if (!exists) {
+                db.execSQL("ALTER TABLE `$tableName` ADD COLUMN `$columnName` $columnDefinition")
             }
         }
     }

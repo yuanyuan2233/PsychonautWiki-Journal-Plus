@@ -7,4 +7,20 @@
     <string name="rescue_retry_btn">Retry Opening Database</string>
     <string name="import_skip_report_title">Backup Import Compatibility Report</string>
     <string name="import_skip_report_ok">Got it</string>
+    <string name="settings_export_passphrase_label">Backup passphrase (optional, leave blank for plaintext)</string>
+    <string name="settings_export_passphrase_confirm_label">Confirm passphrase</string>
+    <string name="settings_export_passphrase_mismatch">Passphrases do not match</string>
+    <string name="settings_export_plaintext_warning">No passphrase set: the exported JSON will contain unencrypted medical and location records.</string>
+    <string name="settings_import_passphrase_title">Unlock Encrypted Backup</string>
+    <string name="settings_import_passphrase_desc">This backup file is encrypted with AES-256-GCM. Enter its passphrase to decrypt and import.</string>
+    <string name="settings_import_passphrase_label">Passphrase</string>
+    <string name="settings_import_passphrase_wrong">Incorrect passphrase or corrupted backup file.</string>
+    <string name="settings_import_passphrase_unlock">Decrypt &amp; Import</string>
+    <string name="rescue_export_bak_success">Raw database snapshot exported (%1$d KB).</string>
+    <string name="rescue_export_zip_success">Database snapshot with WAL journal exported (%1$d KB).</string>
+    <string name="rescue_export_bak_failed">Failed to export database snapshot. Please check storage space or destination permissions.</string>
+    <string name="rescue_salvage_json_success">Salvaged %1$d records via read-only mode.</string>
+    <string name="rescue_salvage_json_partial">Salvaged %1$d records (%2$d tables reported errors).</string>
+    <string name="rescue_salvage_json_failed">Failed to salvage records to JSON. The database header may be damaged.</string>
+    <string name="rescue_open_failed_safe_reason">Local database failed integrity or migration checks. Please export a backup before retrying.</string>
 </resources>
