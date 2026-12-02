@@ -6,8 +6,23 @@
     <string name="settings_datapack_manage_title">Data Packs &amp; Local Import</string>
     <string name="settings_datapack_outbox_title">Local Draft Outbox</string>
     <string name="settings_strict_offline_title">Strict Offline Mode</string>
+    <string name="settings_strict_offline_desc">Hard-blocks all remote pack requests. Built-in packs and local SAF import remain fully available.</string>
+    <string name="settings_discreet_notification_title">Discreet Lock-Screen Reminders</string>
+    <string name="settings_discreet_notification_desc">Hide medication names and dosages in system notifications for privacy.</string>
     <string name="settings_region_profile_title">Region Preset</string>
+    <string name="settings_region_profile_desc">Adapts medicine box labels (Approval No. vs NDC/DIN) and default units without splitting your data.</string>
     <string name="settings_region_profile_auto">Follow System</string>
     <string name="settings_region_profile_cn">Mainland China (CN)</string>
     <string name="settings_region_profile_global">International (Global)</string>
+    <string name="settings_datapack_import_title">Import Local Data Pack (SAF)</string>
+    <string name="settings_datapack_import_desc">Import signed or local .db / .db.gz clinical pharmacology or extension packs directly on device.</string>
+    <string name="settings_datapack_import_action">Select Local Pack File</string>
+    <string name="settings_datapack_installed_header">Active Read-Only Data Packs</string>
+    <string name="settings_datapack_tag_builtin">Built-in</string>
+    <string name="settings_datapack_tag_imported">Imported</string>
+    <string name="settings_datapack_remove_action">Remove Pack</string>
+    <string name="settings_outbox_privacy_note">Drafts stored here are physically isolated from your personal logs and backups, and are never uploaded automatically.</string>
+    <string name="settings_outbox_export_json">Export JSON</string>
+    <string name="settings_outbox_clear_all">Clear All</string>
+    <string name="settings_outbox_empty">No local anonymous drafts yet.</string>
 </resources>

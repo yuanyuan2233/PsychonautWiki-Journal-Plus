@@ -6,8 +6,23 @@
     <string name="settings_datapack_manage_title">数据包管理与本地导入</string>
     <string name="settings_datapack_outbox_title">本地脱敏草稿箱</string>
     <string name="settings_strict_offline_title">纯离线模式</string>
+    <string name="settings_strict_offline_desc">开启后硬阻断所有远端数据包网络请求；内置药理包与本地导入始终可用。</string>
+    <string name="settings_discreet_notification_title">锁屏隐身提醒</string>
+    <string name="settings_discreet_notification_desc">开启后系统提醒通知将隐藏具体药名与剂量，仅显示中立日程提示。</string>
     <string name="settings_region_profile_title">区域习惯预设</string>
+    <string name="settings_region_profile_desc">与界面语言解耦，按需切换国内（国药准字/片）或国际（NDC/DIN/tablets）入库习惯。</string>
     <string name="settings_region_profile_auto">跟随系统地区</string>
     <string name="settings_region_profile_cn">中国大陆（CN）</string>
     <string name="settings_region_profile_global">国际通用（Global）</string>
+    <string name="settings_datapack_import_title">本地导入分片包（SAF）</string>
+    <string name="settings_datapack_import_desc">支持直接从本机文件管理器导入 .db 或 .db.gz 只读药理/扩展分片包并校验激活。</string>
+    <string name="settings_datapack_import_action">选择本地数据包文件</string>
+    <string name="settings_datapack_installed_header">当前已激活的只读数据包</string>
+    <string name="settings_datapack_tag_builtin">内置兜底</string>
+    <string name="settings_datapack_tag_imported">本地导入</string>
+    <string name="settings_datapack_remove_action">移除数据包</string>
+    <string name="settings_outbox_privacy_note">本草稿箱与个人用药记录及个人备份物理隔离，严禁包含任何账号或个人服药数据，且不会在后台自动上传。</string>
+    <string name="settings_outbox_export_json">导出脱敏 JSON</string>
+    <string name="settings_outbox_clear_all">全部清空</string>
+    <string name="settings_outbox_empty">当前暂无本地脱敏草稿。</string>
 </resources>
