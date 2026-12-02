@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rescue_title">数据库故障救援模式</string>
-    <string name="rescue_desc">本地数据库暂时无法安全打开，你可以导出原始快照文件进行备份自救，或尝试重新打开。</string>
+    <string name="rescue_desc">本地数据库暂时无法安全打开，你可以导出原始快照文件或通过只读模式抢救核心记录为 JSON，再尝试重新打开。</string>
+    <string name="rescue_export_bak_btn">导出原始数据库快照（.bak）</string>
+    <string name="rescue_salvage_json_btn">只读抢救导出核心记录（JSON）</string>
     <string name="rescue_retry_btn">重试打开数据库</string>
     <string name="import_skip_report_title">备份导入兼容与跳过报告</string>
     <string name="import_skip_report_ok">知道了</string>

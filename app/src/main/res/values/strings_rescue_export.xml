@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rescue_title">Database Rescue Mode</string>
-    <string name="rescue_desc">The local database could not be opened safely. You can export a raw backup snapshot or retry opening.</string>
-    <string name="rescue_retry_btn">Retry Open Database</string>
-    <string name="import_skip_report_title">Import Compatibility Summary</string>
-    <string name="import_skip_report_ok">Understood</string>
+    <string name="rescue_desc">The local database could not be opened safely. You can export the raw snapshot file or salvage core tables as JSON before retrying.</string>
+    <string name="rescue_export_bak_btn">Export Raw Database Snapshot (.bak)</string>
+    <string name="rescue_salvage_json_btn">Salvage Core Records to JSON</string>
+    <string name="rescue_retry_btn">Retry Opening Database</string>
+    <string name="import_skip_report_title">Backup Import Compatibility Report</string>
+    <string name="import_skip_report_ok">Got it</string>
 </resources>
