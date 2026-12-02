@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Stage 0 frozen keys -->
     <string name="medicine_box_title">Medicine Box</string>
     <string name="medicine_box_inbound_title">Add Medication Box</string>
     <string name="medicine_box_batch_detail_title">Batch Details</string>
@@ -7,4 +8,173 @@
     <string name="medicine_box_action_add">Add Box</string>
     <string name="medicine_box_action_finder">Pharmacies</string>
     <string name="medicine_box_placeholder_hint">Inventory groups, OCR box capture, barcode scan, and refill tracking will be mounted here.</string>
+
+    <!-- Main list & navigation -->
+    <string name="medicine_box_action_back">Back</string>
+    <string name="medicine_box_action_search">Search medicine box</string>
+    <string name="medicine_box_action_clear">Clear</string>
+    <string name="medicine_box_search_placeholder">Search medication, lot, manufacturer…</string>
+    <string name="medicine_box_fab_scan_box">Scan Box</string>
+    <string name="medicine_box_filter_all">All %1$d</string>
+    <string name="medicine_box_filter_needs_refill">Needs Refill %1$d</string>
+    <string name="medicine_box_filter_expiring">Expiring / Expired %1$d</string>
+    <string name="medicine_box_compound_badge">Compound</string>
+    <string name="medicine_box_known_mass_prefix">Known %1$s</string>
+    <string name="medicine_box_qty_with_mass">%1$s %2$s · %3$s</string>
+    <string name="medicine_box_qty_only">%1$s %2$s</string>
+    <string name="medicine_box_batch_count">%1$d boxes</string>
+    <string name="medicine_box_days_left_approx">~%1$d d left</string>
+    <string name="medicine_box_nearest_expiry">Earliest exp %1$s</string>
+    <string name="medicine_box_expiry_unknown">No expiry date</string>
+    <string name="medicine_box_empty_title">Your medicine box is empty</string>
+    <string name="medicine_box_empty_subtitle">Photograph a medication box or scan its barcode to track stock, release forms, and expiry dates.</string>
+    <string name="medicine_box_empty_filter">No medications match the current filter.</string>
+    <string name="medicine_box_status_empty">Empty</string>
+    <string name="medicine_box_status_low_urgent">Urgent Refill</string>
+    <string name="medicine_box_status_low_soon">Refill Soon</string>
+    <string name="medicine_box_status_ok">In Stock</string>
+    <string name="medicine_box_status_snoozed">Muted</string>
+    <string name="medicine_box_expiry_expired">Expired</string>
+    <string name="medicine_box_expiry_soon_days">Exp in %1$d d</string>
+    <string name="medicine_box_expiry_today">Expires today</string>
+
+    <!-- Level 2 Group Detail (IR / ER sections) -->
+    <string name="medicine_box_group_action_policy">Refill Policy</string>
+    <string name="medicine_box_group_action_add_box">+ Add Box</string>
+    <string name="medicine_box_group_compound_components">Active ingredients: %1$s</string>
+    <string name="medicine_box_group_mixed_units_hint">Mixed units across boxes</string>
+    <string name="medicine_box_release_ir">Immediate Release (IR)</string>
+    <string name="medicine_box_release_er">Extended Release (ER)</string>
+    <string name="medicine_box_release_cr">Controlled Release (CR)</string>
+    <string name="medicine_box_release_ec">Enteric Coated (EC)</string>
+    <string name="medicine_box_release_odt">Orally Disintegrating (ODT)</string>
+    <string name="medicine_box_release_depot">Depot Injection (DEPOT)</string>
+    <string name="medicine_box_release_other">Other Formulation</string>
+    <string name="medicine_box_batch_remaining_of_initial">%1$s / %2$s %3$s</string>
+    <string name="medicine_box_batch_lot_label">Lot %1$s</string>
+    <string name="medicine_box_batch_strength_label">%1$s %2$s / unit</string>
+
+    <!-- Inbound (OCR + Barcode + Manual) -->
+    <string name="medicine_box_inbound_mode_ocr">Box OCR</string>
+    <string name="medicine_box_inbound_mode_barcode">Barcode / GS1</string>
+    <string name="medicine_box_inbound_mode_manual">Manual</string>
+    <string name="medicine_box_ocr_capture_primary">Photograph Front</string>
+    <string name="medicine_box_ocr_capture_expiry">Capture Expiry Side</string>
+    <string name="medicine_box_ocr_pick_gallery">Gallery</string>
+    <string name="medicine_box_ocr_face_primary_hint">Aim at drug name, strength, and approval / NDC number</string>
+    <string name="medicine_box_ocr_face_expiry_hint">Expiry side mode: updates lot &amp; expiry only without overwriting drug name</string>
+    <string name="medicine_box_ocr_model_unavailable">Offline OCR pack not installed yet. You can still type details manually or scan barcodes.</string>
+    <string name="medicine_box_ocr_recognizing">Recognizing box text…</string>
+    <string name="medicine_box_ocr_no_text">No readable text found in photo. Try better lighting or enter manually.</string>
+    <string name="medicine_box_ocr_primary_done">Primary face captured</string>
+    <string name="medicine_box_ocr_expiry_done">Expiry face merged (lot &amp; expiry updated)</string>
+    <string name="medicine_box_camera_permission_needed">Camera permission is needed to photograph boxes or scan barcodes.</string>
+    <string name="medicine_box_camera_grant_permission">Grant Camera Access</string>
+    <string name="medicine_box_camera_unavailable">Camera is unavailable on this device. Use gallery or manual entry.</string>
+    <string name="medicine_box_camera_torch_toggle">Toggle Flashlight</string>
+    <string name="medicine_box_barcode_title">Auxiliary Barcode / GS1 Scanner</string>
+    <string name="medicine_box_barcode_hint">Supports GS1 DataMatrix, EAN-13, UPC-A, and CN 20-digit trace codes.</string>
+    <string name="medicine_box_barcode_paused">Code captured</string>
+    <string name="medicine_box_barcode_resume">Scan Again</string>
+    <string name="medicine_box_barcode_raw_label">Barcode / Trace Code</string>
+    <string name="medicine_box_barcode_resolve">Parse Code</string>
+    <string name="medicine_box_barcode_resolved_hint">Parsed %1$s</string>
+    <string name="medicine_box_self_learning_badge">Auto-filled from previous box history</string>
+    <string name="medicine_box_l2_candidates_title">Clinical formulation match (L2)</string>
+    <string name="medicine_box_l2_bound_hint">Linked formulation: %1$s</string>
+    <string name="medicine_box_l2_clear_selection">Use custom name</string>
+    <string name="medicine_box_field_drug_name_cn">Generic / Drug Name</string>
+    <string name="medicine_box_field_drug_name_global">Generic / Brand Name</string>
+    <string name="medicine_box_field_approval_cn">Approval / Registration No.</string>
+    <string name="medicine_box_field_ndc_global">NDC / Product Code</string>
+    <string name="medicine_box_field_origin">Origin</string>
+    <string name="medicine_box_origin_domestic">Domestic</string>
+    <string name="medicine_box_origin_imported">Imported</string>
+    <string name="medicine_box_origin_unknown">Unspecified</string>
+    <string name="medicine_box_field_quantity">Quantity</string>
+    <string name="medicine_box_field_qty_unit">Unit</string>
+    <string name="medicine_box_field_strength">Strength per Unit</string>
+    <string name="medicine_box_field_strength_unit">Strength Unit</string>
+    <string name="medicine_box_field_expiry">Expiry Date</string>
+    <string name="medicine_box_field_expiry_pick">Select Month</string>
+    <string name="medicine_box_field_lot">Lot / Batch No.</string>
+    <string name="medicine_box_field_more_section">More optional details (manufacturer, pharmacy, notes)</string>
+    <string name="medicine_box_field_manufacturer">Manufacturer</string>
+    <string name="medicine_box_field_brand_name">Brand Name</string>
+    <string name="medicine_box_field_pharmacy">Pharmacy</string>
+    <string name="medicine_box_field_note">Notes</string>
+    <string name="medicine_box_field_release_mechanism">Release Type</string>
+    <string name="medicine_box_action_save_inbound">Save to Medicine Box</string>
+    <string name="medicine_box_inbound_saving">Saving…</string>
+
+    <!-- Expiry Year-Month Picker -->
+    <string name="medicine_box_expiry_picker_title">Select Expiry Month</string>
+    <string name="medicine_box_expiry_picker_year">Year</string>
+    <string name="medicine_box_expiry_picker_exact_day">Exact day (optional, defaults to end of month)</string>
+    <string name="medicine_box_expiry_picker_preview">Expires on %1$s</string>
+    <string name="medicine_box_expiry_picker_confirm">Confirm</string>
+    <string name="medicine_box_expiry_picker_cancel">Cancel</string>
+    <string name="medicine_box_expiry_picker_clear">Clear Date</string>
+
+    <!-- Batch Detail -->
+    <string name="medicine_box_batch_not_found">This medication batch was not found.</string>
+    <string name="medicine_box_batch_archived_badge">Archived</string>
+    <string name="medicine_box_batch_current_qty">Remaining</string>
+    <string name="medicine_box_batch_initial_qty">Initial</string>
+    <string name="medicine_box_batch_total_mass">Remaining Active Mass</string>
+    <string name="medicine_box_batch_code_type">Entry Source</string>
+    <string name="medicine_box_batch_trace_code">Trace / Barcode</string>
+    <string name="medicine_box_batch_action_adjust">Adjust Quantity</string>
+    <string name="medicine_box_batch_action_discard">Discard Expired</string>
+    <string name="medicine_box_batch_adjust_title">Adjust Remaining Quantity</string>
+    <string name="medicine_box_batch_adjust_new_qty">New Remaining Quantity</string>
+    <string name="medicine_box_batch_adjust_reason">Reason (optional)</string>
+    <string name="medicine_box_batch_discard_title">Discard &amp; Archive Box?</string>
+    <string name="medicine_box_batch_discard_message">Remaining stock will be zeroed and this batch will be archived in the immutable ledger.</string>
+    <string name="medicine_box_batch_ledger_title">Immutable Stock Ledger</string>
+    <string name="medicine_box_batch_ledger_empty">No stock transactions recorded yet.</string>
+    <string name="medicine_box_batch_ledger_balance">Balance %1$s</string>
+    <string name="medicine_box_tx_purchase">Inbound</string>
+    <string name="medicine_box_tx_consume">Consumed</string>
+    <string name="medicine_box_tx_adjust">Adjusted</string>
+    <string name="medicine_box_tx_discard">Discarded</string>
+    <string name="medicine_box_tx_revert">Reverted</string>
+
+    <!-- Refill Policy -->
+    <string name="medicine_box_policy_preview_title">Live Refill Preview</string>
+    <string name="medicine_box_policy_preview_ratio">Remaining %1$s / %2$s %3$s (%4$d%%)</string>
+    <string name="medicine_box_policy_select_group">Target Medication Group</string>
+    <string name="medicine_box_policy_baseline_title">Percentage Baseline</string>
+    <string name="medicine_box_policy_baseline_active">Active Boxes Initial Total</string>
+    <string name="medicine_box_policy_baseline_target">Custom Target Stock</string>
+    <string name="medicine_box_policy_target_qty">Target Stock Quantity</string>
+    <string name="medicine_box_policy_low_percent">Low Stock Threshold (%)</string>
+    <string name="medicine_box_policy_low_days">Refill Lead Time (days)</string>
+    <string name="medicine_box_policy_lookback_days">Consumption Lookback Window (days)</string>
+    <string name="medicine_box_policy_low_abs_qty">Absolute Low Quantity (optional)</string>
+    <string name="medicine_box_policy_expiry_warn_days">Expiry Warning Ahead (days)</string>
+    <string name="medicine_box_policy_notify_enabled">Enable Refill Reminders</string>
+    <string name="medicine_box_policy_mute_title">Temporary Mute</string>
+    <string name="medicine_box_policy_mute_none">Active</string>
+    <string name="medicine_box_policy_mute_3d">Mute 3d</string>
+    <string name="medicine_box_policy_mute_7d">Mute 7d</string>
+    <string name="medicine_box_policy_mute_14d">Mute 14d</string>
+    <string name="medicine_box_policy_muted_until">Muted until %1$s</string>
+    <string name="medicine_box_policy_save">Save Policy</string>
+
+    <!-- Validation errors -->
+    <string name="medicine_box_err_empty_drug_name">Please enter a drug name or select a formulation.</string>
+    <string name="medicine_box_err_invalid_qty">Please enter a valid quantity greater than 0.</string>
+    <string name="medicine_box_err_empty_unit">Please enter a quantity unit.</string>
+    <string name="medicine_box_err_invalid_strength">Strength per unit must be greater than 0.</string>
+    <string name="medicine_box_err_empty_strength_unit">Please specify the strength unit (e.g. mg).</string>
+    <string name="medicine_box_err_invalid_expiry">Invalid expiry date format.</string>
+    <string name="medicine_box_err_invalid_adjust_qty">Please enter a quantity of 0 or greater.</string>
+    <string name="medicine_box_err_policy_target_key">Please select a medication group first.</string>
+    <string name="medicine_box_err_policy_target_qty">Custom target stock must be greater than 0.</string>
+    <string name="medicine_box_err_policy_low_percent">Low stock percentage must be between 0 and 100.</string>
+    <string name="medicine_box_err_policy_low_days">Lead time must be between 0 and 365 days.</string>
+    <string name="medicine_box_err_policy_lookback_days">Lookback window must be between 1 and 365 days.</string>
+    <string name="medicine_box_err_policy_low_abs_qty">Absolute low quantity must be 0 or greater.</string>
+    <string name="medicine_box_err_policy_expiry_warn">Expiry warning must be between 0 and 365 days.</string>
 </resources>

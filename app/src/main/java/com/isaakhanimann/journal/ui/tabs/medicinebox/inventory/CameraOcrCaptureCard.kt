@@ -1,0 +1,423 @@
+package com.isaakhanimann.journal.ui.tabs.medicinebox.inventory
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.FlashlightOff
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.ocr.DrugBoxFaceRole
+import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+
+/**
+ * 16:10 拍药盒离线 OCR 取景卡片：
+ * - 支持拍摄「主信息面 (PRIMARY_INFO_FACE)」与「补拍效期面 (EXPIRY_LOT_FACE)」；
+ * - 支持快门实时拍照与相册选图；
+ * - 无相机硬件或未授予权限时平滑降级，不阻塞相册选图与下方表单。
+ */
+@Composable
+fun CameraOcrCaptureCard(
+    activeFaceRole: DrugBoxFaceRole,
+    isRecognizing: Boolean,
+    isOcrModelReady: Boolean,
+    statusMessage: String?,
+    onSelectFaceRole: (DrugBoxFaceRole) -> Unit,
+    onFrameCaptured: (faceRole: DrugBoxFaceRole, frame: OfflineOcrFrameInput) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val hasCameraHardware = remember(context) {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+    }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+
+    var pendingGalleryFaceRole by remember { mutableStateOf(activeFaceRole) }
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val bytes = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) {
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                onFrameCaptured(
+                    pendingGalleryFaceRole,
+                    OfflineOcrFrameInput(
+                        imageBytes = bytes,
+                        mimeType = mime,
+                        rotationDegrees = 0
+                    )
+                )
+            }
+        }
+    }
+
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var isTorchEnabled by remember { mutableStateOf(false) }
+    var cameraBindError by remember { mutableStateOf<String?>(null) }
+    val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { camera?.cameraControl?.enableTorch(false) }
+            captureExecutor.shutdown()
+        }
+    }
+
+    fun triggerShutter(role: DrugBoxFaceRole) {
+        onSelectFaceRole(role)
+        val capture = imageCapture ?: return
+        capture.takePicture(
+            captureExecutor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    val frame = extractOcrFrame(image)
+                    image.close()
+                    if (frame != null) {
+                        ContextCompat.getMainExecutor(context).execute {
+                            onFrameCaptured(role, frame)
+                        }
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    ContextCompat.getMainExecutor(context).execute {
+                        cameraBindError = exception.localizedMessage
+                    }
+                }
+            }
+        )
+    }
+
+    OutlinedCard(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!isOcrModelReady) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.medicine_box_ocr_model_unavailable),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // 16:10 相机预览取景窗
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(12.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    !hasCameraHardware -> {
+                        Text(
+                            text = stringResource(R.string.medicine_box_camera_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                    !hasCameraPermission -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.medicine_box_camera_permission_needed),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                            ) {
+                                Text(stringResource(R.string.medicine_box_camera_grant_permission))
+                            }
+                        }
+                    }
+                    else -> {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { viewCtx ->
+                                val previewView = PreviewView(viewCtx).apply {
+                                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                                }
+                                val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
+                                providerFuture.addListener(
+                                    {
+                                        runCatching {
+                                            val provider = providerFuture.get()
+                                            val preview = Preview.Builder().build().also {
+                                                it.surfaceProvider = previewView.surfaceProvider
+                                            }
+                                            val capture = ImageCapture.Builder()
+                                                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                                                .build()
+                                            provider.unbindAll()
+                                            val bound = provider.bindToLifecycle(
+                                                lifecycleOwner,
+                                                CameraSelector.DEFAULT_BACK_CAMERA,
+                                                preview,
+                                                capture
+                                            )
+                                            camera = bound
+                                            imageCapture = capture
+                                            cameraBindError = null
+                                        }.onFailure { err ->
+                                            cameraBindError = err.localizedMessage
+                                        }
+                                    },
+                                    ContextCompat.getMainExecutor(viewCtx)
+                                )
+                                previewView
+                            }
+                        )
+
+                        // 取景框提示与补光灯开关
+                        if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                            IconButton(
+                                onClick = {
+                                    val next = !isTorchEnabled
+                                    isTorchEnabled = next
+                                    camera?.cameraControl?.enableTorch(next)
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isTorchEnabled) {
+                                        Icons.Outlined.FlashlightOn
+                                    } else {
+                                        Icons.Outlined.FlashlightOff
+                                    },
+                                    contentDescription = stringResource(R.string.medicine_box_camera_torch_toggle),
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = if (activeFaceRole == DrugBoxFaceRole.PRIMARY_INFO_FACE) {
+                                    stringResource(R.string.medicine_box_ocr_face_primary_hint)
+                                } else {
+                                    stringResource(R.string.medicine_box_ocr_face_expiry_hint)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isRecognizing) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = stringResource(R.string.medicine_box_ocr_recognizing),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 操作按钮：拍摄主面 / 补拍效期面 / 相册选图
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { triggerShutter(DrugBoxFaceRole.PRIMARY_INFO_FACE) },
+                    enabled = hasCameraHardware && hasCameraPermission && imageCapture != null && !isRecognizing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CameraAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.medicine_box_ocr_capture_primary),
+                        maxLines = 1
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = { triggerShutter(DrugBoxFaceRole.EXPIRY_LOT_FACE) },
+                    enabled = hasCameraHardware && hasCameraPermission && imageCapture != null && !isRecognizing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Event,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.medicine_box_ocr_capture_expiry),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        pendingGalleryFaceRole = activeFaceRole
+                        galleryLauncher.launch("image/*")
+                    },
+                    enabled = !isRecognizing
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PhotoLibrary,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.medicine_box_ocr_pick_gallery))
+                }
+
+                val infoText = statusMessage ?: cameraBindError
+                if (!infoText.isNullOrBlank()) {
+                    Text(
+                        text = infoText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun extractOcrFrame(image: ImageProxy): OfflineOcrFrameInput? {
+    val rotation = image.imageInfo.rotationDegrees
+    if (image.format == ImageFormat.JPEG && image.planes.isNotEmpty()) {
+        val buffer = image.planes[0].buffer
+        val bytes = ByteArray(buffer.remaining())
+        buffer.get(bytes)
+        return OfflineOcrFrameInput(
+            imageBytes = bytes,
+            mimeType = "image/jpeg",
+            rotationDegrees = rotation
+        )
+    }
+    return runCatching {
+        val bitmap = image.toBitmap()
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        OfflineOcrFrameInput(
+            imageBytes = out.toByteArray(),
+            mimeType = "image/jpeg",
+            rotationDegrees = rotation
+        )
+    }.getOrNull()
+}
