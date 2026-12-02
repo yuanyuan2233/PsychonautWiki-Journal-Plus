@@ -20,6 +20,7 @@ import base64
 import gzip
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import sys
@@ -128,6 +129,131 @@ def _slugify_id(raw: str) -> str:
     return slug or "unknown"
 
 
+def _load_zh_dict() -> dict[str, Any]:
+    """加载 substances_zh_dict.json 并正确解包顶层 substances 字典。"""
+    if not ZH_DICT_PATH.is_file():
+        return {}
+    raw = json.loads(ZH_DICT_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return {}
+    nested = raw.get("substances")
+    if isinstance(nested, dict):
+        return nested
+    return raw
+
+
+def _extract_zh_candidates(zh_entry: Any) -> list[str]:
+    out: list[str] = []
+    if isinstance(zh_entry, dict):
+        for k in ("zh_name", "name_zh", "display_name"):
+            val = zh_entry.get(k)
+            if isinstance(val, str) and val.strip():
+                out.append(val.strip())
+        for alias in zh_entry.get("zh_aliases") or []:
+            if isinstance(alias, str) and alias.strip():
+                out.append(alias.strip())
+    elif isinstance(zh_entry, str) and zh_entry.strip():
+        out.append(zh_entry.strip())
+    return out
+
+
+def validate_clinical_catalog(
+    moieties: list[dict[str, Any]],
+    metabolites: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
+    rules: list[dict[str, Any]],
+) -> None:
+    """构建期强校验：确保主键前缀、无自动桥接垃圾、2 房室数学一致、CYP 键合法、DDI 类一致及 Depot 洗脱合理。"""
+    moieties_by_id = {m["moiety_id"]: m for m in moieties}
+    valid_cyp_keys = {
+        "substrates",
+        "strongInhibitors",
+        "moderateInhibitors",
+        "weakInhibitors",
+        "strongInducers",
+        "moderateInducers",
+    }
+
+    all_classes: set[str] = set()
+    for mid, m in moieties_by_id.items():
+        if not mid.startswith("moi:"):
+            raise RuntimeError(f"L1 moiety_id 必须使用 moi: 前缀，发现: {mid}")
+        cyp_obj = json.loads(m["cyp450_profile_json"])
+        bad_keys = set(cyp_obj.keys()) - valid_cyp_keys
+        if bad_keys:
+            raise RuntimeError(f"{mid} 含非法 CYP450 键: {sorted(bad_keys)}")
+        for cls in json.loads(m["pharma_class_codes_json"]):
+            all_classes.add(str(cls).strip().upper())
+
+    for met in metabolites:
+        if met["parent_moiety_id"] not in moieties_by_id:
+            raise RuntimeError(f"代谢物 {met['metabolite_id']} 的母体不存在: {met['parent_moiety_id']}")
+
+    formulations_by_id: dict[str, dict[str, Any]] = {}
+    for f in formulations:
+        fid = f["formulation_id"]
+        if fid.startswith("frm:sub_"):
+            raise RuntimeError(f"核心临床库禁止混入未精修自动桥接制剂: {fid}")
+        formulations_by_id[fid] = f
+
+        # 二房室模型微常数与宏观半衰期/清除率数学自洽校验（容差 2%）
+        if f.get("compartment_count") == 2:
+            ke = f.get("ke_hours_inv")
+            kcp = f.get("kcp_hours_inv")
+            kpc = f.get("kpc_hours_inv")
+            hl = f.get("half_life_hours")
+            if ke and kcp and kpc and hl:
+                s = ke + kcp + kpc
+                p = ke * kpc
+                disc = math.sqrt(s * s - 4.0 * p)
+                beta = 0.5 * (s - disc)
+                t_half_beta = math.log(2.0) / beta
+                if abs(t_half_beta - hl) / hl > 0.02:
+                    raise RuntimeError(
+                        f"{fid} 二房室微常数推算 t1/2_beta={t_half_beta:.2f}h 与标称 half_life_hours={hl}h 不一致"
+                    )
+            cl = f.get("clearance_l_per_h")
+            vd = f.get("vd_central_l")
+            if ke and cl and vd:
+                ke_vd = ke * vd
+                if abs(ke_vd - cl) / cl > 0.02:
+                    raise RuntimeError(
+                        f"{fid} ke*Vd={ke_vd:.3f} L/h 与标称 clearance_l_per_h={cl} L/h 不一致"
+                    )
+
+        # Depot 剂型不能被 L1 过小洗脱期覆盖
+        if f.get("release_mechanism") == "DEPOT" or f.get("pk_role") == "DEPOT_FLIP_FLOP":
+            f_hl = f.get("half_life_hours") or 0.0
+            for cid, *_ in f["components"]:
+                l1_wo = moieties_by_id[cid].get("default_washout_hours")
+                if l1_wo is not None and f_hl > 0 and l1_wo < f_hl * 3.0:
+                    raise RuntimeError(
+                        f"{cid} 含 DEPOT 剂型 {fid} (t1/2={f_hl}h)，但 L1 default_washout_hours={l1_wo}h 过小"
+                    )
+
+    for v in PRODUCT_VARIANTS:
+        fid = v["formulation_id"]
+        if fid not in formulations_by_id:
+            raise RuntimeError(f"商品变种 {v['variant_id']} 引用未知制剂: {fid}")
+        f = formulations_by_id[fid]
+        primary_strength = f["components"][0][1]
+        v_strength = v.get("strength_per_unit")
+        if primary_strength is not None and v_strength is not None:
+            if abs(float(v_strength) - float(primary_strength)) / float(primary_strength) > 0.01:
+                raise RuntimeError(
+                    f"商品 {v['variant_id']} strength_per_unit={v_strength} 与制剂 {fid} 主组分含量={primary_strength} 失配"
+                )
+
+    for r in rules:
+        for side in ("subject", "object"):
+            ttype = r[f"{side}_type"]
+            tid = r[f"{side}_id"]
+            if ttype == "MOIETY" and tid not in moieties_by_id:
+                raise RuntimeError(f"规则 {r['rule_id']} 引用未知 MOIETY: {tid}")
+            if ttype == "PHARMA_CLASS" and tid.strip().upper() not in all_classes:
+                raise RuntimeError(f"规则 {r['rule_id']} 引用未定义的 PHARMA_CLASS: {tid}")
+
+
 def collect_combined_clinical_catalog() -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
@@ -136,23 +262,13 @@ def collect_combined_clinical_catalog() -> tuple[
     list[tuple[str, str, str, str]],
 ]:
     """
-    合并：1) 核心种子表 + 2) 临床高频扩展精修表 + 3) Substances.json 存量带权威 PK 的非 RC 药物桥接。
-    保证主键归一化零重复、严禁伪造房室微常数（缺失显式置 None）。
+    合并：1) 核心种子表 + 2) 临床高频扩展精修表。
+    严禁向核心临床库自动灌入未精修的 Substances.json 非临床/娱乐物质，
+    确保所有收录药物均具备权威 PK/PD、ATC、CYP 图谱与临床剂量上限。
     """
     moieties_by_id: dict[str, dict[str, Any]] = {}
-    name_norm_to_mid: dict[str, str] = {}
-
-    def register_moiety(m: dict[str, Any]) -> None:
-        mid = m["moiety_id"]
-        if mid in moieties_by_id:
-            return
-        moieties_by_id[mid] = m
-        for cand in (m.get("canonical_name_zh"), m.get("canonical_name_en"), m.get("inn_name")):
-            if cand:
-                name_norm_to_mid[normalize_alias(cand)] = mid
-
     for m in [*ACTIVE_MOIETIES, *EXTENDED_MOIETIES]:
-        register_moiety(m)
+        moieties_by_id.setdefault(m["moiety_id"], m)
 
     metabolites_by_id: dict[str, dict[str, Any]] = {}
     for met in [*ACTIVE_METABOLITES, *EXTENDED_METABOLITES]:
@@ -169,135 +285,14 @@ def collect_combined_clinical_catalog() -> tuple[
 
     extra_aliases: list[tuple[str, str, str, str]] = list(EXTENDED_BRAND_ALIASES)
 
-    # 3) 从 Substances.json 自动桥接具备实测 halfLifeHours 且非纯 research-chemical 的存量临床/常用物质
-    if SUBSTANCES_JSON_PATH.is_file():
-        substances_data = json.loads(SUBSTANCES_JSON_PATH.read_text(encoding="utf-8"))
-        zh_dict: dict[str, Any] = {}
-        if ZH_DICT_PATH.is_file():
-            zh_dict = json.loads(ZH_DICT_PATH.read_text(encoding="utf-8"))
+    moieties = list(moieties_by_id.values())
+    metabolites = list(metabolites_by_id.values())
+    formulations = list(formulations_by_id.values())
+    rules = list(rules_by_id.values())
 
-        for sub in substances_data.get("substances", []):
-            pk = sub.get("pharmacokinetics")
-            if not isinstance(pk, dict):
-                continue
-            hl = pk.get("halfLifeHours")
-            if not isinstance(hl, (int, float)) or hl <= 0:
-                continue
-            cats = [str(c).lower() for c in (sub.get("categories") or [])]
-            if "research-chemical" in cats:
-                continue
+    validate_clinical_catalog(moieties, metabolites, formulations, rules)
 
-            en_name = str(sub.get("name") or "").strip()
-            if not en_name:
-                continue
-
-            zh_name = None
-            zh_entry = zh_dict.get(en_name)
-            if isinstance(zh_entry, dict):
-                for k in ("zh_name", "name_zh", "display_name"):
-                    val = zh_entry.get(k)
-                    if isinstance(val, str) and val.strip():
-                        zh_name = val.strip()
-                        break
-            elif isinstance(zh_entry, str) and zh_entry.strip():
-                zh_name = zh_entry.strip()
-
-            if not zh_name:
-                for cn in sub.get("commonNames") or []:
-                    if isinstance(cn, str) and any("\u4e00" <= ch <= "\u9fff" for ch in cn) and _is_clean_alias(cn):
-                        zh_name = cn.strip()
-                        break
-            if not zh_name:
-                continue
-
-            # 若已被精修表覆盖，跳过建重复主键
-            if normalize_alias(en_name) in name_norm_to_mid or normalize_alias(zh_name) in name_norm_to_mid:
-                continue
-
-            slug = _slugify_id(en_name)
-            mid = f"ing:sub_{slug}"
-            if mid in moieties_by_id:
-                continue
-
-            washout = pk.get("washoutHours")
-            washout_val = float(washout) if isinstance(washout, (int, float)) and washout > 0 else round(float(hl) * 5.0, 1)
-            tmax = pk.get("tMaxHours")
-            tmax_val = float(tmax) if isinstance(tmax, (int, float)) and tmax > 0 else None
-
-            raw_pk_role = str(pk.get("pkRole") or "STANDARD").upper()
-            mapped_pk_role = raw_pk_role if raw_pk_role in {
-                "STANDARD", "PRODRUG", "EXTENDED_RELEASE", "DEPOT_FLIP_FLOP", "IRREVERSIBLE_INHIBITOR", "ZERO_ORDER"
-            } else "STANDARD"
-
-            class_codes = [c.upper().replace("-", "_") for c in cats if c] or ["OTHER"]
-            receptors = []
-            for rt in pk.get("receptorTargets") or []:
-                if isinstance(rt, dict) and rt.get("target"):
-                    receptors.append(str(rt["target"]).strip())
-
-            register_moiety({
-                "moiety_id": mid,
-                "canonical_name_zh": zh_name,
-                "canonical_name_en": en_name,
-                "inn_name": en_name,
-                "atc_code": None,
-                "pharma_class_codes_json": json.dumps(class_codes, ensure_ascii=False, separators=(",", ":")),
-                "receptor_profile_json": json.dumps(receptors[:8], ensure_ascii=False, separators=(",", ":")),
-                "cyp450_profile_json": "{}",
-                "reference_half_life_hours": float(hl),
-                "default_washout_hours": washout_val,
-                "pregnancy_lactation_warning_zh": None,
-                "hepatic_renal_warning_zh": None,
-                "contraindication_summary_zh": str(pk.get("mechanismSummary") or "").strip() or None,
-            })
-
-            fid = f"frm:sub_{slug}:oral:ir"
-            formulations_by_id[fid] = {
-                "formulation_id": fid,
-                "generic_name_zh": zh_name,
-                "generic_name_en": en_name,
-                "dosage_form": "常规口服制剂",
-                "release_mechanism": "IR",
-                "route": "ORAL",
-                "is_compound": 0,
-                "compartment_count": 1,
-                "half_life_hours": float(hl),
-                "tmax_hours": tmax_val,
-                "ka_hours_inv": None,
-                "ke_hours_inv": None,
-                "kcp_hours_inv": None,
-                "kpc_hours_inv": None,
-                "k13_hours_inv": None,
-                "k31_hours_inv": None,
-                "clearance_l_per_h": None,
-                "vd_central_l": None,
-                "lag_time_hours": 0.0,
-                "release_duration_hours": 0.0,
-                "bioavailability_fraction": None,
-                "food_effect": "UNKNOWN",
-                "pk_role": mapped_pk_role,
-                "max_single_dose_mg": None,
-                "max_daily_dose_mg": None,
-                "min_interval_hours": None,
-                "risk_banner_zh": None,
-                "components": [(mid, None, None, None, 0)],
-            }
-
-            brand_str = pk.get("brandName")
-            if isinstance(brand_str, str):
-                for b in brand_str.replace("，", ",").split(","):
-                    b_clean = b.strip()
-                    if _is_clean_alias(b_clean):
-                        loc = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in b_clean) else "en"
-                        extra_aliases.append((b_clean, "MOIETY", mid, loc))
-
-    return (
-        list(moieties_by_id.values()),
-        list(metabolites_by_id.values()),
-        list(formulations_by_id.values()),
-        list(rules_by_id.values()),
-        extra_aliases,
-    )
+    return moieties, metabolites, formulations, rules, extra_aliases
 
 
 def build_legacy_aliases(
@@ -307,7 +302,8 @@ def build_legacy_aliases(
     extra_aliases: list[tuple[str, str, str, str]],
 ) -> int:
     """
-    为 L1/L2/L3 注册中英文、INN、商品名规范别名，并基于 Substances.json 自动桥接匹配的存量物质名。
+    为 L1/L2/L3 注册中英文、INN、商品名规范别名，并解包 substances_zh_dict.json 与 Substances.json，
+    将匹配临床成分的中文名称与干净别名全部写入 legacy_name_alias。
     """
     alias_rows: dict[tuple[str, str, str], tuple[str, str]] = {}
 
@@ -343,27 +339,43 @@ def build_legacy_aliases(
 
     for alias_text, target_type, target_id, locale in extra_aliases:
         add(alias_text, target_type, target_id, locale)
+        if target_type == "MOIETY":
+            en_to_moiety.setdefault(normalize_alias(alias_text), target_id)
 
-    # 读取存量 Substances.json + substances_zh_dict.json，将命中的老物质名与干净别名桥接到对应 L1 moiety
+    zh_dict = _load_zh_dict()
+    zh_norm_index: dict[str, Any] = {}
+    for k, entry in zh_dict.items():
+        if isinstance(k, str):
+            zh_norm_index[normalize_alias(k)] = entry
+
+    # 1) 直接匹配解包后的 substances_zh_dict.json 中文主名及 zh_aliases
+    for raw_key, zh_entry in zh_dict.items():
+        zh_cands = _extract_zh_candidates(zh_entry)
+        candidates = [raw_key, *zh_cands]
+        matched_moiety: str | None = None
+        for c in candidates:
+            norm_c = normalize_alias(c)
+            if norm_c in en_to_moiety:
+                matched_moiety = en_to_moiety[norm_c]
+                break
+        if matched_moiety:
+            for c in candidates:
+                if not _is_clean_alias(c):
+                    continue
+                has_zh = any("\u4e00" <= ch <= "\u9fff" for ch in c)
+                add(c, "MOIETY", matched_moiety, "zh" if has_zh else "en")
+
+    # 2) 读取存量 Substances.json，将命中的老物质名与干净别名桥接到对应 L1 moiety
     if SUBSTANCES_JSON_PATH.is_file():
         substances_data = json.loads(SUBSTANCES_JSON_PATH.read_text(encoding="utf-8"))
-        zh_dict: dict[str, Any] = {}
-        if ZH_DICT_PATH.is_file():
-            zh_dict = json.loads(ZH_DICT_PATH.read_text(encoding="utf-8"))
-
         for sub in substances_data.get("substances", []):
             name = sub.get("name", "")
             common_names = [c for c in (sub.get("commonNames") or []) if isinstance(c, str) and _is_clean_alias(c)]
             candidates = [name, *common_names]
-            zh_entry = zh_dict.get(name)
-            if isinstance(zh_entry, dict):
-                for k in ("zh_name", "name_zh", "display_name"):
-                    if isinstance(zh_entry.get(k), str):
-                        candidates.append(zh_entry[k])
-            elif isinstance(zh_entry, str):
-                candidates.append(zh_entry)
+            zh_entry = zh_dict.get(name) or zh_norm_index.get(normalize_alias(name))
+            candidates.extend(_extract_zh_candidates(zh_entry))
 
-            matched_moiety: str | None = None
+            matched_moiety = None
             for c in candidates:
                 norm_c = normalize_alias(c)
                 if norm_c in en_to_moiety:
@@ -512,19 +524,20 @@ def build_core_pharma_db(
         )
 
         # 写入 L4 drug_interaction_rule
+        normalized_rules = [{**r, "subject_route": r.get("subject_route")} for r in rules]
         conn.executemany(
             """
             INSERT INTO drug_interaction_rule (
                 rule_id, subject_type, subject_id, object_type, object_id,
                 mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
-                is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref
+                is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref, subject_route
             ) VALUES (
                 :rule_id, :subject_type, :subject_id, :object_type, :object_id,
                 :mechanism_type, :enzyme_code, :half_life_multiplier, :active_metabolite_multiplier,
-                :is_prodrug_blocked, :severity_level, :summary_zh, :detail_zh, :source_ref
+                :is_prodrug_blocked, :severity_level, :summary_zh, :detail_zh, :source_ref, :subject_route
             )
             """,
-            rules,
+            normalized_rules,
         )
 
         alias_count = build_legacy_aliases(conn, moieties, formulations, extra_aliases)
@@ -560,7 +573,8 @@ def build_core_pharma_db(
 
 def build_shanghai_region_db(
     db_path: Path,
-    valid_formulation_ids: set[str],
+    moieties: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
     formulation_to_variant: dict[str, str],
     snapshot_date: str,
     built_at_epoch_millis: int,
@@ -583,46 +597,59 @@ def build_shanghai_region_db(
             ],
         )
 
-        # 为每家测试药房分配 4 个确定性在售品种快照（覆盖常规药、慢病药与专科精麻提示）
-        formulation_ids_sorted = sorted(valid_formulation_ids)
-        snapshot_rows = []
-        controlled_set = {
-            "frm:midazolam:tablet:ir:15mg",
-            "frm:diazepam:tablet:ir:5mg",
-            "frm:alprazolam:tablet:ir:0.4mg",
-            "frm:zolpidem:tablet:ir:10mg",
-            "frm:methylphenidate:tablet:cr:18mg",
-            "frm:acetaminophen_codeine:tablet:ir:500_30mg",
+        # 过滤出合规零售药房在售制剂池：
+        # 严禁写入未精修桥接物质 (frm:sub_*)、一/二类精麻管制药品及非零售注射储库剂型
+        classes_by_moiety = {
+            m["moiety_id"]: set(json.loads(m["pharma_class_codes_json"]))
+            for m in moieties
         }
+        controlled_classes = {"OPIOID", "BENZODIAZEPINE", "Z_DRUG", "CNS_STIMULANT"}
+        disallowed_routes = {"INTRAMUSCULAR", "INTRAVENOUS", "SUBCUTANEOUS"}
+        valid_formulation_ids = {f["formulation_id"] for f in formulations}
+        retail_formulation_ids = sorted(
+            f["formulation_id"]
+            for f in formulations
+            if not f["formulation_id"].startswith("frm:sub_")
+            and f.get("release_mechanism") != "DEPOT"
+            and f.get("route") not in disallowed_routes
+            and not any(
+                classes_by_moiety.get(comp[0], set()) & controlled_classes
+                for comp in f["components"]
+            )
+        )
+        if len(retail_formulation_ids) < 8:
+            raise RuntimeError(f"合规零售制剂池数量不足: {len(retail_formulation_ids)}")
+        retail_set = set(retail_formulation_ids)
+
+        snapshot_rows = []
         otc_set = {
             "frm:acetaminophen:tablet:ir:500mg",
             "frm:compound_cold_apap_dxm:tablet:ir:325_15mg",
             "frm:ibuprofen:tablet:ir:200mg",
             "frm:ibuprofen:capsule:er:300mg",
+            "frm:loratadine:tablet:ir:10mg",
+            "frm:cetirizine:tablet:ir:10mg",
         }
         for idx, (pid, *_rest) in enumerate(SHANGHAI_DEMO_PHARMACIES):
             picked = [
-                formulation_ids_sorted[(idx * 3 + offset) % len(formulation_ids_sorted)]
+                retail_formulation_ids[(idx * 3 + offset) % len(retail_formulation_ids)]
                 for offset in range(4)
             ]
-            # 确保第 18 号专科医院样例药房包含咪达唑仑、舍曲林、氟西汀与哌甲酯
+            # 18 号精神卫生专科示范药房仅配置非管制精神科处方药（禁止精麻一/二类）
             if pid == "sh_demo_18":
                 picked = [
-                    "frm:midazolam:tablet:ir:15mg",
                     "frm:sertraline:tablet:ir:50mg",
                     "frm:fluoxetine:capsule:ir:20mg",
-                    "frm:methylphenidate:tablet:cr:18mg",
+                    "frm:escitalopram:tablet:ir:10mg",
+                    "frm:atomoxetine:capsule:ir:25mg",
                 ]
             for fid in dict.fromkeys(picked):
                 if fid not in valid_formulation_ids:
                     raise RuntimeError(f"跨包校验失败：未知 formulation_id={fid}")
+                if fid not in retail_set:
+                    raise RuntimeError(f"合规校验失败：非零售/管制制剂 {fid} 不得写入上海示范药房快照")
                 vid = formulation_to_variant.get(fid)
-                if fid in controlled_set:
-                    status = "CONTROLLED"
-                elif fid in otc_set:
-                    status = "IN_STOCK"
-                else:
-                    status = "PRESCRIPTION_ONLY"
+                status = "IN_STOCK" if fid in otc_set else "PRESCRIPTION_ONLY"
                 snapshot_rows.append((pid, fid, vid, None, status, snapshot_date))
 
         conn.executemany(
@@ -778,7 +805,6 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     moieties, metabolites, formulations, rules, extra_aliases = collect_combined_clinical_catalog()
-    valid_formulation_ids = {f["formulation_id"] for f in formulations}
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in PRODUCT_VARIANTS}
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -795,7 +821,8 @@ def main() -> None:
         )
         sh_raw, sh_counts = build_shanghai_region_db(
             tmp_dir / "region-cn-shanghai-v2.db",
-            valid_formulation_ids=valid_formulation_ids,
+            moieties=moieties,
+            formulations=formulations,
             formulation_to_variant=formulation_to_variant,
             snapshot_date=snapshot_date,
             built_at_epoch_millis=built_at_ms,
@@ -833,20 +860,26 @@ def main() -> None:
                 ],
                 "patches": [],
                 "golden_check": {
-                    # 核心药理库以 L1/L2/L4 为必需资产；L3 manufactured_product_variant 为可选兼容表，不再设强行数门禁
+                    # 核心药理库以 L1/L2/L4 与别名桥表为必需资产；L3 manufactured_product_variant 为可选兼容表，不设强行数门禁
                     "min_table_rows": {
-                        "active_moiety": 20,
-                        "active_metabolite": 8,
-                        "clinical_formulation": 20,
-                        "drug_interaction_rule": 8,
+                        "active_moiety": 70,
+                        "active_metabolite": 15,
+                        "clinical_formulation": 85,
+                        "drug_interaction_rule": 18,
+                        "legacy_name_alias": 300,
                     },
                     "required_probe_ids": [
                         "frm:acetaminophen:tablet:ir:500mg",
-                        "frm:acetaminophen_codeine:tablet:ir:500_30mg",
+                        "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
+                        "frm:acetaminophen_codeine:tablet:ir:300_15mg",
                         "frm:ibuprofen:capsule:er:300mg",
                         "frm:aspirin:tablet:ec:100mg",
                         "frm:midazolam:tablet:ir:15mg",
                         "frm:paliperidone_palmitate:injection:depot:100mg",
+                        "frm:bupropion:tablet:sr:150mg",
+                        "frm:bupropion:tablet:er:150mg",
+                        "frm:lamotrigine:tablet:ir:25mg",
+                        "frm:estradiol_valerate:tablet:ir:1mg",
                     ],
                 },
             },
