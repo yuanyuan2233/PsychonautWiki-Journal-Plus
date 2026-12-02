@@ -1,0 +1,355 @@
+package com.isaakhanimann.journal.data.memory.impl
+
+import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
+import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
+import com.isaakhanimann.journal.data.pharma.engine.ClinicalInteractionAndSafetyEngine
+import com.isaakhanimann.journal.data.pharma.engine.ClinicalSafetyGuardReport
+import com.isaakhanimann.journal.data.pharma.engine.HistoricalExposureRecord
+import com.isaakhanimann.journal.data.pharma.engine.InteractionEvaluationReport
+import com.isaakhanimann.journal.data.pharma.engine.SafetyGuardFlagType
+import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
+import com.isaakhanimann.journal.data.room.experiences.RoutineDao
+import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
+import java.time.Clock
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.ceil
+
+/**
+ * 单活性成分 24h 累计暴露汇总（含复方拆解）。
+ */
+data class MoietyCumulativeSummary(
+    val moietyId: String,
+    val moietyNameZh: String,
+    val cumulative24hMg: Double,
+    val maxDailyDoseMgRef: Double? = null,
+    val exceedsDailyLimit: Boolean = false
+)
+
+/**
+ * 核对抽屉使用的临床安全守卫与相互作用综合参考结果（严格非指令，不阻断用户操作）。
+ */
+data class MemorySafetyGuardSummary(
+    val formulationId: String,
+    val formulationNameZh: String,
+    val minIntervalHoursRef: Double?,
+    val safetyReport: ClinicalSafetyGuardReport,
+    val interactionReport: InteractionEvaluationReport,
+    val moietySummaries: List<MoietyCumulativeSummary>,
+    val hasAnyWarning: Boolean
+)
+
+/**
+ * 临床安全守卫桥接器：
+ * 在用户打开核对抽屉进行迟服/存疑评估时，读取近 24h（及更长 minIntervalHours 覆盖窗口）的
+ * [Ingestion] 记录，通过 [ClinicalDrugCatalogReader] 还原完整 [ClinicalFormulationDetailDto]，
+ * 并直接调用全 App 唯一药理安全真源 [ClinicalInteractionAndSafetyEngine] 输出 24h 同活性成分
+ * （含复方拆解）累计暴露、最短间隔守卫与相互作用参考。
+ */
+@Singleton
+class MemorySafetyGuardHelper private constructor(
+    private val routineDao: RoutineDao,
+    private val experienceDao: ExperienceDao?,
+    private val catalogReader: ClinicalDrugCatalogReader,
+    private val clock: Clock
+) {
+
+    @Inject
+    constructor(
+        routineDao: RoutineDao,
+        experienceDao: ExperienceDao,
+        catalogReader: ClinicalDrugCatalogReader
+    ) : this(routineDao, experienceDao, catalogReader, Clock.systemDefaultZone())
+
+    /**
+     * 供纯 JVM 单元测试使用的构造函数（可省略 ExperienceDao 并注入确定性 Clock）。
+     */
+    constructor(
+        routineDao: RoutineDao,
+        catalogReader: ClinicalDrugCatalogReader,
+        experienceDao: ExperienceDao? = null,
+        clock: Clock = Clock.systemDefaultZone()
+    ) : this(routineDao, experienceDao, catalogReader, clock)
+
+    /**
+     * 评估一次待核对/补服给药的 24h 累计暴露、最短给药间隔与相互作用参考。
+     * 当临床库未收录对应制剂时返回 null，调用方可优雅回退至计划级时间参考。
+     */
+    suspend fun evaluateForPendingDose(
+        profileId: String,
+        formulationId: String?,
+        substanceName: String,
+        candidateDoseValue: Double? = null,
+        candidateUnits: String? = null,
+        actionTime: Instant = clock.instant(),
+        excludeIngestionId: Int? = null
+    ): MemorySafetyGuardSummary? {
+        val candidateDetail = resolveFormulationDetail(
+            formulationId = formulationId,
+            substanceName = substanceName
+        ) ?: return null
+
+        val minIntervalHours = candidateDetail.formulation.minIntervalHours
+            ?.takeIf { it.isFinite() && it > 0.0 }
+        val lookbackHours = maxOf(
+            DEFAULT_WINDOW_HOURS,
+            minIntervalHours?.let { ceil(it).toLong() + 1L } ?: DEFAULT_WINDOW_HOURS
+        )
+        val fromInstant = actionTime.minus(lookbackHours, ChronoUnit.HOURS)
+        val toInstant = actionTime.plus(DEFAULT_WINDOW_HOURS, ChronoUnit.HOURS)
+
+        val recentIngestions = loadRecentConfirmedIngestions(
+            profileId = profileId,
+            fromInstant = fromInstant,
+            toInstant = toInstant,
+            excludeIngestionId = excludeIngestionId
+        )
+
+        val detailCache = HashMap<String, ClinicalFormulationDetailDto?>()
+        val anchorMillis = actionTime.toEpochMilli()
+
+        val (candMultiplier, candFallbackMg) = resolveDoseMultiplierAndFallback(
+            detail = candidateDetail,
+            doseValue = candidateDoseValue,
+            units = candidateUnits
+        )
+        val candidateRecord = HistoricalExposureRecord(
+            formulationDetail = candidateDetail,
+            timeHours = 0.0,
+            doseMultiplier = candMultiplier,
+            fallbackDoseMg = candFallbackMg
+        )
+
+        val historyRecords = ArrayList<HistoricalExposureRecord>(recentIngestions.size)
+        val interactionMoieties = LinkedHashMap<String, ActiveMoietyDto>()
+        val prodrugMoietyIds = HashSet<String>()
+
+        fun collectMoietiesFrom(detail: ClinicalFormulationDetailDto) {
+            detail.moieties.forEach { moiety ->
+                interactionMoieties.putIfAbsent(moiety.moietyId, moiety)
+            }
+            if (detail.formulation.pkRole == ClinicalPkRole.PRODRUG) {
+                detail.components.forEach { prodrugMoietyIds += it.moietyId }
+                detail.moieties.forEach { prodrugMoietyIds += it.moietyId }
+            }
+        }
+        collectMoietiesFrom(candidateDetail)
+
+        for (ingestion in recentIngestions) {
+            val cacheKey = ingestion.formulationId?.takeIf(String::isNotBlank)
+                ?: "legacy:${ingestion.substanceName.trim().lowercase(Locale.ROOT)}"
+            val detail = detailCache.getOrPut(cacheKey) {
+                resolveFormulationDetail(
+                    formulationId = ingestion.formulationId,
+                    substanceName = ingestion.substanceName
+                )
+            } ?: continue
+
+            val deltaHours = (ingestion.time.toEpochMilli() - anchorMillis).toDouble() / MILLIS_PER_HOUR
+            val (mult, fallbackMg) = resolveDoseMultiplierAndFallback(
+                detail = detail,
+                doseValue = ingestion.dose,
+                units = ingestion.units
+            )
+            historyRecords += HistoricalExposureRecord(
+                formulationDetail = detail,
+                timeHours = deltaHours,
+                doseMultiplier = mult,
+                fallbackDoseMg = fallbackMg
+            )
+
+            // 仅将 24h 窗口内并发成分纳入相互作用评估
+            if (kotlin.math.abs(deltaHours) <= DEFAULT_WINDOW_HOURS.toDouble()) {
+                collectMoietiesFrom(detail)
+            }
+        }
+
+        val safetyReport = ClinicalInteractionAndSafetyEngine.evaluateSafetyGuard(
+            candidate = candidateRecord,
+            recentHistory = historyRecords
+        )
+
+        val uniqueMoieties = interactionMoieties.values.toList()
+        val interactionReport = if (uniqueMoieties.size >= 2) {
+            val moietyIds = uniqueMoieties.map { it.moietyId }.toSet()
+            val pharmaClasses = LinkedHashSet<String>()
+            val cypSubstrates = LinkedHashSet<String>()
+            for (moiety in uniqueMoieties) {
+                pharmaClasses += ClinicalInteractionAndSafetyEngine.parsePharmaClasses(moiety)
+                cypSubstrates += ClinicalInteractionAndSafetyEngine.parseCyp450Profile(moiety)
+                    .substrates
+                    .map { it.trim().uppercase(Locale.ROOT) }
+                    .filter { it.isNotEmpty() }
+            }
+            val rules = catalogReader.findInteractionRules(
+                moietyIds = moietyIds,
+                pharmaClassCodes = pharmaClasses,
+                cypSubstrateEnzymes = cypSubstrates
+            )
+            ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+                activeMoieties = uniqueMoieties,
+                rules = rules,
+                prodrugMoietyIds = prodrugMoietyIds
+            )
+        } else {
+            InteractionEvaluationReport(
+                findings = emptyList(),
+                kineticModifiersByMoiety = emptyMap(),
+                parseWarnings = emptyList()
+            )
+        }
+
+        val exceededDailyMoietyIds = safetyReport.alerts
+            .filter { it.flagType == SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED }
+            .mapNotNull { it.moietyId }
+            .toSet()
+
+        val dailyLimitByMoiety = HashMap<String, Double>()
+        for (alert in safetyReport.alerts) {
+            if (alert.moietyId != null && alert.referenceLimit > 0.0 &&
+                (alert.flagType == SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED ||
+                    alert.flagType == SafetyGuardFlagType.DUPLICATE_ACTIVE_MOIETY)
+            ) {
+                dailyLimitByMoiety.putIfAbsent(alert.moietyId, alert.referenceLimit)
+            }
+        }
+        val primaryCandMoietyId = candidateDetail.components.minByOrNull { it.sortOrder }?.moietyId
+            ?: candidateDetail.moieties.firstOrNull()?.moietyId
+        if (primaryCandMoietyId != null && !candidateDetail.formulation.isCompound) {
+            candidateDetail.formulation.maxDailyDoseMg?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                dailyLimitByMoiety.putIfAbsent(primaryCandMoietyId, it)
+            }
+        }
+
+        val moietySummaries = safetyReport.cumulative24hMgByMoiety.map { (moietyId, totalMg) ->
+            val nameZh = interactionMoieties[moietyId]?.canonicalNameZh
+                ?: candidateDetail.moieties.firstOrNull { it.moietyId == moietyId }?.canonicalNameZh
+                ?: moietyId
+            MoietyCumulativeSummary(
+                moietyId = moietyId,
+                moietyNameZh = nameZh,
+                cumulative24hMg = totalMg,
+                maxDailyDoseMgRef = dailyLimitByMoiety[moietyId],
+                exceedsDailyLimit = moietyId in exceededDailyMoietyIds
+            )
+        }
+
+        val hasAnyWarning = safetyReport.hasAnyAlert || interactionReport.findings.isNotEmpty()
+
+        return MemorySafetyGuardSummary(
+            formulationId = candidateDetail.formulation.formulationId,
+            formulationNameZh = candidateDetail.formulation.genericNameZh,
+            minIntervalHoursRef = minIntervalHours,
+            safetyReport = safetyReport,
+            interactionReport = interactionReport,
+            moietySummaries = moietySummaries,
+            hasAnyWarning = hasAnyWarning
+        )
+    }
+
+    private suspend fun loadRecentConfirmedIngestions(
+        profileId: String,
+        fromInstant: Instant,
+        toInstant: Instant,
+        excludeIngestionId: Int?
+    ): List<Ingestion> {
+        val mergedById = LinkedHashMap<Int, Ingestion>()
+        val withoutId = ArrayList<Ingestion>()
+
+        fun accept(ingestion: Ingestion) {
+            if (ingestion.profileId != profileId) return
+            if (!ingestion.isConfirmed) return
+            if (excludeIngestionId != null && ingestion.id == excludeIngestionId) return
+            if (ingestion.id > 0) {
+                mergedById.putIfAbsent(ingestion.id, ingestion)
+            } else {
+                withoutId += ingestion
+            }
+        }
+
+        experienceDao?.getIngestionsWithCompanions(fromInstant, toInstant)?.forEach { item ->
+            accept(item.ingestion)
+        }
+        routineDao.getRoutineIngestionsBetween(fromInstant, toInstant).forEach { ingestion ->
+            accept(ingestion)
+        }
+
+        return mergedById.values.toList() + withoutId
+    }
+
+    private suspend fun resolveFormulationDetail(
+        formulationId: String?,
+        substanceName: String
+    ): ClinicalFormulationDetailDto? {
+        if (!formulationId.isNullOrBlank()) {
+            catalogReader.getFormulationDetail(formulationId)?.let { return it }
+        }
+        if (substanceName.isNotBlank()) {
+            val resolved = catalogReader.resolveLegacySubstanceName(substanceName)
+            if (resolved != null) {
+                return catalogReader.getFormulationDetail(resolved.formulationId)
+            }
+        }
+        return null
+    }
+
+    private fun resolveDoseMultiplierAndFallback(
+        detail: ClinicalFormulationDetailDto,
+        doseValue: Double?,
+        units: String?
+    ): Pair<Double, Double> {
+        val validDose = doseValue?.takeIf { it.isFinite() && it > 0.0 }
+        val normalizedUnit = units?.trim()?.lowercase(Locale.ROOT)
+        val doseMg = if (validDose != null && normalizedUnit != null) {
+            convertMassUnitToMg(validDose, normalizedUnit)
+        } else {
+            null
+        }
+
+        if (detail.components.isEmpty()) {
+            val fallbackMg = doseMg ?: validDose ?: 0.0
+            return 1.0 to fallbackMg
+        }
+
+        if (doseMg != null) {
+            val primaryComp = detail.components.minByOrNull { it.sortOrder }
+            val primaryCompMg = primaryComp?.let { comp ->
+                comp.strengthMgEquivalent?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: comp.strengthValue?.takeIf { it.isFinite() && it > 0.0 }?.let { sv ->
+                        comp.strengthUnit?.trim()?.lowercase(Locale.ROOT)?.let { su ->
+                            convertMassUnitToMg(sv, su)
+                        }
+                    }
+            }
+            val multiplier = if (primaryCompMg != null && primaryCompMg > 0.0) {
+                doseMg / primaryCompMg
+            } else {
+                1.0
+            }
+            return multiplier to doseMg
+        }
+
+        // 计数单位（片/粒/袋等）或未填写单位时直接作为制剂份数乘子（未填则默认 1 份）
+        val countMultiplier = validDose ?: 1.0
+        return countMultiplier to 0.0
+    }
+
+    private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
+        return when (normalizedUnit) {
+            "mg", "毫克" -> value
+            "g", "克" -> value * 1000.0
+            "mcg", "ug", "µg", "μg", "微克" -> value / 1000.0
+            else -> null
+        }
+    }
+
+    companion object {
+        private const val DEFAULT_WINDOW_HOURS: Long = 24L
+        private const val MILLIS_PER_HOUR: Double = 3_600_000.0
+    }
+}
