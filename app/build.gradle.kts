@@ -30,6 +30,7 @@ android {
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
     }
 
+    var hasReleaseSigning = false
     signingConfigs {
         create("release") {
             fun resolveSigningParam(name: String): String? =
@@ -64,6 +65,7 @@ android {
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
+                hasReleaseSigning = true
             }
         }
     }
@@ -82,7 +84,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             ndk.debugSymbolLevel = "FULL"
         }
     }
@@ -134,7 +138,6 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.androidx.room.runtime)
-    annotationProcessor(libs.androidx.room.compiler)
     kapt(libs.androidx.room.compiler)
     implementation(libs.androidx.room.ktx)
     androidTestImplementation(libs.androidx.room.testing)

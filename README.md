@@ -78,7 +78,8 @@ PsychonautWiki Journal 原由 Isaak Hanimann 开源维护（至 v11.11 版本）
   - 正式发布版：`com.isaakhanimann.journal.zh.plus`（可与旧版汉化版 `com.isaakhanimann.journal.zh` 及原版 Journal 同时共存安装）
   - 本地调试版：`com.isaakhanimann.journal.zh.plus.debug`（可与正式版、旧版汉化版及原版 Journal 同时共存安装）
   - 桌面图标名称为 `Journal+`，便于在设备桌面区分新旧版本的同时保持低调命名。
-- **权限说明**（所有权限均仅在本地运行，绝不联网传输）：
+- **权限说明**（所有权限均仅在本地运行，绝不联网传输；不申请位置权限）：
+  - `CAMERA`：仅用于药盒离线 OCR 文字识别与药品条码/追溯码扫码，图像仅在本地内存解码推理，绝不保存或上传；
   - `POST_NOTIFICATIONS`：用于规律服药到点弹窗提醒及通知栏快捷确认/跳过；
   - `SCHEDULE_EXACT_ALARM`：用于保障规律服药按设定时间准时触发，降低系统省电延迟；
   - `RECEIVE_BOOT_COMPLETED`：用于在设备重启、系统时间/时区变更或应用更新后，经解锁态校验恢复本地提醒计划。
@@ -116,6 +117,7 @@ cd PsychonautWiki-Journal-Plus
 本项目的数据整理、药理模型与汉化资料受益于以下开源项目与知识库：
 
 - **Isaak Hanimann**：原版 PsychonautWiki Journal 的架构设计与核心代码作者；
+- **LAPKB / pharmsol**：隔室药代动力学（1/2 室静脉推注/恒速输注/一阶吸收）解析求解核算法参考（遵循 GNU GPL v3.0 协议）；
 - **PsychonautWiki**：全球同行评议物质药理学数据与开放 API；
 - **FreeODwiki 社群**：中文物质学名考证、命名规范化及中文减害资料；
 - **TripSit**：开源物质数据库与多物质相互作用对照表（TripSit/drugs）；
@@ -135,4 +137,5 @@ cd PsychonautWiki-Journal-Plus
 
 本项目依据 [GNU General Public License v3.0](LICENSE) 持续开源：
 - 原版版权所有 (C) 2022–2024 Isaak Hanimann.
+- 隔室药代动力学解析核算法参考自 [LAPKB/pharmsol](https://github.com/LAPKB/pharmsol)（GNU GPL v3.0），源码文件中保留完整上游版权与 GPL-3.0 许可头。
 - PsychonautWiki Journal Plus 维护 (C) 2026 yuanyuan2233 与开源贡献者.
