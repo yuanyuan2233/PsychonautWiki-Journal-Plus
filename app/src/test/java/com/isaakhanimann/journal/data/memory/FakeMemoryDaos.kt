@@ -12,6 +12,7 @@ import com.isaakhanimann.journal.data.coordinator.ConfirmDoseRequest
 import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
 import com.isaakhanimann.journal.data.coordinator.DiscardBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundBatchRequest
+import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionRequest
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.RevertDoseRequest
@@ -31,6 +32,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
+import com.isaakhanimann.journal.data.room.v2.InventoryTxType
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
@@ -329,7 +331,7 @@ internal class FakeRoutineDao : RoutineDao {
     }
 
     override suspend fun deleteAllOccurrences() {
-        occurrences.clear()
+        occurrencesFlow.value = emptyList()
     }
 }
 
@@ -701,6 +703,8 @@ internal class FakeMedicationActionCoordinator(
     val revertRequests = mutableListOf<RevertDoseRequest>()
 
     override suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult = nextResult
+
+    override suspend fun inboundPrescriptionBatch(request: InboundPrescriptionRequest): CoordinatorActionResult = nextResult
 
     override suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult {
         confirmOnTimeRequests += request

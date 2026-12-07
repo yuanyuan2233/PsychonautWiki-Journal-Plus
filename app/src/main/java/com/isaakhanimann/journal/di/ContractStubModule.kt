@@ -107,6 +107,7 @@ object ContractStubModule {
                 BatchCodeType.NDC -> PackageCodeType.NDC
                 BatchCodeType.JAN -> PackageCodeType.JAN
                 BatchCodeType.OCR_BOX,
+                BatchCodeType.OCR_PRESCRIPTION,
                 BatchCodeType.MANUAL -> null
             }
             val directMapping = if (mappingType != null && !key.isNullOrBlank()) {

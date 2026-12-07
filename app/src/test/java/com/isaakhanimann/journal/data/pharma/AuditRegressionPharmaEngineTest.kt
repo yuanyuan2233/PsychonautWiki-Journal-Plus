@@ -16,6 +16,8 @@ import com.isaakhanimann.journal.data.pharma.engine.ClinicalDoseEvent
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalInteractionAndSafetyEngine
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalPkSimulator
 import com.isaakhanimann.journal.data.pharma.engine.HistoricalExposureRecord
+import com.isaakhanimann.journal.data.pharma.engine.PkKineticModifier
+import com.isaakhanimann.journal.data.pharma.engine.PkModelMethodology
 import com.isaakhanimann.journal.data.pharma.engine.SafetyGuardFlagType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

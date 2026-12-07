@@ -17,7 +17,7 @@ import kotlin.math.max
 object PrescriptionTextParser {
 
     private val HOSPITAL_REGEX = Regex(
-        """([\u4e00-\u9fa5A-Za-z0-9（）()·\-\s]{2,48}?(?:医院|门诊部|卫生服务中心|卫生院|诊所|药房|医学中心|Hospital|Medical\s+Center|Clinic|Pharmacy))""",
+        """([\u4e00-\u9fa5A-Za-z0-9（）()·\-\s]{2,48}?(?:医院|门诊部|卫生服务中心|医疗中心|卫生中心|卫生院|诊所|药房|医学中心|Hospital|Medical\s+Center|Clinic|Pharmacy))""",
         RegexOption.IGNORE_CASE
     )
     private val DATE_KEYWORD_REGEX = Regex(
@@ -73,6 +73,14 @@ object PrescriptionTextParser {
     )
     private val DIRECT_BASE_QTY_REGEX = Regex(
         """(?:(?:QTY|Disp(?:ense)?|共|总量|数量)\s*[:：#×xX*]?\s*|[×xX*]\s*)(\d+(?:\.\d+)?)\s*(片|粒|丸|袋|支|贴|枚|颗|tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val QTY_LABEL_OPTIONAL_UNIT_REGEX = Regex(
+        """\b(?:QTY|Disp(?:ense)?)\s*[:：#]?\s*(\d+(?:\.\d+)?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BASE_UNIT_HINT_REGEX = Regex(
+        """\b(tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)\b|(片|粒|丸|袋|支|贴|枚|颗)""",
         RegexOption.IGNORE_CASE
     )
     private val TRAILING_BASE_QTY_REGEX = Regex(
@@ -436,6 +444,22 @@ object PrescriptionTextParser {
             val qty = m.groupValues[1].toDoubleOrNull()
             val unit = normalizeBaseUnit(m.groupValues[2])
             if (qty != null && qty > 0.0) {
+                return QuantityParseResult(
+                    packSizePerBox = null,
+                    packCount = null,
+                    totalQuantity = qty,
+                    quantityUnit = unit,
+                    needsPackSizeReview = false
+                )
+            }
+        }
+        QTY_LABEL_OPTIONAL_UNIT_REGEX.find(text)?.let { m ->
+            val qty = m.groupValues[1].toDoubleOrNull()
+            if (qty != null && qty > 0.0) {
+                val unitHint = BASE_UNIT_HINT_REGEX.find(text)?.let { u ->
+                    u.groupValues[1].ifBlank { u.groupValues[2] }
+                }
+                val unit = if (!unitHint.isNullOrBlank()) normalizeBaseUnit(unitHint) else "tablets"
                 return QuantityParseResult(
                     packSizePerBox = null,
                     packCount = null,

@@ -371,7 +371,6 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     }
 
     private class DuplicateTraceCodeException(message: String) : RuntimeException(message)
-        }
 
     override suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult =
         confirmDoseInternal(
