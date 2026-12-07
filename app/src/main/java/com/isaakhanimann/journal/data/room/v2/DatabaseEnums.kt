@@ -55,6 +55,7 @@ enum class InventoryTxType {
 @Serializable
 enum class BatchCodeType {
     OCR_BOX,
+    OCR_PRESCRIPTION,
     CN_TRACE_20,
     EAN_13,
     GS1_DM,

@@ -36,6 +36,7 @@ import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
+import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
 import com.isaakhanimann.journal.data.room.v2.SavedPharmacyDao
 import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import dagger.Module
@@ -84,6 +85,11 @@ object AppModule {
     fun provideAnonymousContributionOutboxDao(appDatabase: AppDatabase): AnonymousContributionOutboxDao =
         appDatabase.anonymousContributionOutboxDao()
 
+    @Singleton
+    @Provides
+    fun providePrescriptionDao(appDatabase: AppDatabase): PrescriptionDao =
+        appDatabase.prescriptionDao()
+
     /**
      * 提供主库 Room 实例；onOpen 仅在非只读模式下幂等注入默认档案。
      * 说明：SQLCipher 全库静态加密（含存量明文迁移与救援页解密）拆为独立后续里程碑。
@@ -108,7 +114,8 @@ object AppModule {
             .addMigrations(
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {

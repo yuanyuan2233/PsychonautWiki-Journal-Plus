@@ -45,6 +45,8 @@ import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
+import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
+import com.isaakhanimann.journal.data.room.v2.PrescriptionRecord
 import com.isaakhanimann.journal.data.room.v2.SavedPharmacy
 import com.isaakhanimann.journal.data.room.v2.SavedPharmacyDao
 import com.isaakhanimann.journal.data.room.v2.UserProfile
@@ -52,7 +54,7 @@ import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 
 @TypeConverters(InstantConverter::class, ColorConverter::class, RoutineTypeConverters::class)
 @Database(
-    version = 12,
+    version = 13,
     entities = [
         Experience::class,
         Ingestion::class,
@@ -69,7 +71,8 @@ import com.isaakhanimann.journal.data.room.v2.UserProfileDao
         InventoryReplenishmentPolicy::class,
         MemoryStateTransition::class,
         SavedPharmacy::class,
-        AnonymousContributionOutbox::class
+        AnonymousContributionOutbox::class,
+        PrescriptionRecord::class
     ],
     autoMigrations = [
         AutoMigration (from = 1, to = 2),
@@ -90,6 +93,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memoryTransitionDao(): MemoryTransitionDao
     abstract fun savedPharmacyDao(): SavedPharmacyDao
     abstract fun anonymousContributionOutboxDao(): AnonymousContributionOutboxDao
+    abstract fun prescriptionDao(): PrescriptionDao
 
     companion object {
         val MIGRATION_9_10 = object : Migration(9, 10) {
@@ -505,6 +509,40 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "UPDATE `MemoryStateTransition` SET `profileId` = 'self' " +
                         "WHERE TRIM(`profileId`) = '' OR `profileId` NOT IN (SELECT `id` FROM `UserProfile`)"
+                )
+            }
+        }
+
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `PrescriptionRecord` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`uid` TEXT NOT NULL, " +
+                        "`profileId` TEXT NOT NULL DEFAULT 'self', " +
+                        "`title` TEXT NOT NULL, " +
+                        "`hospitalName` TEXT, " +
+                        "`prescriptionDateEpochDay` INTEGER, " +
+                        "`isFavorite` INTEGER NOT NULL DEFAULT 0, " +
+                        "`photoFilesJson` TEXT NOT NULL, " +
+                        "`itemsSnapshotJson` TEXT NOT NULL, " +
+                        "`linkedBatchUidsJson` TEXT NOT NULL, " +
+                        "`contentFingerprint` TEXT, " +
+                        "`note` TEXT, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_PrescriptionRecord_uid` " +
+                        "ON `PrescriptionRecord` (`uid`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_PrescriptionRecord_profileId_isFavorite_createdAt` " +
+                        "ON `PrescriptionRecord` (`profileId`, `isFavorite`, `createdAt`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_PrescriptionRecord_profileId_contentFingerprint` " +
+                        "ON `PrescriptionRecord` (`profileId`, `contentFingerprint`)"
                 )
             }
         }

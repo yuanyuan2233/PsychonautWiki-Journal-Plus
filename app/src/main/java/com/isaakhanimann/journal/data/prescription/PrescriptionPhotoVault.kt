@@ -1,0 +1,269 @@
+package com.isaakhanimann.journal.data.prescription
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Log
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * 处方原图私有加密存储库：
+ * - 所有图片经等比压缩（长边 <= 1600px）并统一转为 JPEG 后使用 AES-256-GCM 加密写入 `filesDir/prescriptions/`；
+ * - 严禁写入公共相册或 MediaStore；
+ * - 严格校验单段文件名，防范路径穿越。
+ */
+@Singleton
+class PrescriptionPhotoVault @Inject constructor(
+    @ApplicationContext private val appContext: Context
+) {
+    private val keyMutex = Mutex()
+    private val random = SecureRandom()
+
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
+
+    private val vaultDir: File
+        get() = File(appContext.filesDir, VAULT_DIR_NAME).apply { mkdirs() }
+
+    /**
+     * 解码原始拍照/相册图片，按旋转角矫正并压缩后加密保存，返回安全单段文件名。
+     */
+    suspend fun saveEncryptedPhoto(
+        prescriptionUid: String,
+        pageIndex: Int,
+        rawBytes: ByteArray,
+        rotationDegrees: Int = 0
+    ): String = withContext(Dispatchers.IO) {
+        require(rawBytes.isNotEmpty()) { "处方图片数据为空" }
+        val normalizedJpeg = compressToJpeg(rawBytes, rotationDegrees)
+            ?: throw IOException("无法解码处方图片")
+        savePrecompressedBytes(
+            prescriptionUid = prescriptionUid,
+            pageIndex = pageIndex,
+            jpegBytes = normalizedJpeg
+        )
+    }
+
+    /**
+     * 将已压缩的 JPEG 字节静态加密写入私有目录（用于新拍归一化或备份导入还原）。
+     */
+    suspend fun savePrecompressedBytes(
+        prescriptionUid: String,
+        pageIndex: Int,
+        jpegBytes: ByteArray
+    ): String = withContext(Dispatchers.IO) {
+        require(jpegBytes.isNotEmpty()) { "处方图片字节为空" }
+        val safeUid = sanitizeSegment(prescriptionUid)
+        val fileName = "${safeUid}_p${pageIndex.coerceAtLeast(0)}.enc"
+        val targetFile = resolveSafeFile(fileName)
+            ?: throw SecurityException("非法处方图片文件名: $fileName")
+
+        val key = getOrCreateSecretKey()
+        val iv = ByteArray(GCM_IV_LENGTH).also { random.nextBytes(it) }
+        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        val ciphertext = cipher.doFinal(jpegBytes)
+
+        val payload = ByteArray(1 + GCM_IV_LENGTH + ciphertext.size)
+        payload[0] = FORMAT_VERSION_V1
+        System.arraycopy(iv, 0, payload, 1, GCM_IV_LENGTH)
+        System.arraycopy(ciphertext, 0, payload, 1 + GCM_IV_LENGTH, ciphertext.size)
+
+        val tempFile = File(vaultDir, "$fileName.tmp")
+        try {
+            tempFile.writeBytes(payload)
+            if (!tempFile.renameTo(targetFile)) {
+                targetFile.writeBytes(payload)
+                tempFile.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            throw e
+        }
+        fileName
+    }
+
+    suspend fun readDecryptedPhotoBytes(fileName: String): ByteArray? = withContext(Dispatchers.IO) {
+        val file = resolveSafeFile(fileName) ?: return@withContext null
+        if (!file.isFile) return@withContext null
+        runCatching {
+            val payload = file.readBytes()
+            if (payload.size <= 1 + GCM_IV_LENGTH) return@runCatching null
+            if (payload[0] != FORMAT_VERSION_V1) return@runCatching null
+            val iv = payload.copyOfRange(1, 1 + GCM_IV_LENGTH)
+            val ciphertext = payload.copyOfRange(1 + GCM_IV_LENGTH, payload.size)
+            val key = getOrCreateSecretKey()
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.doFinal(ciphertext)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to decrypt prescription photo $fileName: ${err.message}")
+        }.getOrNull()
+    }
+
+    suspend fun deletePhotoFiles(fileNames: List<String>) = withContext(Dispatchers.IO) {
+        for (name in fileNames) {
+            val file = resolveSafeFile(name) ?: continue
+            if (file.isFile) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    suspend fun clearAll() = withContext(Dispatchers.IO) {
+        val dir = File(appContext.filesDir, VAULT_DIR_NAME)
+        if (!dir.isDirectory) return@withContext
+        dir.listFiles()?.forEach { file ->
+            if (file.isFile && file.name != FALLBACK_KEY_FILE) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private suspend fun getOrCreateSecretKey(): SecretKey {
+        cachedSecretKey?.let { return it }
+        return keyMutex.withLock {
+            cachedSecretKey?.let { return@withLock it }
+            val loaded = loadOrGenerateAndroidKeyStoreKey() ?: loadOrGenerateFallbackFileKey()
+            cachedSecretKey = loaded
+            loaded
+        }
+    }
+
+    private fun loadOrGenerateAndroidKeyStoreKey(): SecretKey? {
+        return runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+            if (existing != null) return@runCatching existing
+
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            generator.init(spec)
+            generator.generateKey()
+        }.onFailure { err ->
+            Log.w(TAG, "AndroidKeyStore unavailable for prescription vault, falling back to app-private key: ${err.message}")
+        }.getOrNull()
+    }
+
+    private fun loadOrGenerateFallbackFileKey(): SecretKey {
+        val keyFile = File(vaultDir, FALLBACK_KEY_FILE)
+        val raw = if (keyFile.isFile && keyFile.length() == 32L) {
+            keyFile.readBytes()
+        } else {
+            ByteArray(32).also { bytes ->
+                random.nextBytes(bytes)
+                keyFile.writeBytes(bytes)
+            }
+        }
+        return SecretKeySpec(raw, "AES")
+    }
+
+    private fun compressToJpeg(rawBytes: ByteArray, rotationDegrees: Int): ByteArray? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val maxSide = max(bounds.outWidth, bounds.outHeight)
+        var sampleSize = 1
+        while (maxSide / sampleSize > MAX_IMAGE_LONG_SIDE_PX * 2) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        var working = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts) ?: return null
+        try {
+            val normRotation = ((rotationDegrees % 360) + 360) % 360
+            if (normRotation != 0) {
+                val matrix = Matrix().apply { postRotate(normRotation.toFloat()) }
+                val rotated = Bitmap.createBitmap(working, 0, 0, working.width, working.height, matrix, true)
+                if (rotated !== working && !working.isRecycled) {
+                    working.recycle()
+                }
+                working = rotated
+            }
+            val currentMax = max(working.width, working.height)
+            if (currentMax > MAX_IMAGE_LONG_SIDE_PX) {
+                val scale = MAX_IMAGE_LONG_SIDE_PX.toFloat() / currentMax.toFloat()
+                val targetW = (working.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (working.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(working, targetW, targetH, true)
+                if (scaled !== working && !working.isRecycled) {
+                    working.recycle()
+                }
+                working = scaled
+            }
+            val out = ByteArrayOutputStream()
+            working.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+            return out.toByteArray()
+        } finally {
+            if (!working.isRecycled) {
+                working.recycle()
+            }
+        }
+    }
+
+    private fun resolveSafeFile(fileName: String): File? {
+        val trimmed = fileName.trim()
+        if (!SAFE_FILENAME_REGEX.matches(trimmed)) return null
+        val root = vaultDir.canonicalFile
+        val target = File(root, trimmed).canonicalFile
+        if (target.parentFile != root) return null
+        return target
+    }
+
+    private fun sanitizeSegment(raw: String): String {
+        val cleaned = raw.replace(Regex("[^A-Za-z0-9_\\-]"), "")
+        return cleaned.take(48).ifEmpty { "rx" }
+    }
+
+    companion object {
+        private const val TAG = "PrescriptionPhotoVault"
+        private const val VAULT_DIR_NAME = "prescriptions"
+        private const val FALLBACK_KEY_FILE = ".vault_key"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEYSTORE_ALIAS = "journal_prescription_vault_v1"
+        private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val FORMAT_VERSION_V1: Byte = 1
+        private const val GCM_IV_LENGTH = 12
+        private const val GCM_TAG_BITS = 128
+        private const val MAX_IMAGE_LONG_SIDE_PX = 1600
+        private const val JPEG_QUALITY = 82
+        private val SAFE_FILENAME_REGEX = Regex("^[A-Za-z0-9_\\-]+\\.enc$")
+
+        fun computeSha256Hex(bytes: ByteArray): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+    }
+}

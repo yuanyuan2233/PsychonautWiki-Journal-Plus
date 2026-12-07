@@ -192,7 +192,7 @@ class SafeMigrationOpenHelperFactory(
     companion object {
         private const val TAG = "SafeMigrationOpenHelper"
         private const val BACKUP_DIR_NAME = "db_migration_backups"
-        private const val CURRENT_DB_VERSION = 12
+        private const val CURRENT_DB_VERSION = 13
         private const val MAX_CHECKPOINT_ATTEMPTS = 3
         private const val MAX_RETAINED_BACKUPS = 3
         private val processOpenLock = Any()
