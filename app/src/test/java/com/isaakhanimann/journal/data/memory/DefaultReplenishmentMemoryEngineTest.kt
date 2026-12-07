@@ -9,6 +9,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
+import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import com.isaakhanimann.journal.data.room.v2.UserProfile
@@ -311,5 +312,54 @@ class DefaultReplenishmentMemoryEngineTest {
         assertEquals(2.0, alerts[0].remainingQty, 1e-6)
         assertEquals(20.0, alerts[0].baselineQty, 1e-6)
         assertEquals(ReplenishmentAlertLevel.LOW_URGENT, alerts[0].alertLevel)
+    }
+
+    @Test
+    fun prescribedDailyQtyInPolicyMetaDrivesDaysRemainingAndLowAlerts() = runBlocking {
+        val inventoryDao = FakeInventoryDao()
+        val routineDao = FakeRoutineDao()
+        val now = Instant.parse("2026-06-01T10:00:00Z")
+        val engine = DefaultReplenishmentMemoryEngine(
+            inventoryDao = inventoryDao,
+            routineDao = routineDao,
+            clock = Clock.fixed(now, ZoneOffset.UTC),
+            forTest = true
+        )
+
+        // 余量 10 片（占比 33.3% > 20%），但处方每日需吃 2 片 -> 仅剩 5 天 <= lowDays(7天) -> 必须触发 LOW_URGENT
+        inventoryDao.seedBatches(
+            InventoryBatch(
+                id = 11L,
+                groupKey = "rx_group",
+                legacyName = "处方测试药",
+                initialQty = 30.0,
+                currentQty = 10.0,
+                qtyUnit = "片"
+            )
+        )
+        inventoryDao.seedPolicies(
+            InventoryReplenishmentPolicy(
+                id = 11L,
+                targetScope = ReplenishScope.GROUP,
+                targetKey = "rx_group",
+                lowPercent = 20.0,
+                lowDays = 7,
+                metaJson = PolicyMetaCodec.mergePrescribedDailyQty(
+                    existingMetaJson = null,
+                    dailyQty = 2.0,
+                    unit = "片",
+                    sigText = "每日2次，每次1片",
+                    prescriptionUid = "rx-1"
+                )
+            )
+        )
+
+        val alerts = engine.observeActiveAlerts(UserProfile.DEFAULT_ID).first()
+        assertEquals(1, alerts.size)
+        val alert = alerts.first()
+        assertEquals("rx_group", alert.targetKey)
+        assertEquals(2.0, alert.estimatedDailyConsumption!!, 1e-6)
+        assertEquals(5.0, alert.estimatedDaysRemaining!!, 1e-6)
+        assertEquals(ReplenishmentAlertLevel.LOW_URGENT, alert.alertLevel)
     }
 }

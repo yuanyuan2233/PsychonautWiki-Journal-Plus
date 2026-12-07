@@ -3,20 +3,32 @@ package com.isaakhanimann.journal.data.coordinator
 import android.util.Log
 import androidx.room.withTransaction
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
+import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
+import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
+import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
+import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleSlotCodec
+import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
+import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
 import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
+import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
+import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
+import com.isaakhanimann.journal.data.room.v2.PrescriptionRecord
+import com.isaakhanimann.journal.data.room.v2.ReplenishScope
+import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.room.v2.TraceSyncState
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
@@ -44,6 +56,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     private val routineDao: RoutineDao,
     private val inventoryDao: InventoryDao,
     private val memoryTransitionDao: MemoryTransitionDao,
+    private val prescriptionDao: PrescriptionDao,
     private val memoryEngine: MedicationMemoryEngine,
     private val schedulerManager: RoutineSchedulerManager,
     private val notificationHelper: RoutineNotificationHelper
@@ -51,93 +64,313 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
     override suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
-            if (request.groupKey.isBlank()) {
-                return@withContext CoordinatorActionResult.Rejected("缺少药品分组标识（groupKey）")
-            }
-            if (!request.initialQty.isFinite() || request.initialQty <= 0.0) {
-                return@withContext CoordinatorActionResult.Rejected("入库数量必须大于 0")
-            }
-            if (request.qtyUnit.isBlank()) {
-                return@withContext CoordinatorActionResult.Rejected("缺少数量单位")
+            validateInboundRequest(request)?.let { error ->
+                return@withContext CoordinatorActionResult.Rejected(error)
             }
 
             try {
                 appDatabase.withTransaction {
-                    val trimmedTrace = request.traceCode?.trim()?.takeIf { it.isNotEmpty() }
-                    if (request.codeType == BatchCodeType.CN_TRACE_20 && trimmedTrace != null) {
-                        val duplicate = inventoryDao.findBatchByTraceCode(
-                            profileId = request.profileId,
-                            codeType = BatchCodeType.CN_TRACE_20,
-                            traceCode = trimmedTrace
-                        )
-                        if (duplicate != null && !duplicate.isArchived) {
-                            return@withTransaction CoordinatorActionResult.Rejected(
-                                "该 20 位药品追溯码已在药箱活跃库存中，请勿重复扫码入库"
-                            )
-                        }
-                    }
-
-                    val now = System.currentTimeMillis()
-                    val traceSyncState = if (
-                        request.codeType == BatchCodeType.CN_TRACE_20 && request.expiryEpochDay == null
-                    ) {
-                        TraceSyncState.PENDING
-                    } else {
-                        TraceSyncState.NOT_NEEDED
-                    }
-
-                    val batchId = inventoryDao.insertBatch(
-                        InventoryBatch(
-                            profileId = request.profileId,
-                            groupKey = request.groupKey.trim(),
-                            formulationId = request.formulationId?.takeIf { it.isNotBlank() },
-                            variantId = request.variantId?.takeIf { it.isNotBlank() },
-                            legacyName = request.legacyName?.takeIf { it.isNotBlank() },
-                            originType = request.originType.ifBlank { "UNKNOWN" },
-                            snapshotJson = request.snapshotJson,
-                            codeType = request.codeType,
-                            traceCode = trimmedTrace,
-                            lotNumber = request.lotNumber?.trim()?.takeIf { it.isNotEmpty() },
-                            expiryEpochDay = request.expiryEpochDay,
-                            expirySource = request.expirySource,
-                            traceSyncState = traceSyncState,
-                            initialQty = request.initialQty,
-                            currentQty = request.initialQty,
-                            qtyUnit = request.qtyUnit.trim(),
-                            strengthPerUnit = request.strengthPerUnit,
-                            strengthUnit = request.strengthUnit?.takeIf { it.isNotBlank() },
-                            pharmacyId = request.pharmacyId?.takeIf { it.isNotBlank() },
-                            pharmacyName = request.pharmacyName?.trim()?.takeIf { it.isNotEmpty() },
-                            isArchived = false,
-                            createdAt = now,
-                            updatedAt = now
-                        )
-                    )
-
-                    inventoryDao.insertTransaction(
-                        InventoryTransaction(
-                            profileId = request.profileId,
-                            batchId = batchId,
-                            ingestionId = null,
-                            txType = InventoryTxType.PURCHASE,
-                            deltaQty = request.initialQty,
-                            balanceAfter = request.initialQty,
-                            reasonCode = "INBOUND_${request.codeType.name}",
-                            note = request.note?.takeIf { it.isNotBlank() },
-                            createdAt = now
-                        )
-                    )
-
+                    val inserted = insertBatchAndPurchaseLocked(request)
                     CoordinatorActionResult.Success(
-                        affectedRecordId = batchId,
+                        affectedRecordId = inserted.batchId,
                         summary = "已入库 ${request.initialQty} ${request.qtyUnit.trim()}"
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: DuplicateTraceCodeException) {
+                CoordinatorActionResult.Rejected(e.message ?: "重复追溯码")
             } catch (e: Exception) {
                 CoordinatorActionResult.Rejected("入库失败：${e.message ?: e::class.java.simpleName}")
             }
+        }
+
+    override suspend fun inboundPrescriptionBatch(request: InboundPrescriptionRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            if (request.items.isEmpty()) {
+                return@withContext CoordinatorActionResult.Rejected("请至少勾选 1 种要入库的药品")
+            }
+            for (item in request.items) {
+                validateInboundRequest(item.inboundRequest)?.let { error ->
+                    return@withContext CoordinatorActionResult.Rejected(error)
+                }
+            }
+
+            val needsScheduleSync = request.items.any { it.createRoutineSchedule }
+            val runTx: suspend () -> CoordinatorActionResult = {
+                appDatabase.withTransaction {
+                    val now = System.currentTimeMillis()
+                    val createdBatchUids = ArrayList<String>(request.items.size)
+                    val effectivePrescriptionUid = request.existingPrescriptionUid?.takeIf { it.isNotBlank() }
+                        ?: request.prescriptionUid
+
+                    for (item in request.items) {
+                        val batchReq = item.inboundRequest.copy(
+                            profileId = request.profileId,
+                            codeType = BatchCodeType.OCR_PRESCRIPTION,
+                            metaJson = item.inboundRequest.metaJson
+                                ?: """{"sourcePrescriptionUid":"$effectivePrescriptionUid"}"""
+                        )
+                        val inserted = insertBatchAndPurchaseLocked(batchReq, now = now)
+                        createdBatchUids += inserted.batchUid
+
+                        val dailyQty = item.prescribedDailyQty?.takeIf { it.isFinite() && it > 0.0 }
+                        if (dailyQty != null || !item.prescribedSigText.isNullOrBlank()) {
+                            upsertPrescriptionReplenishmentPolicyLocked(
+                                profileId = request.profileId,
+                                groupKey = batchReq.groupKey.trim(),
+                                dailyQty = dailyQty,
+                                qtyUnit = batchReq.qtyUnit.trim(),
+                                sigText = item.prescribedSigText,
+                                prescriptionUid = effectivePrescriptionUid,
+                                now = now
+                            )
+                        }
+
+                        if (item.createRoutineSchedule) {
+                            val slots = item.routineTimeSlots.ifEmpty {
+                                listOf(
+                                    ScheduleTimeSlot(
+                                        id = "rx_morning",
+                                        hour = 8,
+                                        minute = 0,
+                                        dose = 1.0,
+                                        units = batchReq.qtyUnit.trim()
+                                    )
+                                )
+                            }
+                            val substanceName = batchReq.legacyName?.takeIf { it.isNotBlank() }
+                                ?: batchReq.groupKey.trim()
+                            val instantNow = Instant.ofEpochMilli(now)
+                            routineDao.insertSchedule(
+                                MedicationSchedule(
+                                    substanceName = substanceName,
+                                    administrationRoute = item.routineRoute,
+                                    isEnabled = true,
+                                    notifyOnTrigger = true,
+                                    recurrenceType = RecurrenceType.DAILY,
+                                    daysOfWeekMask = MedicationSchedule.ALL_DAYS_MASK,
+                                    timeSlotsJson = ScheduleSlotCodec.encodeSlots(slots),
+                                    anchorEpochMillis = now,
+                                    note = item.prescribedSigText?.takeIf { it.isNotBlank() },
+                                    createdAt = instantNow,
+                                    updatedAt = instantNow,
+                                    profileId = request.profileId,
+                                    formulationId = batchReq.formulationId?.takeIf { it.isNotBlank() },
+                                    variantId = batchReq.variantId?.takeIf { it.isNotBlank() },
+                                    timeAnchorMode = TimeAnchorMode.LOCAL_WALL_CLOCK
+                                )
+                            )
+                        }
+                    }
+
+                    val existingRecord = request.existingPrescriptionUid
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { prescriptionDao.getPrescriptionByUid(it) }
+
+                    val recordId = if (existingRecord != null) {
+                        val mergedBatchUids = (
+                            PrescriptionSnapshotCodec.decodeStringList(existingRecord.linkedBatchUidsJson) +
+                                createdBatchUids
+                            ).distinct()
+                        prescriptionDao.updatePrescription(
+                            existingRecord.copy(
+                                title = request.title.trim().ifEmpty { existingRecord.title },
+                                hospitalName = request.hospitalName?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: existingRecord.hospitalName,
+                                prescriptionDateEpochDay = request.prescriptionDateEpochDay
+                                    ?: existingRecord.prescriptionDateEpochDay,
+                                isFavorite = request.isFavorite,
+                                itemsSnapshotJson = request.itemsSnapshotJson.ifBlank { existingRecord.itemsSnapshotJson },
+                                linkedBatchUidsJson = PrescriptionSnapshotCodec.encodeStringList(mergedBatchUids),
+                                note = request.note?.trim()?.takeIf { it.isNotEmpty() } ?: existingRecord.note,
+                                updatedAt = now
+                            )
+                        )
+                        existingRecord.id
+                    } else {
+                        prescriptionDao.insertPrescription(
+                            PrescriptionRecord(
+                                uid = request.prescriptionUid,
+                                profileId = request.profileId,
+                                title = request.title.trim().ifEmpty { "门诊处方" },
+                                hospitalName = request.hospitalName?.trim()?.takeIf { it.isNotEmpty() },
+                                prescriptionDateEpochDay = request.prescriptionDateEpochDay,
+                                isFavorite = request.isFavorite,
+                                photoFilesJson = PrescriptionSnapshotCodec.encodeStringList(request.photoFileNames),
+                                itemsSnapshotJson = request.itemsSnapshotJson.ifBlank { "[]" },
+                                linkedBatchUidsJson = PrescriptionSnapshotCodec.encodeStringList(createdBatchUids),
+                                contentFingerprint = request.contentFingerprint?.takeIf { it.isNotBlank() },
+                                note = request.note?.trim()?.takeIf { it.isNotEmpty() },
+                                createdAt = now,
+                                updatedAt = now
+                            )
+                        )
+                    }
+
+                    CoordinatorActionResult.Success(
+                        affectedRecordId = recordId,
+                        summary = "已批量入库 ${request.items.size} 种药品"
+                    )
+                }
+            }
+
+            try {
+                if (needsScheduleSync) {
+                    schedulerManager.runWithSyncLock(
+                        cancelAlarmsFirst = false,
+                        reconcileAfter = true
+                    ) {
+                        runTx()
+                    }
+                } else {
+                    runTx()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DuplicateTraceCodeException) {
+                CoordinatorActionResult.Rejected(e.message ?: "重复追溯码")
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected("处方批量入库失败：${e.message ?: e::class.java.simpleName}")
+            }
+        }
+
+    private fun validateInboundRequest(request: InboundBatchRequest): String? {
+        if (request.groupKey.isBlank()) {
+            return "缺少药品分组标识（groupKey）"
+        }
+        if (!request.initialQty.isFinite() || request.initialQty <= 0.0) {
+            return "入库数量必须大于 0"
+        }
+        if (request.qtyUnit.isBlank()) {
+            return "缺少数量单位"
+        }
+        return null
+    }
+
+    private data class InsertedBatchInfo(
+        val batchId: Long,
+        val batchUid: String
+    )
+
+    private suspend fun insertBatchAndPurchaseLocked(
+        request: InboundBatchRequest,
+        now: Long = System.currentTimeMillis()
+    ): InsertedBatchInfo {
+        val trimmedTrace = request.traceCode?.trim()?.takeIf { it.isNotEmpty() }
+        if (request.codeType == BatchCodeType.CN_TRACE_20 && trimmedTrace != null) {
+            val duplicate = inventoryDao.findBatchByTraceCode(
+                profileId = request.profileId,
+                codeType = BatchCodeType.CN_TRACE_20,
+                traceCode = trimmedTrace
+            )
+            if (duplicate != null && !duplicate.isArchived) {
+                throw DuplicateTraceCodeException("该 20 位药品追溯码已在药箱活跃库存中，请勿重复扫码入库")
+            }
+        }
+
+        val traceSyncState = if (
+            request.codeType == BatchCodeType.CN_TRACE_20 && request.expiryEpochDay == null
+        ) {
+            TraceSyncState.PENDING
+        } else {
+            TraceSyncState.NOT_NEEDED
+        }
+
+        val batch = InventoryBatch(
+            profileId = request.profileId,
+            groupKey = request.groupKey.trim(),
+            formulationId = request.formulationId?.takeIf { it.isNotBlank() },
+            variantId = request.variantId?.takeIf { it.isNotBlank() },
+            legacyName = request.legacyName?.takeIf { it.isNotBlank() },
+            originType = request.originType.ifBlank { "UNKNOWN" },
+            snapshotJson = request.snapshotJson,
+            codeType = request.codeType,
+            traceCode = trimmedTrace,
+            lotNumber = request.lotNumber?.trim()?.takeIf { it.isNotEmpty() },
+            expiryEpochDay = request.expiryEpochDay,
+            expirySource = request.expirySource,
+            traceSyncState = traceSyncState,
+            initialQty = request.initialQty,
+            currentQty = request.initialQty,
+            qtyUnit = request.qtyUnit.trim(),
+            strengthPerUnit = request.strengthPerUnit,
+            strengthUnit = request.strengthUnit?.takeIf { it.isNotBlank() },
+            pharmacyId = request.pharmacyId?.takeIf { it.isNotBlank() },
+            pharmacyName = request.pharmacyName?.trim()?.takeIf { it.isNotEmpty() },
+            isArchived = false,
+            createdAt = now,
+            updatedAt = now,
+            metaJson = request.metaJson
+        )
+        val batchId = inventoryDao.insertBatch(batch)
+
+        inventoryDao.insertTransaction(
+            InventoryTransaction(
+                profileId = request.profileId,
+                batchId = batchId,
+                ingestionId = null,
+                txType = InventoryTxType.PURCHASE,
+                deltaQty = request.initialQty,
+                balanceAfter = request.initialQty,
+                reasonCode = "INBOUND_${request.codeType.name}",
+                note = request.note?.takeIf { it.isNotBlank() },
+                createdAt = now
+            )
+        )
+
+        return InsertedBatchInfo(batchId = batchId, batchUid = batch.uid)
+    }
+
+    private suspend fun upsertPrescriptionReplenishmentPolicyLocked(
+        profileId: String,
+        groupKey: String,
+        dailyQty: Double?,
+        qtyUnit: String,
+        sigText: String?,
+        prescriptionUid: String,
+        now: Long
+    ) {
+        val existing = inventoryDao.getPolicy(
+            profileId = profileId,
+            scope = ReplenishScope.GROUP,
+            targetKey = groupKey
+        )
+        val nextMetaJson = PolicyMetaCodec.mergePrescribedDailyQty(
+            existingMetaJson = existing?.metaJson,
+            dailyQty = dailyQty,
+            unit = qtyUnit,
+            sigText = sigText,
+            prescriptionUid = prescriptionUid
+        )
+        if (existing != null) {
+            inventoryDao.upsertPolicy(
+                existing.copy(
+                    notifyEnabled = true,
+                    updatedAt = now,
+                    metaJson = nextMetaJson
+                )
+            )
+        } else {
+            inventoryDao.upsertPolicy(
+                InventoryReplenishmentPolicy(
+                    profileId = profileId,
+                    targetScope = ReplenishScope.GROUP,
+                    targetKey = groupKey,
+                    baselineMode = StockBaselineMode.ACTIVE_BATCHES_INITIAL,
+                    lowPercent = 20.0,
+                    lowDays = 7,
+                    lookbackDays = 30,
+                    expiryWarnDays = 30,
+                    notifyEnabled = true,
+                    updatedAt = now,
+                    metaJson = nextMetaJson
+                )
+            )
+        }
+    }
+
+    private class DuplicateTraceCodeException(message: String) : RuntimeException(message)
         }
 
     override suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult =

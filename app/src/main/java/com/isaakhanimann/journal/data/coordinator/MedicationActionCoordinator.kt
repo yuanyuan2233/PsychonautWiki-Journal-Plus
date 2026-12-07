@@ -1,8 +1,10 @@
 package com.isaakhanimann.journal.data.coordinator
 
+import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import com.isaakhanimann.journal.data.room.v2.ExpirySource
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import java.time.Instant
 
 data class InboundBatchRequest(
@@ -24,7 +26,32 @@ data class InboundBatchRequest(
     val strengthUnit: String? = null,
     val pharmacyId: String? = null,
     val pharmacyName: String? = null,
-    val note: String? = null
+    val note: String? = null,
+    val metaJson: String? = null
+)
+
+data class InboundPrescriptionItemRequest(
+    val inboundRequest: InboundBatchRequest,
+    val prescribedDailyQty: Double? = null,
+    val prescribedSigText: String? = null,
+    val createRoutineSchedule: Boolean = false,
+    val routineTimeSlots: List<ScheduleTimeSlot> = emptyList(),
+    val routineRoute: AdministrationRoute = AdministrationRoute.ORAL
+)
+
+data class InboundPrescriptionRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val prescriptionUid: String,
+    val existingPrescriptionUid: String? = null,
+    val title: String,
+    val hospitalName: String? = null,
+    val prescriptionDateEpochDay: Long? = null,
+    val isFavorite: Boolean = false,
+    val photoFileNames: List<String> = emptyList(),
+    val itemsSnapshotJson: String = "[]",
+    val contentFingerprint: String? = null,
+    val note: String? = null,
+    val items: List<InboundPrescriptionItemRequest>
 )
 
 data class ConfirmDoseRequest(
@@ -89,6 +116,7 @@ sealed interface CoordinatorActionResult {
  */
 interface MedicationActionCoordinator {
     suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult
+    suspend fun inboundPrescriptionBatch(request: InboundPrescriptionRequest): CoordinatorActionResult
     suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult
     suspend fun confirmLateTakeDose(request: LateTakeDoseRequest): CoordinatorActionResult
     suspend fun revertConfirmedDose(request: RevertDoseRequest): CoordinatorActionResult

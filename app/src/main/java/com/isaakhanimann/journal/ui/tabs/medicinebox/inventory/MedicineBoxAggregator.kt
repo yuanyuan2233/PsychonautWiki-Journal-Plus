@@ -9,6 +9,7 @@ import com.isaakhanimann.journal.data.memory.ReplenishmentEvaluationInput
 import com.isaakhanimann.journal.data.memory.ReplenishmentMemoryEngine
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
+import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import java.time.Instant
@@ -122,7 +123,8 @@ object MedicineBoxAggregator {
         searchQuery: String = "",
         preferEnglish: Boolean = false,
         now: Instant = Instant.now(),
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        scheduledDailyRateByGroupKey: Map<String, Double> = emptyMap()
     ): MedicineBoxOverview {
         val activeBatches = batches.filter { !it.isArchived }
         val todayEpochDay = LocalDate.ofInstant(now, zoneId).toEpochDay()
@@ -153,7 +155,8 @@ object MedicineBoxAggregator {
                 replenishmentEngine = replenishmentEngine,
                 todayEpochDay = todayEpochDay,
                 preferEnglish = preferEnglish,
-                now = now
+                now = now,
+                scheduledDailyQtyOverride = scheduledDailyRateByGroupKey[groupKey]
             )
         }.sortedWith(
             compareByDescending<MedicineBoxGroupSummary> { it.needsRefill }
@@ -207,7 +210,8 @@ object MedicineBoxAggregator {
         replenishmentEngine: ReplenishmentMemoryEngine,
         todayEpochDay: Long,
         preferEnglish: Boolean,
-        now: Instant
+        now: Instant,
+        scheduledDailyQtyOverride: Double? = null
     ): MedicineBoxGroupSummary {
         val warnDays = policy?.expiryWarnDays ?: DEFAULT_EXPIRY_WARN_DAYS
         val details = groupBatches.mapNotNull { it.formulationId?.let(detailsByFormulationId::get) }
@@ -307,6 +311,8 @@ object MedicineBoxAggregator {
             lowThresholdRatio = ((policy?.lowPercent ?: DEFAULT_LOW_PERCENT) / 100.0).coerceIn(0.0, 1.0),
             leadTimeDays = policy?.lowDays ?: DEFAULT_LOW_DAYS,
             rateMode = ConsumptionRateMode.AUTO_HYBRID,
+            scheduledDailyQty = scheduledDailyQtyOverride?.takeIf { it.isFinite() && it > 0.0 }
+                ?: PolicyMetaCodec.decodePrescribedDailyQty(policy?.metaJson),
             recentPrnWindowDays = policy?.lookbackDays ?: DEFAULT_LOOKBACK_DAYS,
             snoozedUntilEpochMillis = policy?.mutedUntil
         )

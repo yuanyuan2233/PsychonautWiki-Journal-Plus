@@ -11,6 +11,7 @@ import com.isaakhanimann.journal.data.memory.ReplenishmentEvaluationInput
 import com.isaakhanimann.journal.data.memory.ReplenishmentMemoryEngine
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
+import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.BatchExpiryStatus
@@ -453,5 +454,129 @@ class MedicineBoxAggregatorTest {
             zoneId = ZoneOffset.UTC
         )
         assertEquals(listOf("legacy:drug_a"), expiringFiltered.filteredGroups.map { it.groupKey })
+    }
+
+    @Test
+    fun prescribedDailyQtyInPolicyMetaFlowsIntoGroupSummary() {
+        val now = Instant.parse("2026-06-01T12:00:00Z")
+        val realEngine = com.isaakhanimann.journal.data.memory.impl.DefaultReplenishmentMemoryEngine(
+            inventoryDao = FakeEmptyInventoryDao(),
+            routineDao = FakeEmptyRoutineDao(),
+            clock = java.time.Clock.fixed(now, ZoneOffset.UTC),
+            forTest = true
+        )
+
+        val batches = listOf(
+            InventoryBatch(
+                id = 501L,
+                groupKey = "moiety:methylphenidate",
+                formulationId = "form_mph",
+                legacyName = "盐酸哌甲酯缓释片",
+                initialQty = 30.0,
+                currentQty = 6.0,
+                qtyUnit = "片",
+                strengthPerUnit = 18.0,
+                strengthUnit = "mg"
+            )
+        )
+        val policies = listOf(
+            InventoryReplenishmentPolicy(
+                id = 501L,
+                targetScope = ReplenishScope.GROUP,
+                targetKey = "moiety:methylphenidate",
+                lowPercent = 10.0,
+                lowDays = 7,
+                metaJson = PolicyMetaCodec.mergePrescribedDailyQty(
+                    existingMetaJson = null,
+                    dailyQty = 1.0,
+                    unit = "片",
+                    sigText = "每日1次，每次1片",
+                    prescriptionUid = "rx-501"
+                )
+            )
+        )
+
+        val overview = MedicineBoxAggregator.aggregate(
+            batches = batches,
+            policies = policies,
+            detailsByFormulationId = emptyMap(),
+            replenishmentEngine = realEngine,
+            now = now,
+            zoneId = ZoneOffset.UTC
+        )
+        val group = overview.allGroups.single()
+        assertTrue(group.needsRefill)
+        assertEquals(6.0, group.replenishmentAlert.estimatedDaysRemaining!!, 1e-6)
+        assertEquals(ReplenishmentAlertLevel.LOW_URGENT, group.replenishmentAlert.alertLevel)
+        assertEquals("108 mg", group.massSummary?.formattedTotal)
+    }
+
+    private class FakeEmptyInventoryDao : com.isaakhanimann.journal.data.room.v2.InventoryDao {
+        override fun getActiveBatchesFlow(profileId: String) = flowOf(emptyList<InventoryBatch>())
+        override suspend fun getFefoCandidates(profileId: String, formulationId: String) = emptyList<InventoryBatch>()
+        override suspend fun getFefoCandidatesByLegacyName(profileId: String, normalizedLegacyName: String) = emptyList<InventoryBatch>()
+        override suspend fun getBatchById(batchId: Long): InventoryBatch? = null
+        override suspend fun findBatchByTraceCode(profileId: String, codeType: com.isaakhanimann.journal.data.room.v2.BatchCodeType, traceCode: String): InventoryBatch? = null
+        override suspend fun getAllBatches() = emptyList<InventoryBatch>()
+        override suspend fun insertBatch(batch: InventoryBatch) = 0L
+        override suspend fun updateBatchQty(batchId: Long, currentQty: Double, isArchived: Boolean, updatedAt: Long) = Unit
+        override suspend fun updateBatchExpirySync(batchId: Long, lotNumber: String?, expiryEpochDay: Long?, expirySource: com.isaakhanimann.journal.data.room.v2.ExpirySource, traceSyncState: com.isaakhanimann.journal.data.room.v2.TraceSyncState, updatedAt: Long) = Unit
+        override fun getTransactionsForBatchFlow(batchId: Long) = flowOf(emptyList<com.isaakhanimann.journal.data.room.v2.InventoryTransaction>())
+        override suspend fun getTransactionsForIngestion(ingestionId: Int) = emptyList<com.isaakhanimann.journal.data.room.v2.InventoryTransaction>()
+        override suspend fun getRecentTransactionsForBatches(profileId: String, batchIds: List<Long>, txType: com.isaakhanimann.journal.data.room.v2.InventoryTxType, sinceEpochMillis: Long, limit: Int) = emptyList<com.isaakhanimann.journal.data.room.v2.InventoryTransaction>()
+        override suspend fun getAllTransactions() = emptyList<com.isaakhanimann.journal.data.room.v2.InventoryTransaction>()
+        override suspend fun insertTransaction(tx: com.isaakhanimann.journal.data.room.v2.InventoryTransaction) = 0L
+        override fun getPoliciesFlow(profileId: String) = flowOf(emptyList<InventoryReplenishmentPolicy>())
+        override suspend fun getPolicy(profileId: String, scope: ReplenishScope, targetKey: String): InventoryReplenishmentPolicy? = null
+        override suspend fun getAllPolicies() = emptyList<InventoryReplenishmentPolicy>()
+        override suspend fun upsertPolicy(policy: InventoryReplenishmentPolicy) = 0L
+        override suspend fun deletePolicy(policyId: Long) = Unit
+        override suspend fun deleteAllTransactions() = Unit
+        override suspend fun deleteAllBatches() = Unit
+        override suspend fun deleteAllPolicies() = Unit
+    }
+
+    private class FakeEmptyRoutineDao : com.isaakhanimann.journal.data.room.experiences.RoutineDao {
+        override fun getAllSchedulesFlow() = flowOf(emptyList<com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule>())
+        override suspend fun getAllSchedulesSorted() = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule>()
+        override suspend fun getEnabledSchedules() = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule>()
+        override suspend fun getSchedule(id: Int): com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule? = null
+        override fun getScheduleFlow(id: Int) = flowOf(null)
+        override suspend fun insertSchedule(schedule: com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule) = 0L
+        override suspend fun insertSchedules(schedules: List<com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule>) = Unit
+        override suspend fun updateSchedule(schedule: com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule) = Unit
+        override suspend fun deleteSchedule(schedule: com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule) = Unit
+        override suspend fun setScheduleEnabled(scheduleId: Int, isEnabled: Boolean, updatedAt: Instant) = Unit
+        override suspend fun getAllOccurrencesSorted() = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>()
+        override fun getAllOccurrencesSortedFlow() = flowOf(emptyList<com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>())
+        override suspend fun getOccurrenceById(id: Int): com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence? = null
+        override suspend fun getOccurrenceByIdAndSchedule(id: Int, scheduleId: Int): com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence? = null
+        override suspend fun getAllIngestionIds() = emptyList<Int>()
+        override suspend fun getOccurrencesForSchedule(scheduleId: Int) = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>()
+        override suspend fun getOccurrenceByKey(scheduleId: Int, scheduledEpochMillis: Long, slotId: String): com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence? = null
+        override suspend fun getOccurrenceByIngestionId(ingestionId: Int): com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence? = null
+        override suspend fun insertOccurrence(occurrence: com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence) = 0L
+        override suspend fun insertOccurrences(occurrences: List<com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>) = Unit
+        override suspend fun updateOccurrence(occurrence: com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence) = Unit
+        override suspend fun updateOccurrenceStatusAndMemoryState(occurrenceId: Int, status: com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus, memoryState: com.isaakhanimann.journal.data.room.v2.MedicationMemoryState, snoozeUntil: Long?, ingestionId: Int?, expectedStateVersion: Int) = 0
+        override suspend fun updateMemoryStateIfExpected(occurrenceId: Int, memoryState: com.isaakhanimann.journal.data.room.v2.MedicationMemoryState, snoozeUntil: Long?, alarmDeliveredAt: Long?, expectedStateVersion: Int) = 0
+        override suspend fun setOccurrenceReminderMuted(occurrenceId: Int, muted: Boolean) = Unit
+        override suspend fun deleteFutureUnconfirmedOccurrencesForSchedule(scheduleId: Int, fromEpochMillis: Long) = Unit
+        override suspend fun deleteAllSchedules() = Unit
+        override suspend fun deleteAllOccurrences() = Unit
+        override suspend fun findAllCustomUnits() = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit>()
+        override suspend fun insertCustomUnit(customUnit: com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit) = 0L
+        override suspend fun insertCustomUnits(customUnits: List<com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit>) = Unit
+        override suspend fun findAllSubstanceCompanions() = emptyList<com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion>()
+        override suspend fun insertSubstanceCompanion(companion: com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion) = Unit
+        override suspend fun insertSubstanceCompanions(companions: List<com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion>) = Unit
+        override suspend fun insertExperience(experience: com.isaakhanimann.journal.data.room.experiences.entities.Experience) = 0L
+        override suspend fun insertIngestion(ingestion: com.isaakhanimann.journal.data.room.experiences.entities.Ingestion) = 0L
+        override suspend fun getIngestionById(id: Int): com.isaakhanimann.journal.data.room.experiences.entities.Ingestion? = null
+        override suspend fun getLatestConfirmedIngestionBySubstance(substanceName: String): com.isaakhanimann.journal.data.room.experiences.entities.Ingestion? = null
+        override suspend fun updateIngestionStatusAndNotes(ingestionId: Int, isConfirmed: Boolean, notes: String?) = Unit
+        override suspend fun deleteUnconfirmedOccurrenceAndIngestion(occurrenceId: Int, ingestionId: Int) = Unit
+        override suspend fun deleteAllIngestions() = Unit
+        override suspend fun deleteAllExperiences() = Unit
     }
 }

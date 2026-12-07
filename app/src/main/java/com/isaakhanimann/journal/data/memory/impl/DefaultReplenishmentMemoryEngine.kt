@@ -12,6 +12,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
+import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import com.isaakhanimann.journal.data.routine.RecurrenceCalculator
@@ -273,7 +274,7 @@ class DefaultReplenishmentMemoryEngine private constructor(
                     schedules = matchingSchedules,
                     referenceBatch = referenceBatch,
                     now = now
-                )
+                ) ?: PolicyMetaCodec.decodePrescribedDailyQty(policy?.metaJson)
 
                 val lookbackDays = (policy?.lookbackDays ?: DEFAULT_LOOKBACK_DAYS).coerceAtLeast(1)
                 val prnConsumedQty = computeRecentPrnConsumedQty(
