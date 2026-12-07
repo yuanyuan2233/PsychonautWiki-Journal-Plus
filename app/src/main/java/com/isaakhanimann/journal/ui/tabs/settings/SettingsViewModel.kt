@@ -302,8 +302,12 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun exportFile(uri: Uri, passphrase: String? = null) {
+    fun exportFile(uri: Uri, passphrase: String? = null, includePrescriptions: Boolean = false) {
         viewModelScope.launch {
+            if (includePrescriptions && passphrase.isNullOrEmpty()) {
+                emitSnackbar(R.string.settings_export_rx_passphrase_required)
+                return@launch
+            }
             dataOperationMutex.withLock {
                 try {
                     val journalExport = withContext(Dispatchers.IO) {
@@ -323,7 +327,8 @@ class SettingsViewModel @Inject constructor(
                                 .map { it.toExport() }
                             backupCoordinator.buildFullExport(
                                 toleranceCustomizations = toleranceCustomizationsSerializable,
-                                pkCustomizations = pkCustomizationsSerializable
+                                pkCustomizations = pkCustomizationsSerializable,
+                                includePrescriptions = includePrescriptions
                             )
                         }
                     }

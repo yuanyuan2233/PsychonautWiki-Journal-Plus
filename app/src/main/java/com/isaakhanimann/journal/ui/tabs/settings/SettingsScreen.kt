@@ -112,7 +112,7 @@ fun SettingsPreview() {
         navigateToCustomUnits = {},
         navigateToDonate = {},
         importFile = {},
-        exportFile = { _, _ -> },
+        exportFile = { _, _, _ -> },
         snackbarHostState = remember { SnackbarHostState() },
         areDosageDotsHidden = false,
         saveDosageDotsAreHidden = {},
@@ -160,7 +160,9 @@ fun SettingsScreen(
         navigateToAnonymousOutbox = navigateToAnonymousOutbox,
         deleteEverything = viewModel::deleteEverything,
         importFile = viewModel::importFile,
-        exportFile = { uri, passphrase -> viewModel.exportFile(uri, passphrase) },
+        exportFile = { uri, passphrase, includePrescriptions ->
+            viewModel.exportFile(uri, passphrase, includePrescriptions)
+        },
         importPassphrasePrompt = viewModel.importPassphrasePromptFlow.collectAsStateWithLifecycle().value,
         onSubmitImportPassphrase = viewModel::submitImportPassphrase,
         onDismissImportPassphrasePrompt = viewModel::dismissImportPassphrasePrompt,
@@ -189,7 +191,7 @@ fun SettingsScreen(
     navigateToDonate: () -> Unit,
     deleteEverything: () -> Unit,
     importFile: (uri: Uri) -> Unit,
-    exportFile: (uri: Uri, passphrase: String?) -> Unit,
+    exportFile: (uri: Uri, passphrase: String?, includePrescriptions: Boolean) -> Unit,
     snackbarHostState: SnackbarHostState,
     areDosageDotsHidden: Boolean,
     saveDosageDotsAreHidden: (Boolean) -> Unit,
@@ -393,10 +395,13 @@ fun SettingsScreen(
                 var isShowingExportDialog by remember { mutableStateOf(false) }
                 var exportPassphrase by remember { mutableStateOf("") }
                 var exportPassphraseConfirm by remember { mutableStateOf("") }
+                var includePrescriptionsInExport by remember { mutableStateOf(false) }
                 var pendingExportPassphrase by remember { mutableStateOf<String?>(null) }
+                var pendingIncludePrescriptions by remember { mutableStateOf(false) }
                 SettingsButton(imageVector = Icons.Outlined.FileUpload, text = stringResource(R.string.settings_export_file)) {
                     exportPassphrase = ""
                     exportPassphraseConfirm = ""
+                    includePrescriptionsInExport = false
                     isShowingExportDialog = true
                 }
                 val jsonMIMEType = "application/json"
@@ -407,13 +412,17 @@ fun SettingsScreen(
                         )
                     ) { uri ->
                         val passphraseToUse = pendingExportPassphrase
+                        val includeRxToUse = pendingIncludePrescriptions
                         pendingExportPassphrase = null
+                        pendingIncludePrescriptions = false
                         if (uri != null) {
-                            exportFile(uri, passphraseToUse)
+                            exportFile(uri, passphraseToUse, includeRxToUse)
                         }
                     }
                 AnimatedVisibility(visible = isShowingExportDialog) {
                     val passphraseMismatch = exportPassphrase.isNotEmpty() && exportPassphrase != exportPassphraseConfirm
+                    val missingRequiredRxPassphrase = includePrescriptionsInExport && exportPassphrase.isEmpty()
+                    val confirmEnabled = !passphraseMismatch && !missingRequiredRxPassphrase
                     AlertDialog(
                         onDismissRequest = {
                             exportPassphrase = ""
@@ -426,11 +435,44 @@ fun SettingsScreen(
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.settings_export_dialog_text))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { includePrescriptionsInExport = false }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = !includePrescriptionsInExport,
+                                        onClick = { includePrescriptionsInExport = false }
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_export_mode_data_only),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { includePrescriptionsInExport = true }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = includePrescriptionsInExport,
+                                        onClick = { includePrescriptionsInExport = true }
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.settings_export_mode_with_rx),
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = exportPassphrase,
                                     onValueChange = { exportPassphrase = it },
                                     label = { Text(stringResource(R.string.settings_export_passphrase_label)) },
                                     visualTransformation = PasswordVisualTransformation(),
+                                    isError = missingRequiredRxPassphrase,
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -445,26 +487,37 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                if (passphraseMismatch) {
-                                    Text(
-                                        text = stringResource(R.string.settings_export_passphrase_mismatch),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                } else if (exportPassphrase.isEmpty()) {
-                                    Text(
-                                        text = stringResource(R.string.settings_export_plaintext_warning),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                when {
+                                    passphraseMismatch -> {
+                                        Text(
+                                            text = stringResource(R.string.settings_export_passphrase_mismatch),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    missingRequiredRxPassphrase -> {
+                                        Text(
+                                            text = stringResource(R.string.settings_export_rx_passphrase_required),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    exportPassphrase.isEmpty() -> {
+                                        Text(
+                                            text = stringResource(R.string.settings_export_plaintext_warning),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         },
                         confirmButton = {
                             TextButton(
-                                enabled = !passphraseMismatch,
+                                enabled = confirmEnabled,
                                 onClick = {
                                     pendingExportPassphrase = exportPassphrase.takeIf { it.isNotEmpty() }
+                                    pendingIncludePrescriptions = includePrescriptionsInExport
                                     exportPassphrase = ""
                                     exportPassphraseConfirm = ""
                                     isShowingExportDialog = false
@@ -476,6 +529,7 @@ fun SettingsScreen(
                                         )
                                     } catch (_: ActivityNotFoundException) {
                                         pendingExportPassphrase = null
+                                        pendingIncludePrescriptions = false
                                         showSnackbarMessage(R.string.settings_no_file_picker)
                                     }
                                 }

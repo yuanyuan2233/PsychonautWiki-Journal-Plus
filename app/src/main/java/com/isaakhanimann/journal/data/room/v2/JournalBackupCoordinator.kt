@@ -2,6 +2,8 @@ package com.isaakhanimann.journal.data.room.v2
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.isaakhanimann.journal.data.prescription.PrescriptionPhotoVault
+import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
@@ -15,6 +17,7 @@ import com.isaakhanimann.journal.ui.tabs.settings.LocationSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.MedicationScheduleSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.MemoryStateTransitionSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.PkCustomizationExport
+import com.isaakhanimann.journal.ui.tabs.settings.PrescriptionRecordSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.RatingSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.ReplenishmentPolicySerializable
 import com.isaakhanimann.journal.ui.tabs.settings.RoutineOccurrenceSerializable
@@ -22,6 +25,7 @@ import com.isaakhanimann.journal.ui.tabs.settings.SavedPharmacySerializable
 import com.isaakhanimann.journal.ui.tabs.settings.TimedNoteSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.ToleranceCustomizationExport
 import com.isaakhanimann.journal.ui.tabs.settings.UserProfileSerializable
+import java.util.Base64
 import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
@@ -43,13 +47,17 @@ class JournalBackupCoordinator @Inject constructor(
     private val userProfileDao: UserProfileDao,
     private val inventoryDao: InventoryDao,
     private val memoryTransitionDao: MemoryTransitionDao,
-    private val savedPharmacyDao: SavedPharmacyDao
+    private val savedPharmacyDao: SavedPharmacyDao,
+    private val prescriptionDao: PrescriptionDao,
+    private val prescriptionPhotoVault: PrescriptionPhotoVault
 ) {
 
     suspend fun buildFullExport(
         toleranceCustomizations: List<ToleranceCustomizationExport>,
-        pkCustomizations: List<PkCustomizationExport>
-    ): JournalExport = appDatabase.withTransaction {
+        pkCustomizations: List<PkCustomizationExport>,
+        includePrescriptions: Boolean = false
+    ): JournalExport {
+        val (baseExport, rawPrescriptions) = appDatabase.withTransaction {
         val experiencesWithDetails =
             experienceRepository.getAllExperiencesWithIngestionsTimedNotesAndRatingsSorted()
         val experiencesSerializable = experiencesWithDetails.map { item ->
@@ -299,7 +307,13 @@ class JournalBackupCoordinator @Inject constructor(
             )
         }
 
-        JournalExport(
+        val rawPrescriptions = if (includePrescriptions) {
+            prescriptionDao.getAllPrescriptions()
+        } else {
+            emptyList()
+        }
+
+        val partialExport = JournalExport(
             exportVersion = JournalExport.CURRENT_EXPORT_VERSION,
             minReaderVersion = JournalExport.CURRENT_EXPORT_VERSION,
             experiences = experiencesSerializable,
@@ -317,10 +331,73 @@ class JournalBackupCoordinator @Inject constructor(
             memoryStateTransitions = transitions,
             savedPharmacies = savedPharmacies
         )
+        partialExport to rawPrescriptions
+    }
+
+        if (!includePrescriptions || rawPrescriptions.isEmpty()) {
+            return baseExport
+        }
+
+        val encoder = Base64.getEncoder()
+        val exportedPrescriptions = rawPrescriptions.map { rx ->
+            val fileNames = PrescriptionSnapshotCodec.decodeStringList(rx.photoFilesJson)
+            val photosBase64 = fileNames.mapNotNull { fileName ->
+                prescriptionPhotoVault.readDecryptedPhotoBytes(fileName)
+                    ?.let { encoder.encodeToString(it) }
+            }
+            PrescriptionRecordSerializable(
+                id = rx.id,
+                uid = rx.uid,
+                profileId = rx.profileId,
+                title = rx.title,
+                hospitalName = rx.hospitalName,
+                prescriptionDateEpochDay = rx.prescriptionDateEpochDay,
+                isFavorite = rx.isFavorite,
+                itemsSnapshotJson = rx.itemsSnapshotJson,
+                linkedBatchUidsJson = rx.linkedBatchUidsJson,
+                contentFingerprint = rx.contentFingerprint,
+                note = rx.note,
+                createdAt = rx.createdAt,
+                updatedAt = rx.updatedAt,
+                photosBase64 = photosBase64
+            )
+        }
+        return baseExport.copy(prescriptions = exportedPrescriptions)
     }
 
     suspend fun replaceEverythingV2(journalExport: JournalExport) {
-        appDatabase.withTransaction {
+        val oldPhotoFiles = prescriptionDao.getAllPrescriptions()
+            .flatMap { PrescriptionSnapshotCodec.decodeStringList(it.photoFilesJson) }
+            .distinct()
+
+        // 预先将导入备份中的处方图片用新前缀写入加密仓库，确保事务失败时不损毁既有照片
+        val decoder = Base64.getDecoder()
+        val importBatchSuffix = UUID.randomUUID().toString().take(8)
+        val newlyWrittenFiles = ArrayList<String>()
+        val preparedPrescriptions = ArrayList<Pair<PrescriptionRecordSerializable, List<String>>>()
+        val seenPrescriptionUids = HashSet<String>()
+
+        try {
+            for (rx in journalExport.prescriptions) {
+                val safeUid = rx.uid.takeIf { it.isNotBlank() && seenPrescriptionUids.add(it) }
+                    ?: UUID.randomUUID().toString()
+                val writtenForRx = ArrayList<String>()
+                for ((idx, b64) in rx.photosBase64.withIndex()) {
+                    if (b64.isBlank()) continue
+                    val bytes = runCatching { decoder.decode(b64) }.getOrNull() ?: continue
+                    if (bytes.isEmpty()) continue
+                    val fileName = prescriptionPhotoVault.savePrecompressedBytes(
+                        prescriptionUid = "${safeUid.take(36)}_$importBatchSuffix",
+                        pageIndex = idx,
+                        jpegBytes = bytes
+                    )
+                    writtenForRx += fileName
+                    newlyWrittenFiles += fileName
+                }
+                preparedPrescriptions += rx.copy(uid = safeUid) to writtenForRx
+            }
+
+            appDatabase.withTransaction {
             // 1. 按外键反向顺序清空 v2 个人业务表（严禁触碰物理隔离的 AnonymousContributionOutbox）
             clearV2PersonalTablesLocked()
 
@@ -562,6 +639,39 @@ class JournalBackupCoordinator @Inject constructor(
                     )
                 )
             }
+
+            // 9. 还原 PrescriptionRecord
+            for ((rx, photoFiles) in preparedPrescriptions) {
+                prescriptionDao.insertPrescription(
+                    PrescriptionRecord(
+                        id = 0L,
+                        uid = rx.uid,
+                        profileId = resolveValidProfileId(rx.profileId, validProfileIds),
+                        title = rx.title.ifBlank { "门诊处方" },
+                        hospitalName = rx.hospitalName,
+                        prescriptionDateEpochDay = rx.prescriptionDateEpochDay,
+                        isFavorite = rx.isFavorite,
+                        photoFilesJson = PrescriptionSnapshotCodec.encodeStringList(photoFiles),
+                        itemsSnapshotJson = rx.itemsSnapshotJson.ifBlank { "[]" },
+                        linkedBatchUidsJson = rx.linkedBatchUidsJson.ifBlank { "[]" },
+                        contentFingerprint = rx.contentFingerprint,
+                        note = rx.note,
+                        createdAt = rx.createdAt,
+                        updatedAt = rx.updatedAt
+                    )
+                )
+            }
+        }
+        } catch (e: Exception) {
+            if (newlyWrittenFiles.isNotEmpty()) {
+                runCatching { prescriptionPhotoVault.deletePhotoFiles(newlyWrittenFiles) }
+            }
+            throw e
+        }
+
+        val obsoleteFiles = oldPhotoFiles.filterNot { it in newlyWrittenFiles }
+        if (obsoleteFiles.isNotEmpty()) {
+            runCatching { prescriptionPhotoVault.deletePhotoFiles(obsoleteFiles) }
         }
     }
 
@@ -577,6 +687,7 @@ class JournalBackupCoordinator @Inject constructor(
                 )
             )
         }
+        runCatching { prescriptionPhotoVault.clearAll() }
     }
 
     private suspend fun clearV2PersonalTablesLocked() {
@@ -585,6 +696,7 @@ class JournalBackupCoordinator @Inject constructor(
         inventoryDao.deleteAllBatches()
         inventoryDao.deleteAllPolicies()
         savedPharmacyDao.deleteAll()
+        prescriptionDao.deleteAllPrescriptions()
         userProfileDao.deleteAll()
     }
 

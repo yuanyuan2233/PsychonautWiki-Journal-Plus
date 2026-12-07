@@ -61,7 +61,8 @@ data class JournalExport(
     val inventoryTransactions: List<InventoryTransactionSerializable> = emptyList(),
     val replenishmentPolicies: List<ReplenishmentPolicySerializable> = emptyList(),
     val memoryStateTransitions: List<MemoryStateTransitionSerializable> = emptyList(),
-    val savedPharmacies: List<SavedPharmacySerializable> = emptyList()
+    val savedPharmacies: List<SavedPharmacySerializable> = emptyList(),
+    val prescriptions: List<PrescriptionRecordSerializable> = emptyList()
 ) {
     fun isEmpty(): Boolean {
         return experiences.isEmpty() &&
@@ -77,7 +78,8 @@ data class JournalExport(
             inventoryTransactions.isEmpty() &&
             replenishmentPolicies.isEmpty() &&
             memoryStateTransitions.isEmpty() &&
-            savedPharmacies.isEmpty()
+            savedPharmacies.isEmpty() &&
+            prescriptions.isEmpty()
     }
 
     /**
@@ -162,7 +164,8 @@ data class JournalExport(
                 metaJson = null
             )
         },
-        savedPharmacies = emptyList()
+        savedPharmacies = emptyList(),
+        prescriptions = emptyList()
     )
 
     companion object {
@@ -411,6 +414,24 @@ data class SavedPharmacySerializable(
     val lastPurchasedAt: Long? = null,
     val createdAt: Long = 0L,
     val metaJson: String? = null
+)
+
+@Serializable
+data class PrescriptionRecordSerializable(
+    val id: Long = 0L,
+    val uid: String,
+    val profileId: String = "self",
+    val title: String,
+    val hospitalName: String? = null,
+    val prescriptionDateEpochDay: Long? = null,
+    val isFavorite: Boolean = false,
+    val itemsSnapshotJson: String = "[]",
+    val linkedBatchUidsJson: String = "[]",
+    val contentFingerprint: String? = null,
+    val note: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val photosBase64: List<String> = emptyList()
 )
 
 @Serializable
