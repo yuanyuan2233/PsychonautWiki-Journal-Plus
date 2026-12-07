@@ -71,6 +71,7 @@ import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 fun MedicineBoxInboundScreen(
     initialRawCode: String?,
     onNavigateBack: () -> Unit,
+    onNavigateToPrescriptionInbound: () -> Unit = {},
     viewModel: MedicineBoxInboundViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -125,6 +126,15 @@ fun MedicineBoxInboundScreen(
                             Text(text = label, maxLines = 1)
                         }
                     }
+                }
+            }
+
+            item(key = "switch_to_prescription_inbound") {
+                OutlinedButton(
+                    onClick = onNavigateToPrescriptionInbound,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.prescription_switch_from_box_inbound))
                 }
             }
 

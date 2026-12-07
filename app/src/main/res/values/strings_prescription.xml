@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="prescription_vault_title">Prescriptions</string>
+    <string name="prescription_inbound_title">Scan Prescription</string>
+    <string name="prescription_refill_title">Refill from Prescription</string>
+    <string name="prescription_detail_title">Prescription Details</string>
+
+    <string name="prescription_fab_scan_rx">Scan Rx</string>
+    <string name="prescription_fab_expand">Add medication</string>
+    <string name="prescription_switch_from_box_inbound">Multiple drugs on a prescription? Switch to Scan Rx</string>
+
+    <string name="prescription_camera_hint">Frame the drug list clearly. Tap to focus, or add multiple pages.</string>
+    <string name="prescription_capture_page">Take Photo</string>
+    <string name="prescription_pick_gallery">From Gallery</string>
+    <string name="prescription_reparse">Re-scan Pages</string>
+    <string name="prescription_pages_count">%1$d page(s) added</string>
+    <string name="prescription_page_label">Page %1$d</string>
+    <string name="prescription_recognizing">Recognizing prescription offline…</string>
+    <string name="prescription_no_items_recognized">No medication lines recognized yet. You can retake, adjust lighting, or add items manually.</string>
+    <string name="prescription_duplicate_warning">A similar prescription was saved earlier (%1$s). Check carefully before importing again.</string>
+    <string name="prescription_refill_banner">Refilling from saved prescription: adjust quantities if needed and confirm to add new stock.</string>
+
+    <string name="prescription_meta_section">Prescription Info</string>
+    <string name="prescription_field_title">Title</string>
+    <string name="prescription_field_hospital">Hospital / Clinic</string>
+    <string name="prescription_field_date">Rx Date (YYYY-MM-DD)</string>
+    <string name="prescription_field_note">Prescription Note</string>
+    <string name="prescription_favorite_toggle">Favorite Prescription</string>
+
+    <string name="prescription_items_section">Medications (%1$d selected)</string>
+    <string name="prescription_add_manual_item">+ Add Drug Manually</string>
+    <string name="prescription_needs_review_badge">Verify quantity / pack size</string>
+    <string name="prescription_pack_converted_hint">Auto-converted: %1$s × %2$s = %3$s %4$s</string>
+    <string name="prescription_total_qty_and_mass">%1$s %2$s · Total %3$s</string>
+    <string name="prescription_total_qty_only">%1$s %2$s</string>
+    <string name="prescription_sig_label">Directions / Sig</string>
+    <string name="prescription_daily_rate_label">Est. daily usage (units/day)</string>
+    <string name="prescription_create_routine_toggle">Also create daily reminder schedule</string>
+    <string name="prescription_existing_routine_hint">An active schedule already exists for this drug</string>
+    <string name="prescription_submit_batch">Add %1$d Drug(s) to Box</string>
+    <string name="prescription_submit_disabled_hint">Select at least one drug with a valid name and quantity</string>
+
+    <string name="prescription_vault_search_hint">Search title, hospital, or drug…</string>
+    <string name="prescription_vault_filter_all">All %1$d</string>
+    <string name="prescription_vault_filter_favorites">Favorites %1$d</string>
+    <string name="prescription_vault_empty_title">No saved prescriptions yet</string>
+    <string name="prescription_vault_empty_subtitle">Photos of prescriptions are encrypted locally inside the app and never saved to your system gallery.</string>
+    <string name="prescription_vault_items_summary">%1$d drug(s) · %2$d photo(s)</string>
+
+    <string name="prescription_detail_edit">Edit Info</string>
+    <string name="prescription_detail_refill_action">Refill into Inventory</string>
+    <string name="prescription_detail_delete">Delete Prescription</string>
+    <string name="prescription_detail_delete_confirm_title">Delete this prescription?</string>
+    <string name="prescription_detail_delete_confirm_body">The saved record and encrypted photos will be deleted. Existing medication batches in your box will NOT be deleted.</string>
+    <string name="prescription_detail_photos_section">Encrypted Prescription Photos</string>
+    <string name="prescription_detail_items_section">Prescribed Medications</string>
+    <string name="prescription_detail_batches_section">Linked Inventory Batches</string>
+    <string name="prescription_detail_batch_chip">Batch #%1$s · %2$s %3$s left</string>
+    <string name="prescription_detail_batch_missing">Batch deleted or archived</string>
+
+    <string name="settings_export_mode_data_only">Data Only (Lightweight JSON)</string>
+    <string name="settings_export_mode_with_rx">Include Prescriptions &amp; Photos (Password Required)</string>
+    <string name="settings_export_rx_passphrase_required">Includes sensitive prescription photos: a backup password is required.</string>
+</resources>

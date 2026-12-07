@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="prescription_vault_title">处方夹</string>
+    <string name="prescription_inbound_title">拍处方入库</string>
+    <string name="prescription_refill_title">按处方续方入库</string>
+    <string name="prescription_detail_title">处方详情</string>
+
+    <string name="prescription_fab_scan_rx">拍处方</string>
+    <string name="prescription_fab_expand">入库方式</string>
+    <string name="prescription_switch_from_box_inbound">处方有多种药？切换到拍处方批量入库</string>
+
+    <string name="prescription_camera_hint">对准处方药品明细，点击画面对焦；支持多页连拍或相册选图。</string>
+    <string name="prescription_capture_page">拍摄处方页</string>
+    <string name="prescription_pick_gallery">相册选图</string>
+    <string name="prescription_reparse">重新识别全部页面</string>
+    <string name="prescription_pages_count">已添加 %1$d 页</string>
+    <string name="prescription_page_label">第 %1$d 页</string>
+    <string name="prescription_recognizing">正在纯离线识别处方内容…</string>
+    <string name="prescription_no_items_recognized">暂未识别到明确的药品清单，可调整角度重拍或手动添加药品。</string>
+    <string name="prescription_duplicate_warning">检测到曾保存过相似处方（%1$s），请核对避免重复入库。</string>
+    <string name="prescription_refill_banner">正在按历史收藏处方续方：核对数量与规格后可直接一键再次入库。</string>
+
+    <string name="prescription_meta_section">处方信息与收藏</string>
+    <string name="prescription_field_title">处方标题</string>
+    <string name="prescription_field_hospital">医院 / 诊所</string>
+    <string name="prescription_field_date">开方日期 (YYYY-MM-DD)</string>
+    <string name="prescription_field_note">处方备注</string>
+    <string name="prescription_favorite_toggle">收藏此处方</string>
+
+    <string name="prescription_items_section">识别药品清单（已选 %1$d 种）</string>
+    <string name="prescription_add_manual_item">+ 手动添加一种药品</string>
+    <string name="prescription_needs_review_badge">请核对数量/每盒片数</string>
+    <string name="prescription_pack_converted_hint">已自动换算：%1$s × %2$s = %3$s %4$s</string>
+    <string name="prescription_total_qty_and_mass">%1$s %2$s · 共 %3$s</string>
+    <string name="prescription_total_qty_only">%1$s %2$s</string>
+    <string name="prescription_sig_label">用法用量</string>
+    <string name="prescription_daily_rate_label">预计日用量（单位/天）</string>
+    <string name="prescription_create_routine_toggle">同步创建每日服药提醒计划</string>
+    <string name="prescription_existing_routine_hint">当前药物已有启用的服药计划</string>
+    <string name="prescription_submit_batch">一键入库 %1$d 种药品</string>
+    <string name="prescription_submit_disabled_hint">请至少勾选 1 种填写了药名与有效数量的药品</string>
+
+    <string name="prescription_vault_search_hint">搜索处方标题、医院或药名…</string>
+    <string name="prescription_vault_filter_all">全部 %1$d</string>
+    <string name="prescription_vault_filter_favorites">仅收藏 %1$d</string>
+    <string name="prescription_vault_empty_title">暂无保存的处方</string>
+    <string name="prescription_vault_empty_subtitle">拍摄的处方照片会加密保存在应用私有目录，绝不进入系统相册；支持收藏与一键续方入库。</string>
+    <string name="prescription_vault_items_summary">含 %1$d 种药 · %2$d 张照片</string>
+
+    <string name="prescription_detail_edit">编辑信息</string>
+    <string name="prescription_detail_refill_action">按此处方一键续方入库</string>
+    <string name="prescription_detail_delete">删除处方</string>
+    <string name="prescription_detail_delete_confirm_title">删除此处方记录？</string>
+    <string name="prescription_detail_delete_confirm_body">将删除处方记录及其本地加密原图，但不会删除已加入药箱的药物库存批次。</string>
+    <string name="prescription_detail_photos_section">加密处方原图（双指缩放查看）</string>
+    <string name="prescription_detail_items_section">处方药品明细</string>
+    <string name="prescription_detail_batches_section">关联入库批次</string>
+    <string name="prescription_detail_batch_chip">%1$s · 余 %2$s %3$s</string>
+    <string name="prescription_detail_batch_missing">对应批次已用尽或删除</string>
+
+    <string name="settings_export_mode_data_only">纯数据导出（轻量 JSON，不含处方图）</string>
+    <string name="settings_export_mode_with_rx">带处方导出（含压缩原图，强制密码加密）</string>
+    <string name="settings_export_rx_passphrase_required">包含处方原图等敏感隐私，必须设置加密密码后才可导出。</string>
+</resources>

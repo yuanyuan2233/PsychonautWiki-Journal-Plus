@@ -10,6 +10,9 @@ import com.isaakhanimann.journal.ui.tabs.medicinebox.MedicineBoxBatchDetailEntry
 import com.isaakhanimann.journal.ui.tabs.medicinebox.MedicineBoxEntry
 import com.isaakhanimann.journal.ui.tabs.medicinebox.MedicineBoxInboundEntry
 import com.isaakhanimann.journal.ui.tabs.medicinebox.MedicineBoxPolicyEntry
+import com.isaakhanimann.journal.ui.tabs.medicinebox.PrescriptionDetailEntry
+import com.isaakhanimann.journal.ui.tabs.medicinebox.PrescriptionInboundEntry
+import com.isaakhanimann.journal.ui.tabs.medicinebox.PrescriptionVaultEntry
 import com.isaakhanimann.journal.ui.tabs.medicinebox.finder.DrugFinderContributionDraftEntry
 import com.isaakhanimann.journal.ui.tabs.medicinebox.finder.DrugFinderEntry
 import kotlinx.serialization.Serializable
@@ -36,6 +39,12 @@ fun NavGraphBuilder.medicineBoxGraph(navController: NavHostController) {
                             query = query
                         )
                     )
+                },
+                onNavigateToPrescriptionInbound = { sourceUid ->
+                    navController.navigate(PrescriptionInboundRoute(sourcePrescriptionUid = sourceUid))
+                },
+                onNavigateToPrescriptionVault = {
+                    navController.navigate(PrescriptionVaultRoute)
                 }
             )
         }
@@ -43,7 +52,41 @@ fun NavGraphBuilder.medicineBoxGraph(navController: NavHostController) {
             val route = backStackEntry.toRoute<MedicineBoxInboundRoute>()
             MedicineBoxInboundEntry(
                 initialRawCode = route.initialRawCode,
+                onNavigateBack = navController::popBackStack,
+                onNavigateToPrescriptionInbound = {
+                    navController.navigate(PrescriptionInboundRoute(sourcePrescriptionUid = null))
+                }
+            )
+        }
+        composableWithTransitions<PrescriptionInboundRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<PrescriptionInboundRoute>()
+            PrescriptionInboundEntry(
+                sourcePrescriptionUid = route.sourcePrescriptionUid,
                 onNavigateBack = navController::popBackStack
+            )
+        }
+        composableWithTransitions<PrescriptionVaultRoute> {
+            PrescriptionVaultEntry(
+                onNavigateBack = navController::popBackStack,
+                onNavigateToInbound = {
+                    navController.navigate(PrescriptionInboundRoute(sourcePrescriptionUid = null))
+                },
+                onNavigateToDetail = { uid ->
+                    navController.navigate(PrescriptionDetailRoute(prescriptionUid = uid))
+                }
+            )
+        }
+        composableWithTransitions<PrescriptionDetailRoute> { backStackEntry ->
+            val route = backStackEntry.toRoute<PrescriptionDetailRoute>()
+            PrescriptionDetailEntry(
+                prescriptionUid = route.prescriptionUid,
+                onNavigateBack = navController::popBackStack,
+                onNavigateToRefill = { uid ->
+                    navController.navigate(PrescriptionInboundRoute(sourcePrescriptionUid = uid))
+                },
+                onNavigateToBatchDetail = { batchId ->
+                    navController.navigate(MedicineBoxBatchDetailRoute(batchId = batchId))
+                }
             )
         }
         composableWithTransitions<MedicineBoxBatchDetailRoute> { backStackEntry ->
@@ -115,4 +158,17 @@ data class DrugFinderRoute(
 data class DrugFinderContributionDraftRoute(
     val pharmacyId: String? = null,
     val formulationId: String? = null
+)
+
+@Serializable
+data class PrescriptionInboundRoute(
+    val sourcePrescriptionUid: String? = null
+)
+
+@Serializable
+object PrescriptionVaultRoute
+
+@Serializable
+data class PrescriptionDetailRoute(
+    val prescriptionUid: String
 )

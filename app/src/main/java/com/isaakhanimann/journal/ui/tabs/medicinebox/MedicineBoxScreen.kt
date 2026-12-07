@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.ui.tabs.medicinebox
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,10 +15,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.LocalPharmacy
 import androidx.compose.material.icons.outlined.Medication
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
@@ -25,6 +29,7 @@ import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,10 +37,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -75,8 +85,12 @@ fun MedicineBoxScreen(
     onSelectGroup: (groupKey: String) -> Unit,
     onNavigateToInbound: (initialRawCode: String?) -> Unit,
     onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit,
-    onOpenCheckDialog: (MedicationMemoryPendingItem) -> Unit
+    onOpenCheckDialog: (MedicationMemoryPendingItem) -> Unit,
+    onNavigateToPrescriptionInbound: () -> Unit = {},
+    onNavigateToPrescriptionVault: () -> Unit = {}
 ) {
+    var isFabExpanded by remember { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -92,6 +106,12 @@ fun MedicineBoxScreen(
                             contentDescription = stringResource(R.string.medicine_box_action_search)
                         )
                     }
+                    IconButton(onClick = onNavigateToPrescriptionVault) {
+                        Icon(
+                            imageVector = Icons.Outlined.ReceiptLong,
+                            contentDescription = stringResource(R.string.prescription_vault_title)
+                        )
+                    }
                     IconButton(onClick = { onNavigateToDrugFinder(null, null) }) {
                         Icon(
                             imageVector = Icons.Outlined.LocalPharmacy,
@@ -102,16 +122,84 @@ fun MedicineBoxScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { onNavigateToInbound(null) },
-                icon = {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AnimatedVisibility(visible = isFabExpanded) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.prescription_fab_scan_rx),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    isFabExpanded = false
+                                    onNavigateToPrescriptionInbound()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Description,
+                                    contentDescription = stringResource(R.string.prescription_fab_scan_rx)
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                shadowElevation = 2.dp
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.medicine_box_fab_scan_box),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    isFabExpanded = false
+                                    onNavigateToInbound(null)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CameraAlt,
+                                    contentDescription = stringResource(R.string.medicine_box_fab_scan_box)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FloatingActionButton(
+                    onClick = { isFabExpanded = !isFabExpanded }
+                ) {
                     Icon(
-                        imageVector = Icons.Outlined.CameraAlt,
-                        contentDescription = null
+                        imageVector = if (isFabExpanded) Icons.Outlined.Close else Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.prescription_fab_expand)
                     )
-                },
-                text = { Text(stringResource(R.string.medicine_box_fab_scan_box)) }
-            )
+                }
+            }
         }
     ) { padding ->
         LazyColumn(
