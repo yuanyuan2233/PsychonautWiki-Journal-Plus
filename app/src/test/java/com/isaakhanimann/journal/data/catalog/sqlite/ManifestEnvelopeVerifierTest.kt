@@ -77,14 +77,16 @@ class ManifestEnvelopeVerifierTest {
         )
     )
 
-    private fun resolveAssetManifest(): File {
+    private fun resolveAssetFile(assetRelativePath: String): File {
         val candidates = listOf(
-            File("src/main/assets/pharma_packs/manifest.json"),
-            File("app/src/main/assets/pharma_packs/manifest.json")
+            File("src/main/assets/$assetRelativePath"),
+            File("app/src/main/assets/$assetRelativePath")
         )
         return candidates.firstOrNull { it.isFile }
-            ?: error("找不到 assets/pharma_packs/manifest.json（cwd=${File(".").absolutePath}）")
+            ?: error("找不到 assets/$assetRelativePath（cwd=${File(".").absolutePath}）")
     }
+
+    private fun resolveAssetManifest(): File = resolveAssetFile("pharma_packs/manifest.json")
 
     @Test
     fun assetManifestVerifiesWithProductionKeysAndContainsOnlyCorePack() {
@@ -109,6 +111,19 @@ class ManifestEnvelopeVerifierTest {
             "核心药理库 golden_check 不应再强卡 L3 manufactured_product_variant 行数",
             "manufactured_product_variant" in corePack.goldenCheck.minTableRows
         )
+
+        val assetArtifact = corePack.artifacts.first { it.url.startsWith("asset://") }
+        assertEquals("内置资产必须使用 raw 编码以避免 AGP 剥离 .gz 后缀", "raw", assetArtifact.encoding)
+        assertFalse("内置资产 URL 不应以 .gz 结尾", assetArtifact.url.endsWith(".gz"))
+
+        val assetRelPath = assetArtifact.url.removePrefix("asset://")
+        val assetFile = resolveAssetFile(assetRelPath)
+        assertEquals(assetArtifact.size, assetFile.length())
+        assertEquals(assetArtifact.uncompressedSize, assetFile.length())
+        val actualSha256 = MessageDigest.getInstance("SHA-256")
+            .digest(assetFile.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        assertEquals(assetArtifact.sha256, actualSha256)
     }
 
     @Test

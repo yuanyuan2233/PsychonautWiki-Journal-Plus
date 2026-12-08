@@ -492,6 +492,7 @@ class DefaultDataPackManager @Inject constructor(
             if (!integrityOk) {
                 extractAndVerifyBuiltInAsset(
                     assetPath = assetPath,
+                    encoding = artifact.encoding,
                     descriptor = descriptor,
                     expectedSha256 = artifact.sha256,
                     expectedUncompressedSize = artifact.uncompressedSize,
@@ -523,6 +524,7 @@ class DefaultDataPackManager @Inject constructor(
 
     private fun extractAndVerifyBuiltInAsset(
         assetPath: String,
+        encoding: String,
         descriptor: DataPackDescriptorDto,
         expectedSha256: String,
         expectedUncompressedSize: Long,
@@ -530,21 +532,48 @@ class DefaultDataPackManager @Inject constructor(
     ) {
         val tempDb = File(targetDb.parentFile, "${targetDb.name}.tmp")
         try {
-            val compressedDigest = MessageDigest.getInstance("SHA-256")
-            val uncompressedSha256 = appContext.assets.open(assetPath).use { rawStream ->
-                DigestInputStream(BufferedInputStream(rawStream), compressedDigest).use { dis ->
-                    decompressGzipBoundedAndHash(
-                        input = dis,
-                        outputFile = tempDb,
-                        maxUncompressedBytes = expectedUncompressedSize.coerceAtLeast(1L)
-                    )
+            val maxBytes = expectedUncompressedSize.coerceAtLeast(1L)
+            val normalizedEncoding = encoding.trim().lowercase(Locale.ROOT)
+            val artifactSha256: String
+            val uncompressedSha256: String
+
+            when (normalizedEncoding) {
+                "raw" -> {
+                    val rawSha256 = appContext.assets.open(assetPath).use { rawStream ->
+                        copyStreamBoundedAndHash(
+                            input = BufferedInputStream(rawStream),
+                            outputFile = tempDb,
+                            maxBytes = maxBytes
+                        )
+                    }
+                    artifactSha256 = rawSha256
+                    uncompressedSha256 = rawSha256
+                }
+
+                "gzip" -> {
+                    val compressedDigest = MessageDigest.getInstance("SHA-256")
+                    uncompressedSha256 = appContext.assets.open(assetPath).use { rawStream ->
+                        DigestInputStream(BufferedInputStream(rawStream), compressedDigest).use { dis ->
+                            decompressGzipBoundedAndHash(
+                                input = dis,
+                                outputFile = tempDb,
+                                maxUncompressedBytes = maxBytes
+                            )
+                        }
+                    }
+                    artifactSha256 = compressedDigest.digest().joinToString("") { "%02x".format(it) }
+                }
+
+                else -> {
+                    Log.e(TAG, "Unsupported built-in asset encoding '$encoding' for ${descriptor.packId}")
+                    return
                 }
             }
-            val actualCompressedSha256 = compressedDigest.digest().joinToString("") { "%02x".format(it) }
-            if (!actualCompressedSha256.equals(expectedSha256, ignoreCase = true)) {
+
+            if (!artifactSha256.equals(expectedSha256, ignoreCase = true)) {
                 Log.e(
                     TAG,
-                    "Built-in asset sha256 mismatch for ${descriptor.packId}: $actualCompressedSha256 != $expectedSha256"
+                    "Built-in asset sha256 mismatch for ${descriptor.packId}: $artifactSha256 != $expectedSha256"
                 )
                 return
             }
@@ -791,23 +820,27 @@ class DefaultDataPackManager @Inject constructor(
     }
 
     private fun copyFileBoundedAndHash(source: File, outputFile: File, maxBytes: Long): String {
+        BufferedInputStream(FileInputStream(source)).use { bis ->
+            return copyStreamBoundedAndHash(bis, outputFile, maxBytes)
+        }
+    }
+
+    private fun copyStreamBoundedAndHash(input: InputStream, outputFile: File, maxBytes: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
         val buffer = ByteArray(16 * 1024)
-        BufferedInputStream(FileInputStream(source)).use { bis ->
-            FileOutputStream(outputFile).use { fos ->
-                while (true) {
-                    val count = bis.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > maxBytes) {
-                        throw IOException("文件体积超出上限（$maxBytes 字节）")
-                    }
-                    digest.update(buffer, 0, count)
-                    fos.write(buffer, 0, count)
+        FileOutputStream(outputFile).use { fos ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > maxBytes) {
+                    throw IOException("文件体积超出上限（$maxBytes 字节）")
                 }
-                fos.fd.sync()
+                digest.update(buffer, 0, count)
+                fos.write(buffer, 0, count)
             }
+            fos.fd.sync()
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }

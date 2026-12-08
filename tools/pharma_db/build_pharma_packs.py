@@ -800,6 +800,12 @@ def main() -> None:
     parser.add_argument("--snapshot-date", default=None, help="药房快照日期 YYYY-MM-DD")
     parser.add_argument("--built-at-epoch-millis", type=int, default=None, help="构建时间戳（毫秒）")
     parser.add_argument("--out-dir", default=str(OUT_DIR), help="产物输出目录")
+    parser.add_argument(
+        "--asset-encoding",
+        choices=["raw", "gzip"],
+        default="raw",
+        help="内置资产打包编码（raw 直接输出 .db，避免 AGP 自动解压剥离 .gz 后缀；gzip 输出 .db.gz）",
+    )
     parser.add_argument("--include-demo-region", action="store_true", help="是否同时构建并签入上海测试样例药房包（默认仅构建核心药理库）")
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
@@ -843,8 +849,15 @@ def main() -> None:
                 built_at_epoch_millis=built_at_ms,
             )
 
-    core_gz = deterministic_gzip(core_raw, "core-pharma-v2.db")
-    (out_dir / "core-pharma-v2.db.gz").write_bytes(core_gz)
+    core_gz: bytes | None = None
+    if args.asset_encoding == "raw":
+        core_artifact_bytes = core_raw
+        core_artifact_name = "core-pharma-v2.db"
+    else:
+        core_gz = deterministic_gzip(core_raw, "core-pharma-v2.db")
+        core_artifact_bytes = core_gz
+        core_artifact_name = "core-pharma-v2.db.gz"
+    (out_dir / core_artifact_name).write_bytes(core_artifact_bytes)
 
     packs: list[dict[str, Any]] = [
         {
@@ -855,10 +868,10 @@ def main() -> None:
             "requires": {},
             "artifacts": [
                 {
-                    "encoding": "gzip",
-                    "url": "asset://pharma_packs/core-pharma-v2.db.gz",
-                    "sha256": sha256_bytes(core_gz),
-                    "size": len(core_gz),
+                    "encoding": args.asset_encoding,
+                    "url": f"asset://pharma_packs/{core_artifact_name}",
+                    "sha256": sha256_bytes(core_artifact_bytes),
+                    "size": len(core_artifact_bytes),
                     "uncompressed_size": len(core_raw),
                 }
             ],
@@ -941,7 +954,10 @@ def main() -> None:
     (out_dir / "manifest.json").write_bytes(manifest_text.encode("utf-8"))
 
     print("Built v2 read-only packs successfully:")
-    print(f"  core-pharma-v2.db.gz: {len(core_gz)} B (raw {len(core_raw)} B) counts={core_counts}")
+    print(
+        f"  {core_artifact_name} ({args.asset_encoding}): {len(core_artifact_bytes)} B "
+        f"(raw {len(core_raw)} B) counts={core_counts}"
+    )
     if sh_gz is not None and sh_raw is not None:
         print(f"  region-cn-shanghai-v2.db.gz: {len(sh_gz)} B (raw {len(sh_raw)} B) counts={sh_counts}")
     print(f"  manifest.json signed with key_id={args.key_id}")
