@@ -41,8 +41,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 本地优先只读分片包管理器真实实现（S2-MVP）：
- * - 冷启动自动验签并幂等释放内置兜底包（支持生产公钥优先 + 内置资产兼容模式），瞬时失败不死锁；
+ * 本地优先只读分片包管理器真实实现：
+ * - 冷启动自动验签并幂等释放内置核心药理包（Release 严格校验生产公钥，Debug 允许兼容 Demo 公钥），瞬时失败不死锁；
  * - 支持本地 SAF URI 与路径导入签名包（.zip 含 manifest.json + .db/.db.gz，或附带 manifest.json）；
  *   外部未签名裸包在 Release 下硬拒绝（Debug 须显式允许）；
  * - 导入包使用不可变内容哈希文件名（v<ver>_<hash8>.db）防止覆盖陈旧连接池句柄，严格禁止目录穿越；
@@ -452,7 +452,11 @@ class DefaultDataPackManager @Inject constructor(
         val parsed = when (val prodResult = prodVerifier.verifyAndParse(manifestText)) {
             is ManifestVerifyResult.Valid -> prodResult.payload
             is ManifestVerifyResult.Invalid -> {
-                // APK 内置资产受应用包签名保护，若尚未以生产私钥重签内置资产，允许显式兼容本地 Demo 公钥
+                if (!BuildConfig.DEBUG) {
+                    Log.e(TAG, "Built-in manifest verification failed in release build: ${prodResult.reason}")
+                    return false
+                }
+                // 仅 Debug 构建允许回退兼容本地 Demo 测试公钥
                 val compatVerifier = ManifestEnvelopeVerifier(
                     keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = true),
                     defaultPolicy = basePolicy

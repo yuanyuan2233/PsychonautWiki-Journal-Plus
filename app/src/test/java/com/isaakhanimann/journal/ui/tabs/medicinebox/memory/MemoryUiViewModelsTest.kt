@@ -218,11 +218,14 @@ class MemoryUiViewModelsTest {
         assertTrue(uiState.shouldShowSafetyReference)
         assertTrue(uiState.canSnooze)
 
-        // 2. Stage 0 Stub 协调器返回 Rejected("Stage 0 Stub") -> 友好 StubCoordinatorNotice 不崩溃
+        // 2. 协调器拒绝请求时 -> 友好映射为 Rejected 反馈不崩溃
         var resolved = false
         viewModel.executeConfirmOnTime(pendingItem) { resolved = true }
         assertFalse(resolved)
-        assertTrue(viewModel.feedback.value is MemoryCheckActionFeedback.StubCoordinatorNotice)
+        assertEquals(
+            MemoryCheckActionFeedback.Rejected("Stage 0 Stub"),
+            viewModel.feedback.value
+        )
         assertEquals(1, coordinator.confirmOnTimeRequests.size)
 
         // 3. 推迟 +30m -> CAS 更新 SNOOZED + snoozeUntil + 写入 MemoryStateTransition

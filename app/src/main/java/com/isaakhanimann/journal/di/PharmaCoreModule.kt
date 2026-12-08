@@ -9,9 +9,6 @@ import com.isaakhanimann.journal.data.datapack.DataPackEndpointProvider
 import com.isaakhanimann.journal.data.datapack.DataPackManager
 import com.isaakhanimann.journal.data.datapack.DefaultDataPackManager
 import com.isaakhanimann.journal.data.datapack.RegionProfile
-import com.isaakhanimann.journal.data.finder.DrugFinderRepository
-import com.isaakhanimann.journal.data.finder.PharmacyDirectoryItem
-import com.isaakhanimann.journal.data.finder.PharmacySearchFilter
 import com.isaakhanimann.journal.data.inventory.DrugCodePreParser
 import com.isaakhanimann.journal.data.inventory.ParsedDrugCode
 import com.isaakhanimann.journal.data.inventory.ResolvedDrugCodeResult
@@ -31,22 +28,19 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flowOf
 import javax.inject.Singleton
 
 /**
- * S2-MVP（S1-A/B/C 最小化验证）核心契约绑定模块：
- * - DataPackManager、ClinicalDrugCatalogReader、NcnnOfflineOcrEngine、
- *   MedicationActionCoordinator 与记忆/补药/静音三引擎均已切换为真实实现；
- * - DrugFinderRepository 按要求保留零副作用 Stub（本阶段不做找药单元）。
+ * 药理与药箱核心引擎依赖注入模块：
+ * 绑定只读药理目录、本地离线数据包管理器、离线 OCR、追溯码解析、
+ * 跨模块原子协调器以及服药记忆/补药/提醒引擎的正式实现。
  */
 @Module
 @InstallIn(SingletonComponent::class)
-object ContractStubModule {
+object PharmaCoreModule {
 
     @Singleton
     @Provides
@@ -131,15 +125,6 @@ object ContractStubModule {
                 needsRemoteExpirySync = parsed.codeType == BatchCodeType.CN_TRACE_20 && parsed.expiryEpochDay == null
             )
         }
-    }
-
-    @Singleton
-    @Provides
-    fun provideDrugFinderRepository(): DrugFinderRepository = object : DrugFinderRepository {
-        override suspend fun searchPharmacies(filter: PharmacySearchFilter): List<PharmacyDirectoryItem> = emptyList()
-        override suspend fun listAvailableCities(): List<String> = listOf("cn-shanghai")
-        override fun observeSavedPharmacyIds(): Flow<Set<String>> = flowOf(emptySet())
-        override suspend fun toggleSavedPharmacy(item: PharmacyDirectoryItem): Boolean = false
     }
 
     @Singleton

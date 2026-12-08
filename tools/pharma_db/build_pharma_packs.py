@@ -800,6 +800,7 @@ def main() -> None:
     parser.add_argument("--snapshot-date", default=None, help="药房快照日期 YYYY-MM-DD")
     parser.add_argument("--built-at-epoch-millis", type=int, default=None, help="构建时间戳（毫秒）")
     parser.add_argument("--out-dir", default=str(OUT_DIR), help="产物输出目录")
+    parser.add_argument("--include-demo-region", action="store_true", help="是否同时构建并签入上海测试样例药房包（默认仅构建核心药理库）")
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
 
@@ -818,6 +819,8 @@ def main() -> None:
     moieties, metabolites, formulations, rules, extra_aliases = collect_combined_clinical_catalog()
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in PRODUCT_VARIANTS}
 
+    sh_raw: bytes | None = None
+    sh_counts: dict[str, int] | None = None
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         core_raw, core_counts = build_core_pharma_db(
@@ -830,70 +833,67 @@ def main() -> None:
             rules=rules,
             extra_aliases=extra_aliases,
         )
-        sh_raw, sh_counts = build_shanghai_region_db(
-            tmp_dir / "region-cn-shanghai-v2.db",
-            moieties=moieties,
-            formulations=formulations,
-            formulation_to_variant=formulation_to_variant,
-            snapshot_date=snapshot_date,
-            built_at_epoch_millis=built_at_ms,
-        )
+        if args.include_demo_region:
+            sh_raw, sh_counts = build_shanghai_region_db(
+                tmp_dir / "region-cn-shanghai-v2.db",
+                moieties=moieties,
+                formulations=formulations,
+                formulation_to_variant=formulation_to_variant,
+                snapshot_date=snapshot_date,
+                built_at_epoch_millis=built_at_ms,
+            )
 
     core_gz = deterministic_gzip(core_raw, "core-pharma-v2.db")
-    sh_gz = deterministic_gzip(sh_raw, "region-cn-shanghai-v2.db")
-
     (out_dir / "core-pharma-v2.db.gz").write_bytes(core_gz)
-    (out_dir / "region-cn-shanghai-v2.db.gz").write_bytes(sh_gz)
 
-    payload = {
-        "manifest_version": 1,
-        "issued_at": issued_at,
-        "expires_at": expires_at,
-        "pack_schema_version": PACK_SCHEMA_VERSION,
-        "min_app_version": 73,
-        "max_app_version": None,
-        "revoked_versions": {},
-        "packs": [
-            {
-                "pack_id": "core-pharma",
-                "pack_type": "CORE_PHARMA",
-                "city_code": None,
-                "data_version": DATA_VERSION,
-                "requires": {},
-                "artifacts": [
-                    {
-                        "encoding": "gzip",
-                        "url": "asset://pharma_packs/core-pharma-v2.db.gz",
-                        "sha256": sha256_bytes(core_gz),
-                        "size": len(core_gz),
-                        "uncompressed_size": len(core_raw),
-                    }
-                ],
-                "patches": [],
-                "golden_check": {
-                    # 核心药理库以 L1/L2/L4 与别名桥表为必需资产；L3 manufactured_product_variant 为可选兼容表，不设强行数门禁
-                    "min_table_rows": {
-                        "active_moiety": 70,
-                        "active_metabolite": 15,
-                        "clinical_formulation": 85,
-                        "drug_interaction_rule": 18,
-                        "legacy_name_alias": 300,
-                    },
-                    "required_probe_ids": [
-                        "frm:acetaminophen:tablet:ir:500mg",
-                        "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
-                        "frm:acetaminophen_codeine:tablet:ir:300_15mg",
-                        "frm:ibuprofen:capsule:er:300mg",
-                        "frm:aspirin:tablet:ec:100mg",
-                        "frm:midazolam:tablet:ir:15mg",
-                        "frm:paliperidone_palmitate:injection:depot:100mg",
-                        "frm:bupropion:tablet:sr:150mg",
-                        "frm:bupropion:tablet:er:150mg",
-                        "frm:lamotrigine:tablet:ir:25mg",
-                        "frm:estradiol_valerate:tablet:ir:1mg",
-                    ],
+    packs: list[dict[str, Any]] = [
+        {
+            "pack_id": "core-pharma",
+            "pack_type": "CORE_PHARMA",
+            "city_code": None,
+            "data_version": DATA_VERSION,
+            "requires": {},
+            "artifacts": [
+                {
+                    "encoding": "gzip",
+                    "url": "asset://pharma_packs/core-pharma-v2.db.gz",
+                    "sha256": sha256_bytes(core_gz),
+                    "size": len(core_gz),
+                    "uncompressed_size": len(core_raw),
+                }
+            ],
+            "patches": [],
+            "golden_check": {
+                # 核心药理库以 L1/L2/L4 与别名桥表为必需资产；L3 manufactured_product_variant 为可选兼容表，不设强行数门禁
+                "min_table_rows": {
+                    "active_moiety": 70,
+                    "active_metabolite": 15,
+                    "clinical_formulation": 85,
+                    "drug_interaction_rule": 18,
+                    "legacy_name_alias": 300,
                 },
+                "required_probe_ids": [
+                    "frm:acetaminophen:tablet:ir:500mg",
+                    "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
+                    "frm:acetaminophen_codeine:tablet:ir:300_15mg",
+                    "frm:ibuprofen:capsule:er:300mg",
+                    "frm:aspirin:tablet:ec:100mg",
+                    "frm:midazolam:tablet:ir:15mg",
+                    "frm:paliperidone_palmitate:injection:depot:100mg",
+                    "frm:bupropion:tablet:sr:150mg",
+                    "frm:bupropion:tablet:er:150mg",
+                    "frm:lamotrigine:tablet:ir:25mg",
+                    "frm:estradiol_valerate:tablet:ir:1mg",
+                ],
             },
+        }
+    ]
+
+    sh_gz: bytes | None = None
+    if args.include_demo_region and sh_raw is not None:
+        sh_gz = deterministic_gzip(sh_raw, "region-cn-shanghai-v2.db")
+        (out_dir / "region-cn-shanghai-v2.db.gz").write_bytes(sh_gz)
+        packs.append(
             {
                 "pack_id": "region-cn-shanghai",
                 "pack_type": "REGION_PHARMACY",
@@ -922,8 +922,18 @@ def main() -> None:
                         "sh_demo_20",
                     ],
                 },
-            },
-        ],
+            }
+        )
+
+    payload = {
+        "manifest_version": 1,
+        "issued_at": issued_at,
+        "expires_at": expires_at,
+        "pack_schema_version": PACK_SCHEMA_VERSION,
+        "min_app_version": 73,
+        "max_app_version": None,
+        "revoked_versions": {},
+        "packs": packs,
     }
 
     envelope = sign_manifest(payload, args.key_id, priv_key)
@@ -932,7 +942,8 @@ def main() -> None:
 
     print("Built v2 read-only packs successfully:")
     print(f"  core-pharma-v2.db.gz: {len(core_gz)} B (raw {len(core_raw)} B) counts={core_counts}")
-    print(f"  region-cn-shanghai-v2.db.gz: {len(sh_gz)} B (raw {len(sh_raw)} B) counts={sh_counts}")
+    if sh_gz is not None and sh_raw is not None:
+        print(f"  region-cn-shanghai-v2.db.gz: {len(sh_gz)} B (raw {len(sh_raw)} B) counts={sh_counts}")
     print(f"  manifest.json signed with key_id={args.key_id}")
 
 

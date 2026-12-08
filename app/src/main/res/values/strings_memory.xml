@@ -38,7 +38,6 @@
     <string name="memory_banner_replenish_header">Refill Reference (%1$d)</string>
     <string name="memory_banner_stock_ratio">Remaining %1$s / %2$s (%3$d%%)</string>
     <string name="memory_banner_days_remaining">Est. %1$s days left</string>
-    <string name="memory_banner_find_pharmacy">Find Stock</string>
     <string name="memory_banner_expand">Expand</string>
     <string name="memory_banner_collapse">Collapse</string>
 
@@ -72,9 +71,7 @@
     <string name="memory_dialog_action_skip">Skip</string>
     <string name="memory_dialog_action_revert">Undo Confirmed Dose</string>
     <string name="memory_dialog_mute_single_label">Mute this reminder</string>
-    <string name="memory_dialog_coordinator_stub_notice">Atomic coordinator is currently in Stage 0 stub mode (%1$s); inventory-linked confirmation will activate in Stage 2.</string>
     <string name="memory_dialog_action_rejected">Unable to update: %1$s</string>
-    <string name="memory_dialog_coordinator_stub_safe">Inventory-linked confirmation is unavailable in current stub mode.</string>
     <string name="memory_dialog_action_rejected_safe">Unable to complete this action. Please refresh and try again.</string>
     <string name="memory_dialog_err_conflict">Record state changed concurrently. Please refresh and try again.</string>
     <string name="memory_dialog_err_transition">This action is not allowed in the current state.</string>

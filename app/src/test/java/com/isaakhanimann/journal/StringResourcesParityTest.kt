@@ -7,14 +7,14 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * 门禁单测：校验 Stage 0/1 全部 5 组专属文案文件在 values / values-zh / values-zh-rCN 下 key 集合 100% 对齐。
+ * 门禁单测：校验全部新增特性专属文案文件在 values / values-zh / values-zh-rCN 下 key 集合 100% 对齐。
  */
 class StringResourcesParityTest {
 
     private val featureFiles = listOf(
         "strings_medicinebox.xml",
         "strings_memory.xml",
-        "strings_drugfinder.xml",
+        "strings_prescription.xml",
         "strings_rescue_export.xml",
         "strings_datapack_settings.xml"
     )

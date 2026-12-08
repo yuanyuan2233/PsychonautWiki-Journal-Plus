@@ -570,21 +570,6 @@ private fun ClinicalSafetyReferenceCard(
 private fun FeedbackBanner(feedback: MemoryCheckActionFeedback) {
     when (feedback) {
         MemoryCheckActionFeedback.None -> Unit
-        is MemoryCheckActionFeedback.StubCoordinatorNotice -> {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.memory_dialog_coordinator_stub_safe),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(10.dp)
-                )
-            }
-        }
-
         is MemoryCheckActionFeedback.Rejected -> {
             val safeMessage = when {
                 feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_CONFLICT ||

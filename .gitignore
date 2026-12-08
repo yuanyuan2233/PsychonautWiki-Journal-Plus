@@ -142,7 +142,7 @@ certs/
 secrets/
 .secrets/
 
-# Read-only pharma/region binary packs & local database backups (only the two tiny baseline demo packs are tracked)
+# Read-only pharma/region binary packs & local database backups (only the baseline core pharma pack is tracked)
 *.db
 *.db-wal
 *.db-shm
@@ -154,4 +154,3 @@ secrets/
 *.ncnn.param
 app/src/main/assets/pharma_packs/*.db.gz
 !app/src/main/assets/pharma_packs/core-pharma-v2.db.gz
-!app/src/main/assets/pharma_packs/region-cn-shanghai-v2.db.gz

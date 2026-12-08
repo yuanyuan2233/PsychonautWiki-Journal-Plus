@@ -29,7 +29,6 @@ fun MedicineBoxEntry(
     onNavigateToInbound: (initialRawCode: String?) -> Unit,
     onNavigateToBatchDetail: (batchId: Long) -> Unit,
     onNavigateToPolicy: (targetKey: String?) -> Unit,
-    onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit,
     onNavigateToPrescriptionInbound: (sourcePrescriptionUid: String?) -> Unit = {},
     onNavigateToPrescriptionVault: () -> Unit = {}
 ) {
@@ -51,8 +50,7 @@ fun MedicineBoxEntry(
             onNavigateBack = { selectedGroupKey = null },
             onNavigateToBatchDetail = onNavigateToBatchDetail,
             onNavigateToPolicy = { groupKey -> onNavigateToPolicy(groupKey) },
-            onNavigateToInbound = { onNavigateToInbound(null) },
-            onNavigateToDrugFinder = onNavigateToDrugFinder
+            onNavigateToInbound = { onNavigateToInbound(null) }
         )
     } else {
         MedicineBoxScreen(
@@ -62,7 +60,6 @@ fun MedicineBoxEntry(
             onSearchQueryChange = viewModel::updateSearchQuery,
             onSelectGroup = { key -> selectedGroupKey = key },
             onNavigateToInbound = onNavigateToInbound,
-            onNavigateToDrugFinder = onNavigateToDrugFinder,
             onOpenCheckDialog = { item -> activeCheckItem = item },
             onNavigateToPrescriptionInbound = { onNavigateToPrescriptionInbound(null) },
             onNavigateToPrescriptionVault = onNavigateToPrescriptionVault

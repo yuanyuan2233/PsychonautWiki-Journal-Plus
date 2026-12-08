@@ -87,18 +87,23 @@ class ManifestEnvelopeVerifierTest {
     }
 
     @Test
-    fun assetManifestVerifiesWithDemoKeysAndAllowsOptionalL3() {
+    fun assetManifestVerifiesWithProductionKeysAndContainsOnlyCorePack() {
         val manifestText = resolveAssetManifest().readText(Charsets.UTF_8)
         val verifier = ManifestEnvelopeVerifier(
-            keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = true),
+            keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false),
             defaultPolicy = ManifestValidationPolicy(
                 currentAppVersion = 73,
-                nowProvider = { Instant.parse("2026-12-03T00:00:00Z") }
+                nowProvider = { Instant.parse("2026-12-09T00:00:00Z") }
             )
         )
         val res = verifier.verifyAndParse(manifestText)
-        assertTrue("资产 manifest.json 应验签通过，实际：$res", res is ManifestVerifyResult.Valid)
+        assertTrue("资产 manifest.json 应使用生产公钥验签通过，实际：$res", res is ManifestVerifyResult.Valid)
         val valid = res as ManifestVerifyResult.Valid
+        assertEquals(PackPublicKeyRegistry.PRODUCTION_PRIMARY_KEY_ID, valid.keyId)
+        assertFalse(
+            "稳定版内置资产不得包含测试样例区域药房包",
+            valid.payload.packs.any { it.packId == "region-cn-shanghai" }
+        )
         val corePack = valid.payload.packs.first { it.packId == "core-pharma" }
         assertFalse(
             "核心药理库 golden_check 不应再强卡 L3 manufactured_product_variant 行数",
@@ -108,7 +113,7 @@ class ManifestEnvelopeVerifierTest {
 
     @Test
     fun releaseKeyLookupRejectsDemoSignedManifest() {
-        val manifestText = resolveAssetManifest().readText(Charsets.UTF_8)
+        val demoManifestText = signPayload(samplePayload())
         val releaseLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false)
         val prodKey = releaseLookup(PackPublicKeyRegistry.PRODUCTION_PRIMARY_KEY_ID)
         assertNotNull("Release 构建应内置生产公钥 prod-ed25519-primary-v1", prodKey)
@@ -121,7 +126,7 @@ class ManifestEnvelopeVerifierTest {
                 nowProvider = { Instant.parse("2026-12-03T00:00:00Z") }
             )
         )
-        val res = releaseVerifier.verifyAndParse(manifestText)
+        val res = releaseVerifier.verifyAndParse(demoManifestText)
         assertTrue("Release 构建默认不得信任 Demo 测试公钥", res is ManifestVerifyResult.Invalid)
     }
 

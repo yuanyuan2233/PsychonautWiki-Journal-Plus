@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.LocalPharmacy
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -53,8 +52,7 @@ fun MedicineBoxGroupDetailScreen(
     onNavigateBack: () -> Unit,
     onNavigateToBatchDetail: (batchId: Long) -> Unit,
     onNavigateToPolicy: (targetKey: String) -> Unit,
-    onNavigateToInbound: () -> Unit,
-    onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit
+    onNavigateToInbound: () -> Unit
 ) {
     Scaffold(
         topBar = {
@@ -90,16 +88,6 @@ fun MedicineBoxGroupDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.medicine_box_action_back)
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { onNavigateToDrugFinder(group.primaryFormulationId, group.displayName) }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocalPharmacy,
-                            contentDescription = stringResource(R.string.medicine_box_action_finder)
                         )
                     }
                 }

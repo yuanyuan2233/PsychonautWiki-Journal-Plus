@@ -20,7 +20,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.LocalPharmacy
 import androidx.compose.material.icons.outlined.Medication
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
@@ -84,7 +83,6 @@ fun MedicineBoxScreen(
     onSearchQueryChange: (String) -> Unit,
     onSelectGroup: (groupKey: String) -> Unit,
     onNavigateToInbound: (initialRawCode: String?) -> Unit,
-    onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit,
     onOpenCheckDialog: (MedicationMemoryPendingItem) -> Unit,
     onNavigateToPrescriptionInbound: () -> Unit = {},
     onNavigateToPrescriptionVault: () -> Unit = {}
@@ -110,12 +108,6 @@ fun MedicineBoxScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
                             contentDescription = stringResource(R.string.prescription_vault_title)
-                        )
-                    }
-                    IconButton(onClick = { onNavigateToDrugFinder(null, null) }) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocalPharmacy,
-                            contentDescription = stringResource(R.string.medicine_box_action_finder)
                         )
                     }
                 }
@@ -216,8 +208,7 @@ fun MedicineBoxScreen(
         ) {
             item(key = "memory_pending_banner") {
                 MemoryPendingBannerSlot(
-                    onOpenCheckDialog = onOpenCheckDialog,
-                    onNavigateToDrugFinder = onNavigateToDrugFinder
+                    onOpenCheckDialog = onOpenCheckDialog
                 )
             }
 

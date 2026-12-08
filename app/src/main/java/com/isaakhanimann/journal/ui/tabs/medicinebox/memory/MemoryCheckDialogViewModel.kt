@@ -44,7 +44,6 @@ import javax.inject.Inject
 
 sealed interface MemoryCheckActionFeedback {
     data object None : MemoryCheckActionFeedback
-    data class StubCoordinatorNotice(val rawReason: String) : MemoryCheckActionFeedback
     data class Rejected(val reason: String) : MemoryCheckActionFeedback
 }
 
@@ -645,11 +644,7 @@ class MemoryCheckDialogViewModel private constructor(
             }
 
             is CoordinatorActionResult.Rejected -> {
-                _feedback.value = if (result.reason == STAGE_0_STUB_REASON) {
-                    MemoryCheckActionFeedback.StubCoordinatorNotice(result.reason)
-                } else {
-                    MemoryCheckActionFeedback.Rejected(result.reason)
-                }
+                _feedback.value = MemoryCheckActionFeedback.Rejected(result.reason)
             }
         }
     }
@@ -730,6 +725,5 @@ class MemoryCheckDialogViewModel private constructor(
         internal const val FEEDBACK_CODE_HIGH_RISK_ACK = "ERR_HIGH_RISK_ACK"
         internal const val FEEDBACK_CODE_GENERIC = "ERR_GENERIC"
         private const val RECENT_CONSUME_LIMIT: Int = 2
-        private const val STAGE_0_STUB_REASON = "Stage 0 Stub"
     }
 }

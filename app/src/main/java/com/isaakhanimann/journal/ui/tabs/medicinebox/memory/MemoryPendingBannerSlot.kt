@@ -15,10 +15,8 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,13 +45,12 @@ import com.isaakhanimann.journal.ui.tabs.search.substance.roa.toReadableString
 import kotlin.math.roundToInt
 
 /**
- * 药箱顶部动态待核对服药与补药预警槽位（Stage 1-C 填充，严禁修改函数签名）。
+ * 药箱顶部动态待核对服药与补药预警槽位。
  * 无待确认服药且无活跃补药预警时完全不占位（0dp）。
  */
 @Composable
 fun MemoryPendingBannerSlot(
-    onOpenCheckDialog: (MedicationMemoryPendingItem) -> Unit,
-    onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit
+    onOpenCheckDialog: (MedicationMemoryPendingItem) -> Unit
 ) {
     val viewModel: MemoryPendingBannerViewModel = hiltViewModel()
     val bannerFlow = remember(viewModel) {
@@ -215,8 +212,7 @@ fun MemoryPendingBannerSlot(
                                 HorizontalDivider()
                             }
                             ReplenishmentAlertRow(
-                                alert = alert,
-                                onNavigateToDrugFinder = onNavigateToDrugFinder
+                                alert = alert
                             )
                         }
                     }
@@ -288,8 +284,7 @@ private fun PendingMemoryItemRow(
 
 @Composable
 private fun ReplenishmentAlertRow(
-    alert: ReplenishmentAlertDto,
-    onNavigateToDrugFinder: (formulationId: String?, query: String?) -> Unit
+    alert: ReplenishmentAlertDto
 ) {
     val (containerColor, contentColor) = MemoryUiFormatters.replenishmentLevelColors(alert.alertLevel)
     val displayName = SubstanceLocalizationHelper.getSubstanceDisplayName(alert.displayName)
@@ -352,18 +347,6 @@ private fun ReplenishmentAlertRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-
-        FilledTonalButton(
-            onClick = { onNavigateToDrugFinder(alert.formulationId, alert.displayName) }
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Place,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.size(4.dp))
-            Text(text = stringResource(R.string.memory_banner_find_pharmacy))
         }
     }
 }
