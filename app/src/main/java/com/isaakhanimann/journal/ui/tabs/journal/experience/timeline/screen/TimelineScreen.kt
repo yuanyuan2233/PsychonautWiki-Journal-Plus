@@ -55,14 +55,21 @@ import com.isaakhanimann.journal.ui.tabs.journal.experience.components.TimeDispl
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
 import com.isaakhanimann.journal.ui.tabs.journal.experience.timeline.AllTimelines
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 
 @Composable
 fun TimelineScreen(
     navigateBack: () -> Unit = {},
+    navigateToPkPanorama: (experienceId: Int, consumerName: String?) -> Unit = { _, _ -> },
     viewModel: TimelineScreenViewModel = hiltViewModel()
 ) {
     TimelineScreen(
@@ -70,6 +77,12 @@ fun TimelineScreen(
         timelineDisplayOption = viewModel.timelineDisplayOptionFlow.collectAsState().value,
         timeDisplayOption = viewModel.timeDisplayOptionFlow.collectAsState().value,
         navigateBack = navigateBack,
+        onOpenPkPanorama = {
+            navigateToPkPanorama(
+                viewModel.experienceId,
+                viewModel.consumerName.takeUnless { it == YOU }
+            )
+        },
     )
 }
 
@@ -80,7 +93,9 @@ fun TimelineScreen(
      timelineDisplayOption: TimelineDisplayOption,
      timeDisplayOption: TimeDisplayOption,
      navigateBack: () -> Unit = {},
+     onOpenPkPanorama: (() -> Unit)? = null,
 ) {
+    val isZh = SubstanceLocalizationHelper.isChinese()
     BackHandler(onBack = navigateBack)
     Scaffold(
         topBar = {
@@ -92,6 +107,19 @@ fun TimelineScreen(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.journal_action_back)
                         )
+                    }
+                },
+                actions = {
+                    if (onOpenPkPanorama != null) {
+                        TextButton(onClick = onOpenPkPanorama) {
+                            Icon(
+                                imageVector = Icons.Default.Timeline,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isZh) "血药全景" else "PK Panorama")
+                        }
                     }
                 }
             )

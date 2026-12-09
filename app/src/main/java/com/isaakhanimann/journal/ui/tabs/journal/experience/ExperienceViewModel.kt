@@ -32,7 +32,6 @@ import com.isaakhanimann.journal.data.room.experiences.entities.CustomSubstance
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.relations.IngestionWithCompanionAndCustomUnit
 import com.isaakhanimann.journal.data.substances.EnzymaticDdiFinding
-import com.isaakhanimann.journal.data.substances.EnzymaticDdiModifier
 import com.isaakhanimann.journal.data.substances.PkCustomizationStore
 import com.isaakhanimann.journal.data.substances.SubstancePkCustomization
 import com.isaakhanimann.journal.data.substances.UnifiedSubstanceResolver
@@ -59,9 +58,7 @@ import com.isaakhanimann.journal.ui.tabs.settings.combinations.CombinationSettin
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.search.substance.ExperienceLivePkSimulation
-import com.isaakhanimann.journal.ui.tabs.search.substance.LivePkSubstanceInput
-import com.isaakhanimann.journal.ui.tabs.search.substance.PkCurveCalculator
-import com.isaakhanimann.journal.ui.tabs.search.substance.RealDoseEvent
+import com.isaakhanimann.journal.ui.tabs.search.substance.LivePkTimelineAssembler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -97,6 +94,7 @@ class ExperienceViewModel @Inject constructor(
     private val routineSchedulerManager: RoutineSchedulerManager,
     private val unifiedSubstanceResolver: UnifiedSubstanceResolver,
     private val pkCustomizationStore: PkCustomizationStore,
+    private val livePkTimelineAssembler: LivePkTimelineAssembler,
     state: SavedStateHandle
 ) : ViewModel() {
 
@@ -444,7 +442,7 @@ class ExperienceViewModel @Inject constructor(
             } else {
                 val (winStart, winEnd) = window
                 val lookbackStart = winStart.minus(
-                    SmartExperienceSelector.MAX_INTERACTION_LOOKBACK_HOURS,
+                    SmartExperienceSelector.MAX_PK_CARRYOVER_LOOKBACK_HOURS,
                     ChronoUnit.HOURS
                 )
                 val minuteNowFlow = currentTimeFlow
@@ -461,186 +459,23 @@ class ExperienceViewModel @Inject constructor(
                     pkContextFlow,
                 ) { windowIngestions, companions, nowMinuteEpoch, includeCarryover, pkContext ->
                     val (customSubstances, pkCustomizations, enabledExtraInteractions) = pkContext
-                    val customByName = customSubstances.associateBy { it.name.lowercase(Locale.ROOT) }
-                    val scheduleHalfLifeMap = loadScheduleHalfLifeMap(windowIngestions.map { it.ingestion })
-                    val companionByName = companions.associateBy { it.substanceName }
-
-                    val activeAllSubstancesByKey = linkedMapOf<String, Substance>()
-                    val activePlotSubstancesByKey = linkedMapOf<String, Substance>()
-                    val groupedEvents = linkedMapOf<String, MutableList<Pair<Substance, RealDoseEvent>>>()
-                    var hasAnyPkEventsInWindow = false
-
-                    for (item in windowIngestions) {
-                        val ing = item.ingestion
-                        if (ing.consumerName != null) continue
-                        val isFromCurrent = ing.experienceId == experienceId
-                        if (!isFromCurrent && !ing.isConfirmed) continue
-
-                        val scheduleHalfLife = ing.routineScheduleId?.let { scheduleHalfLifeMap[it] }
-                        val substance = unifiedSubstanceResolver.resolveSubstance(
-                            substanceName = ing.substanceName,
-                            customSubstances = customSubstances,
-                            scheduleCustomHalfLifeHours = scheduleHalfLife,
-                        ) ?: continue
-
-                        if (!isFromCurrent) {
-                            val washoutHours = SmartExperienceSelector.resolveInteractionWashoutHours(
-                                customHalfLifeHours = scheduleHalfLife,
-                                substance = substance,
-                                route = ing.administrationRoute
-                            )
-                            if (washoutHours <= 0.0 ||
-                                (ing.time.epochSecond + washoutHours * 3600.0) <= winStart.epochSecond
-                            ) {
-                                continue
-                            }
-                        }
-
-                        val canonicalKey = substance.name.lowercase(Locale.ROOT)
-                        activeAllSubstancesByKey.putIfAbsent(canonicalKey, substance)
-                        if (isFromCurrent || includeCarryover) {
-                            activePlotSubstancesByKey.putIfAbsent(canonicalKey, substance)
-                        }
-
-                        val basePk = substance.pharmacokinetics ?: continue
-                        hasAnyPkEventsInWindow = true
-
-                        val pureDose = item.customUnit?.dose?.let { perUnit ->
-                            ing.dose?.times(perUnit)
-                        } ?: ing.dose
-                        val units = item.customUnit?.originalUnit ?: ing.units
-
-                        val customization = pkCustomizations[substance.name]
-                            ?: pkCustomizations[ing.substanceName]
-                            ?: pkCustomizations.entries.firstOrNull {
-                                it.key.equals(substance.name, ignoreCase = true) ||
-                                    it.key.equals(ing.substanceName, ignoreCase = true)
-                            }?.value
-                        val customFraction = customization?.customBioavailabilityFraction
-                            ?: customByName[canonicalKey]?.bioavailabilityFraction
-                            ?: customByName[ing.substanceName.lowercase(Locale.ROOT)]?.bioavailabilityFraction
-                        val bioFactor = basePk.resolveBioavailabilityFraction(
-                            route = ing.administrationRoute,
-                            roa = substance.getRoa(ing.administrationRoute),
-                            customFraction = customFraction,
-                        )
-
-                        val event = RealDoseEvent(
-                            substanceName = ing.substanceName,
-                            timeEpochSecond = ing.time.epochSecond,
-                            dose = pureDose,
-                            units = units,
-                            isFromCurrentExperience = isFromCurrent,
-                            isConfirmed = ing.isConfirmed,
-                            endTimeEpochSecond = ing.endTime?.epochSecond,
-                            route = ing.administrationRoute,
-                            bioavailabilityFactor = bioFactor,
-                        )
-                        groupedEvents.getOrPut(substance.name) { mutableListOf() }.add(substance to event)
-                    }
-
-                    enabledExtraInteractions.forEach { extra ->
-                        val resolvedExtra = resolveExtraSubstance(
-                            extra = extra,
-                            customSubstances = customSubstances,
-                        ) ?: return@forEach
-                        val key = resolvedExtra.name.lowercase(Locale.ROOT)
-                        activeAllSubstancesByKey.putIfAbsent(key, resolvedExtra)
-                        activePlotSubstancesByKey.putIfAbsent(key, resolvedExtra)
-                    }
-
-                    val activeDdiFindings = analyzeDistinctDdiFindings(activeAllSubstancesByKey.values)
-                    val plotDdiFindings = if (includeCarryover) {
-                        activeDdiFindings
-                    } else {
-                        analyzeDistinctDdiFindings(activePlotSubstancesByKey.values)
-                    }
-
-                    val fallbackPalette = listOf(
-                        AppColor.BLUE,
-                        AppColor.TEAL,
-                        AppColor.PURPLE,
-                        AppColor.ORANGE,
-                        AppColor.GREEN,
-                        AppColor.PINK,
-                        AppColor.INDIGO
+                    val assembled = livePkTimelineAssembler.assemble(
+                        windowIngestions = windowIngestions,
+                        companions = companions,
+                        customSubstances = customSubstances,
+                        pkCustomizations = pkCustomizations,
+                        enabledExtraInteractions = enabledExtraInteractions,
+                        windowStartEpochSecond = winStart.epochSecond,
+                        windowEndEpochSecond = winEnd.epochSecond,
+                        currentTimeEpochSecond = nowMinuteEpoch,
+                        consumerName = null,
+                        currentExperienceId = experienceId,
+                        includeCarryover = includeCarryover,
+                        includeUnconfirmedRoutineDoses = false,
                     )
-                    var colorIdx = 0
-
-                    val inputs = groupedEvents.values.mapNotNull { entries ->
-                        val substance = entries.firstOrNull()?.first ?: return@mapNotNull null
-                        val basePk = substance.pharmacokinetics ?: return@mapNotNull null
-                        val events = entries.map { it.second }
-                        if (!includeCarryover && events.none { it.isFromCurrentExperience }) {
-                            return@mapNotNull null
-                        }
-                        val victimFindings = plotDdiFindings.filter {
-                            it.victimName.equals(substance.name, ignoreCase = true)
-                        }
-                        val substanceFindings = plotDdiFindings.filter {
-                            it.victimName.equals(substance.name, ignoreCase = true) ||
-                                it.perpetratorName.equals(substance.name, ignoreCase = true)
-                        }
-                        val adjustedPk = if (victimFindings.isNotEmpty()) {
-                            EnzymaticDdiModifier.applyModifiers(
-                                victimName = substance.name,
-                                basePk = basePk,
-                                findings = victimFindings,
-                            )
-                        } else {
-                            basePk
-                        }
-                        val unadjustedPk = if (victimFindings.isNotEmpty()) basePk else null
-
-                        val resolvedColor = events.firstNotNullOfOrNull { ev ->
-                            companionByName[ev.substanceName]?.color
-                        } ?: companionByName[substance.name]?.color
-                        ?: fallbackPalette[(colorIdx++) % fallbackPalette.size]
-                        val displayName = SubstanceLocalizationHelper.getSubstanceDisplayName(
-                            name = substance.name,
-                            commonNames = substance.commonNames
-                        )
-                        LivePkSubstanceInput(
-                            canonicalName = substance.name,
-                            displayName = displayName,
-                            color = resolvedColor,
-                            pk = adjustedPk,
-                            doseEvents = events,
-                            unadjustedPk = unadjustedPk,
-                            ddiFindings = substanceFindings,
-                        )
-                    }
-
-                    val simulation = if (inputs.isEmpty()) {
-                        if (!includeCarryover && hasAnyPkEventsInWindow) {
-                            PkCurveCalculator.simulateExperienceLivePk(
-                                substances = emptyList(),
-                                windowStartEpochSecond = winStart.epochSecond,
-                                windowEndEpochSecond = winEnd.epochSecond,
-                                currentTimeEpochSecond = nowMinuteEpoch,
-                                includeCarryover = false,
-                            )
-                        } else {
-                            null
-                        }
-                    } else {
-                        val sim = PkCurveCalculator.simulateExperienceLivePk(
-                            substances = inputs,
-                            windowStartEpochSecond = winStart.epochSecond,
-                            windowEndEpochSecond = winEnd.epochSecond,
-                            currentTimeEpochSecond = nowMinuteEpoch,
-                            includeCarryover = includeCarryover,
-                        )
-                        if (sim.profiles.isNotEmpty() || (!includeCarryover && hasAnyPkEventsInWindow)) {
-                            sim
-                        } else {
-                            null
-                        }
-                    }
-
                     PkWindowState(
-                        simulation = simulation,
-                        activeDdiFindings = activeDdiFindings,
+                        simulation = assembled.simulation,
+                        activeDdiFindings = assembled.activeDdiFindings,
                     )
                 }
             }
@@ -678,42 +513,6 @@ class ExperienceViewModel @Inject constructor(
             result[scheduleId] = routineDao.getSchedule(scheduleId)?.customHalfLifeHours
         }
         return result
-    }
-
-    private fun resolveExtraSubstance(
-        extra: String,
-        customSubstances: Collection<CustomSubstance>,
-    ): Substance? {
-        return unifiedSubstanceResolver.resolveSubstance(
-            substanceName = extra,
-            customSubstances = customSubstances,
-        ) ?: if (extra.equals("Grapefruit", ignoreCase = true)) {
-            Substance(
-                name = "Grapefruit",
-                commonNames = listOf("葡萄柚", "西柚", "Grapefruit juice"),
-                url = "",
-                isApproved = false,
-                tolerance = null,
-                crossTolerances = emptyList(),
-                addictionPotential = null,
-                toxicities = emptyList(),
-                categories = emptyList(),
-                roas = emptyList(),
-            )
-        } else {
-            null
-        }
-    }
-
-    private fun analyzeDistinctDdiFindings(
-        substances: Collection<Substance>,
-    ): List<EnzymaticDdiFinding> {
-        val list = substances.toList()
-        if (list.size < 2) return emptyList()
-        return EnzymaticDdiModifier.analyzeCoAdministeredSubstances(list)
-            .distinctBy {
-                "${it.perpetratorName.lowercase(Locale.ROOT)}|${it.victimName.lowercase(Locale.ROOT)}|${it.enzyme.lowercase(Locale.ROOT)}"
-            }
     }
 
     private fun getIngestionElements(sortedIngestionsWith: List<IngestionWithAssociatedData>): List<IngestionElement> {

@@ -106,6 +106,14 @@ data class ExperienceLivePkSimulation(
     val profiles: List<SubstanceLivePkProfile>,
 )
 
+data class PkSampleAtTime(
+    val hoursFromStart: Float,
+    val normalizedTotal: Float,
+    val normalizedParent: Float,
+    val activeEquivalentMg: Double?,
+    val metaboliteNormalized: Map<String, Float>,
+)
+
 object PkCurveCalculator {
 
     private val LN2 = ln(2.0)
@@ -1113,7 +1121,7 @@ object PkCurveCalculator {
         val points = sortedSetOf<Double>()
         points.add(0.0)
         points.add(horizonHours)
-        val steps = uniformSteps.coerceIn(60, 240)
+        val steps = uniformSteps.coerceIn(60, 480)
         for (i in 0..steps) {
             points.add(horizonHours * i / steps.toDouble())
         }
@@ -1241,5 +1249,106 @@ object PkCurveCalculator {
             }
         }
         return points.toList()
+    }
+
+    /**
+     * 在已生成的实时血药曲线上对任意时刻 [hoursFromStart] 进行二分查找与线性插值读数，
+     * 供前端时间游标实时交互使用，无需重新执行卷积求解。
+     */
+    fun sampleProfileAtHours(
+        profile: SubstanceLivePkProfile,
+        hoursFromStart: Float,
+    ): PkSampleAtTime {
+        val clamped = hoursFromStart.coerceIn(0f, profile.totalHorizonHours.coerceAtLeast(0f))
+        val (normTotal, eqMg) = interpolatePointSeries(profile.totalActivePoints, clamped)
+        val (normParent, _) = interpolatePointSeries(profile.parentPoints, clamped)
+        val metMap = linkedMapOf<String, Float>()
+        for (met in profile.metaboliteSeries) {
+            metMap[met.name] = interpolatePointSeries(met.points, clamped).first
+        }
+        return PkSampleAtTime(
+            hoursFromStart = clamped,
+            normalizedTotal = normTotal,
+            normalizedParent = normParent,
+            activeEquivalentMg = eqMg,
+            metaboliteNormalized = metMap,
+        )
+    }
+
+    /**
+     * 估算从 [fromHours] 起总活性水平衰减至低于 [thresholdNormalized]（默认 5%）的参考剩余小时数。
+     * 若窗口内已跌破阈值则返回实际耗时；若窗口末仍高于阈值则依据有效半衰期按一级指数尾段外推估算。
+     */
+    fun estimateRemainingWashoutHours(
+        profile: SubstanceLivePkProfile,
+        fromHours: Float,
+        thresholdNormalized: Float = 0.05f,
+    ): Double? {
+        val points = profile.totalActivePoints
+        if (points.isEmpty()) return null
+        val startVal = interpolatePointSeries(points, fromHours).first
+        if (startVal <= thresholdNormalized) return 0.0
+
+        val tailPoints = points.filter { it.hoursFromStart >= fromHours }
+        for (i in 1 until tailPoints.size) {
+            val prev = tailPoints[i - 1]
+            val curr = tailPoints[i]
+            if (prev.normalizedValue >= thresholdNormalized && curr.normalizedValue <= thresholdNormalized) {
+                val dv = prev.normalizedValue - curr.normalizedValue
+                val frac = if (abs(dv) > 1e-6f) ((prev.normalizedValue - thresholdNormalized) / dv).coerceIn(0f, 1f) else 0f
+                val crossH = prev.hoursFromStart + (curr.hoursFromStart - prev.hoursFromStart) * frac
+                return (crossH - fromHours).toDouble().coerceAtLeast(0.0)
+            }
+        }
+
+        val lastPt = points.last()
+        val endVal = lastPt.normalizedValue
+        if (endVal <= thresholdNormalized) {
+            return (lastPt.hoursFromStart - fromHours).toDouble().coerceAtLeast(0.0)
+        }
+        val effHl = profile.pk.resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: profile.pk.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: return null
+        val tailExtra = effHl * ln(endVal.toDouble() / thresholdNormalized.toDouble()) / LN2
+        return ((lastPt.hoursFromStart - fromHours).toDouble() + tailExtra).coerceAtLeast(0.0)
+    }
+
+    private fun interpolatePointSeries(
+        points: List<PkPoint>,
+        targetHours: Float,
+    ): Pair<Float, Double?> {
+        if (points.isEmpty()) return 0f to null
+        if (targetHours <= points.first().hoursFromStart) {
+            val first = points.first()
+            return first.normalizedValue to first.activeEquivalentMg
+        }
+        if (targetHours >= points.last().hoursFromStart) {
+            val last = points.last()
+            return last.normalizedValue to last.activeEquivalentMg
+        }
+        var lo = 0
+        var hi = points.lastIndex
+        while (lo + 1 < hi) {
+            val mid = (lo + hi) ushr 1
+            if (points[mid].hoursFromStart <= targetHours) {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        val left = points[lo]
+        val right = points[hi]
+        val span = right.hoursFromStart - left.hoursFromStart
+        if (span <= 1e-6f) {
+            return left.normalizedValue to left.activeEquivalentMg
+        }
+        val frac = ((targetHours - left.hoursFromStart) / span).coerceIn(0f, 1f)
+        val norm = (left.normalizedValue + (right.normalizedValue - left.normalizedValue) * frac).coerceIn(0f, 1f)
+        val eq = if (left.activeEquivalentMg != null && right.activeEquivalentMg != null) {
+            (left.activeEquivalentMg + (right.activeEquivalentMg - left.activeEquivalentMg) * frac.toDouble()).coerceAtLeast(0.0)
+        } else {
+            left.activeEquivalentMg ?: right.activeEquivalentMg
+        }
+        return norm to eq
     }
 }

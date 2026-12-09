@@ -14,6 +14,8 @@ object SmartExperienceSelector {
     const val MAX_WINDOW_HOURS = 48.0
     const val MAX_INTERACTION_WASHOUT_HOURS = 1008.0 // 42 天 (6 周)，覆盖去甲氟西汀 5 周洗脱期与卡利哌嗪 DDCAR
     const val MAX_INTERACTION_LOOKBACK_HOURS = 1008L
+    const val MAX_PK_CARRYOVER_WASHOUT_HOURS = 4320.0 // 180 天，覆盖长效储库注射剂的历史残留回溯
+    const val MAX_PK_CARRYOVER_LOOKBACK_HOURS = 4320L
 
     fun resolveSmartWindowHours(
         customHalfLifeHours: Double?,
@@ -74,12 +76,66 @@ object SmartExperienceSelector {
         substanceEffectiveHalfLifeHours: Double?,
         roaTotalMaxHours: Double?
     ): Double {
+        return resolveWashoutHoursWithCap(
+            customHalfLifeHours = customHalfLifeHours,
+            substanceWashoutHours = substanceWashoutHours,
+            substanceEffectiveHalfLifeHours = substanceEffectiveHalfLifeHours,
+            roaTotalMaxHours = roaTotalMaxHours,
+            maxWashoutHours = MAX_INTERACTION_WASHOUT_HOURS
+        )
+    }
+
+    /**
+     * 计算实时血药曲线历史残留卷积专用的动态回溯窗口（12 ~ 4320 小时 / 180 天）：
+     * 按药物自身实际半衰期×5 或临床洗脱期动态裁定，不再硬编码截断在 42 天。
+     */
+    fun resolvePkCarryoverWashoutHours(
+        customHalfLifeHours: Double?,
+        substance: Substance?,
+        route: AdministrationRoute
+    ): Double {
+        val roaDurationHours = substance
+            ?.getRoa(route)
+            ?.roaDuration
+            ?.total
+            ?.maxInSec
+            ?.let { it.toDouble() / 3600.0 }
+        return resolvePkCarryoverWashoutHours(
+            customHalfLifeHours = customHalfLifeHours,
+            substanceWashoutHours = substance?.pharmacokinetics?.resolvedWashoutHours,
+            substanceEffectiveHalfLifeHours = substance?.pharmacokinetics?.resolvedEffectiveHalfLifeHours,
+            roaTotalMaxHours = roaDurationHours
+        )
+    }
+
+    fun resolvePkCarryoverWashoutHours(
+        customHalfLifeHours: Double?,
+        substanceWashoutHours: Double?,
+        substanceEffectiveHalfLifeHours: Double?,
+        roaTotalMaxHours: Double?
+    ): Double {
+        return resolveWashoutHoursWithCap(
+            customHalfLifeHours = customHalfLifeHours,
+            substanceWashoutHours = substanceWashoutHours,
+            substanceEffectiveHalfLifeHours = substanceEffectiveHalfLifeHours,
+            roaTotalMaxHours = roaTotalMaxHours,
+            maxWashoutHours = MAX_PK_CARRYOVER_WASHOUT_HOURS
+        )
+    }
+
+    private fun resolveWashoutHoursWithCap(
+        customHalfLifeHours: Double?,
+        substanceWashoutHours: Double?,
+        substanceEffectiveHalfLifeHours: Double?,
+        roaTotalMaxHours: Double?,
+        maxWashoutHours: Double
+    ): Double {
         val raw = customHalfLifeHours?.takeIf { it > 0.0 }?.let { it * 5.0 }
             ?: substanceWashoutHours?.takeIf { it > 0.0 }
             ?: substanceEffectiveHalfLifeHours?.takeIf { it > 0.0 }?.let { it * 5.0 }
             ?: roaTotalMaxHours?.takeIf { it > 0.0 }
             ?: MAX_WINDOW_HOURS
-        return raw.coerceIn(MIN_WINDOW_HOURS, MAX_INTERACTION_WASHOUT_HOURS)
+        return raw.coerceIn(MIN_WINDOW_HOURS, maxWashoutHours)
     }
 
     fun selectTargetNonRoutineExperience(

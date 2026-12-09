@@ -25,11 +25,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,16 +81,31 @@ fun ExperiencePkTimelineCard(
     verticalCardPadding: Dp,
     includeCarryover: Boolean = true,
     onToggleIncludeCarryover: (Boolean) -> Unit = {},
+    onExpandPkPanorama: (() -> Unit)? = null,
 ) {
     val isZh = SubstanceLocalizationHelper.isChinese()
     ElevatedCard(modifier = Modifier.padding(vertical = verticalCardPadding)) {
-        CardTitle(
-            title = if (includeCarryover) {
-                if (isZh) "血药与活性代谢物实况 (跨日卷积)" else "Live Plasma & Active Metabolites (42d)"
-            } else {
-                if (isZh) "血药与活性代谢物实况 (仅本次体验)" else "Live Plasma & Active Metabolites (Current)"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            CardTitle(
+                title = if (includeCarryover) {
+                    if (isZh) "血药与活性代谢物实况 (跨日蓄积)" else "Live Plasma & Active Metabolites (Cross-Day)"
+                } else {
+                    if (isZh) "血药与活性代谢物实况 (仅本次体验)" else "Live Plasma & Active Metabolites (Current)"
+                }
+            )
+            if (onExpandPkPanorama != null) {
+                IconButton(onClick = onExpandPkPanorama) {
+                    Icon(
+                        imageVector = Icons.Default.OpenInFull,
+                        contentDescription = if (isZh) "展开全部血药浓度" else "Expand all blood concentrations"
+                    )
+                }
             }
-        )
+        }
         HorizontalDivider()
         ExperiencePkTimelineContent(
             simulation = simulation,
@@ -98,7 +115,8 @@ fun ExperiencePkTimelineCard(
                 .padding(horizontal = horizontalPadding, vertical = 10.dp)
                 .fillMaxWidth(),
             includeCarryover = includeCarryover,
-            onToggleIncludeCarryover = onToggleIncludeCarryover
+            onToggleIncludeCarryover = onToggleIncludeCarryover,
+            onExpandPkPanorama = null
         )
     }
 }
@@ -112,6 +130,7 @@ fun ExperiencePkTimelineContent(
     modifier: Modifier = Modifier,
     includeCarryover: Boolean = true,
     onToggleIncludeCarryover: (Boolean) -> Unit = {},
+    onExpandPkPanorama: (() -> Unit)? = null,
 ) {
     val profiles = simulation.profiles
     if (profiles.isEmpty() && includeCarryover) return
@@ -152,7 +171,10 @@ fun ExperiencePkTimelineContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Icon(
                     imageVector = Icons.Default.Timeline,
                     contentDescription = null,
@@ -162,7 +184,7 @@ fun ExperiencePkTimelineContent(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (includeCarryover) {
-                        if (isZh) "跨日血药与活性代谢物实况 (42天回溯)" else "Cross-Day Plasma & Active Metabolites (42d)"
+                        if (isZh) "跨日血药与活性代谢物实况 (历史残留卷积)" else "Cross-Day Plasma & Active Metabolites"
                     } else {
                         if (isZh) "本次体验实时血药与代谢物实况" else "Current Experience Plasma & Metabolites"
                     },
@@ -170,6 +192,19 @@ fun ExperiencePkTimelineContent(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+            if (onExpandPkPanorama != null) {
+                IconButton(
+                    onClick = onExpandPkPanorama,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.OpenInFull,
+                        contentDescription = if (isZh) "展开全部血药浓度" else "Expand all blood concentrations",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
 
@@ -644,11 +679,11 @@ fun ExperiencePkTimelineContent(
             text = when {
                 includeCarryover && isZh -> {
                     val baselineNote = if (hasDdiBaseline) "，灰细虚线=未受联用影响标准曲线" else ""
-                    "注：按实际服药时间自动追溯过去42天内未排空剂量卷积推算（实线=总活性，虚线=活性代谢物$baselineNote）；仅供参考，个体代谢存在差异。"
+                    "注：按各药实际洗脱期自动追溯历史未排空剂量卷积推算（实线=总活性，虚线=活性代谢物$baselineNote）；仅供参考，个体代谢存在差异。"
                 }
                 includeCarryover -> {
                     val baselineNote = if (hasDdiBaseline) ", fine dashed = unadjusted DDI baseline" else ""
-                    "Note: Multi-dose Bateman convolution across the past 42 days (solid = total active, dashed = active metabolites$baselineNote). Individual clearance varies."
+                    "Note: Multi-dose Bateman convolution across unwashed prior doses by each drug's washout window (solid = total active, dashed = active metabolites$baselineNote). Individual clearance varies."
                 }
                 isZh -> {
                     val baselineNote = if (hasDdiBaseline) "，灰细虚线=未受联用影响标准曲线" else ""
@@ -656,7 +691,7 @@ fun ExperiencePkTimelineContent(
                 }
                 else -> {
                     val baselineNote = if (hasDdiBaseline) ", fine dashed = unadjusted DDI baseline" else ""
-                    "Note: Simulated from doses in this experience only (42d carryover excluded; solid = total active, dashed = active metabolites$baselineNote)."
+                    "Note: Simulated from doses in this experience only (prior carryover excluded; solid = total active, dashed = active metabolites$baselineNote)."
                 }
             },
             style = MaterialTheme.typography.bodySmall,
@@ -811,7 +846,7 @@ private fun OverlayDualScaleBanner(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EnzymaticDdiFindingsBanner(
+internal fun EnzymaticDdiFindingsBanner(
     findings: List<EnzymaticDdiFinding>,
     isZh: Boolean,
 ) {
@@ -889,7 +924,7 @@ private fun EnzymaticDdiFindingsBanner(
 }
 
 @Composable
-private fun PkLegendChip(
+internal fun PkLegendChip(
     color: Color,
     isDashed: Boolean,
     text: String,
@@ -927,7 +962,7 @@ private fun PkLegendChip(
     }
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPkSeriesPath(
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPkSeriesPath(
     points: List<PkPoint>,
     horizonHours: Double,
     padLeft: Float,
@@ -983,7 +1018,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPkSeriesPath(
     )
 }
 
-private fun formatWindowTimeLabel(
+internal fun formatWindowTimeLabel(
     epochSecond: Long,
     firstIngestionTime: Instant,
     timeDisplayOption: TimeDisplayOption,
@@ -1019,7 +1054,7 @@ private fun formatWindowTimeLabel(
     }
 }
 
-private fun formatCompactHours(hours: Double, isZh: Boolean): String {
+internal fun formatCompactHours(hours: Double, isZh: Boolean): String {
     return if (hours >= 48.0) {
         val days = hours / 24.0
         if (isZh) String.format(Locale.ROOT, "%.1f天", days) else String.format(Locale.ROOT, "%.1fd", days)
@@ -1028,7 +1063,7 @@ private fun formatCompactHours(hours: Double, isZh: Boolean): String {
     }
 }
 
-private fun formatEquivalentDoseMg(mg: Double): String {
+internal fun formatEquivalentDoseMg(mg: Double): String {
     return when {
         mg <= 1e-6 -> "0 mg"
         mg < 0.001 -> String.format(Locale.ROOT, "%.2f µg", mg * 1000.0)
@@ -1039,7 +1074,7 @@ private fun formatEquivalentDoseMg(mg: Double): String {
     }
 }
 
-private fun formatMultiplier(multiplier: Double): String {
+internal fun formatMultiplier(multiplier: Double): String {
     return if (multiplier >= 10.0) {
         String.format(Locale.ROOT, "%.1f", multiplier)
     } else {

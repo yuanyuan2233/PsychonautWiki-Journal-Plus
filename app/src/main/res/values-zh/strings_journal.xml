@@ -212,9 +212,9 @@
     <string name="journal_alert_cyp_ddi_header">CYP450 酶代谢相互作用 (%1$s)：%2$s</string>
     <string name="journal_alert_cyp_ddi_with_time">CYP450 酶代谢相互作用 (%1$s，%2$s 前服用)：%3$s</string>
     <string name="journal_cyp_ddi_section_title">CYP450 酶动力学相互作用</string>
-    <string name="journal_pk_carryover_included">含 42 天历史残留</string>
+    <string name="journal_pk_carryover_included">含历史残留</string>
     <string name="journal_pk_current_only">仅看本次体验</string>
-    <string name="journal_pk_current_only_empty">本次体验暂无具血药动力学参数的给药记录（当前已隐藏历史残留，点击上方“含 42 天历史残留”即可恢复叠加）。</string>
+    <string name="journal_pk_current_only_empty">本次体验暂无具血药动力学参数的给药记录（当前已隐藏历史残留，点击上方“含历史残留”即可恢复叠加）。</string>
     <string name="journal_pk_unadjusted_baseline">未受联用影响标准曲线</string>
     <string name="journal_pk_ddi_prodrug_blocked">前药活化受阻</string>
     <string name="journal_pk_ddi_halflife_multiplier">半衰期 ×%1$s</string>

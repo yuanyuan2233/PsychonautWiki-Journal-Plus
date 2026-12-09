@@ -134,6 +134,7 @@ fun ExperienceScreen(
     navigateToEditRatingScreen: (ratingId: Int) -> Unit,
     navigateToEditTimedNoteScreen: (timedNoteId: Int) -> Unit,
     navigateToTimelineScreen: (consumerName: String) -> Unit,
+    navigateToPkPanorama: () -> Unit = {},
     navigateBack: () -> Unit,
 ) {
     val ingestionsWithCompanions = viewModel.ingestionsWithCompanionsFlow.collectAsState().value
@@ -184,6 +185,7 @@ fun ExperienceScreen(
         timeDisplayOption = viewModel.timeDisplayOptionFlow.collectAsState().value,
         onChangeTimeDisplayOption = viewModel::saveTimeDisplayOption,
         navigateToTimelineScreen = navigateToTimelineScreen,
+        navigateToPkPanorama = navigateToPkPanorama,
         areDosageDotsHidden = viewModel.areDosageDotsHiddenFlow.collectAsState().value,
         isTimelineHidden = viewModel.isTimelineHiddenFlow.collectAsState().value,
         onConfirmRoutineIngestion = viewModel::confirmRoutineIngestion,
@@ -248,6 +250,7 @@ fun ExperienceScreen(
     timeDisplayOption: TimeDisplayOption,
     onChangeTimeDisplayOption: (SavedTimeDisplayOption) -> Unit,
     navigateToTimelineScreen: (consumerName: String) -> Unit,
+    navigateToPkPanorama: () -> Unit = {},
     areDosageDotsHidden: Boolean,
     isTimelineHidden: Boolean,
     onConfirmRoutineIngestion: (Int) -> Unit = {},
@@ -308,6 +311,7 @@ fun ExperienceScreen(
                 verticalCardPadding = verticalCardPadding,
                 navigateToExplainTimeline = navigateToExplainTimeline,
                 navigateToTimelineScreen = navigateToTimelineScreen,
+                navigateToPkPanorama = navigateToPkPanorama,
                 oneExperienceScreenModel = oneExperienceScreenModel,
                 timeDisplayOption = timeDisplayOption,
                 isOralDisclaimerHidden = isOralDisclaimerHidden,
@@ -783,6 +787,7 @@ private fun MyTimelineSection(
     verticalCardPadding: Dp,
     navigateToExplainTimeline: () -> Unit,
     navigateToTimelineScreen: (consumerName: String) -> Unit,
+    navigateToPkPanorama: () -> Unit = {},
     oneExperienceScreenModel: OneExperienceScreenModel,
     timeDisplayOption: TimeDisplayOption,
     isOralDisclaimerHidden: Boolean,
@@ -806,6 +811,7 @@ private fun MyTimelineSection(
                     verticalCardPadding = verticalCardPadding,
                     includeCarryover = includeCarryover,
                     onToggleIncludeCarryover = onToggleIncludePkCarryover,
+                    onExpandPkPanorama = navigateToPkPanorama,
                 )
             }
         }
@@ -818,6 +824,7 @@ private fun MyTimelineSection(
                     verticalCardPadding = verticalCardPadding,
                     includeCarryover = includeCarryover,
                     onToggleIncludeCarryover = onToggleIncludePkCarryover,
+                    onExpandPkPanorama = navigateToPkPanorama,
                 )
             }
         }
@@ -923,6 +930,7 @@ private fun MyTimelineSection(
                             modifier = Modifier.fillMaxWidth(),
                             includeCarryover = includeCarryover,
                             onToggleIncludeCarryover = onToggleIncludePkCarryover,
+                            onExpandPkPanorama = navigateToPkPanorama,
                         )
                     }
                 }

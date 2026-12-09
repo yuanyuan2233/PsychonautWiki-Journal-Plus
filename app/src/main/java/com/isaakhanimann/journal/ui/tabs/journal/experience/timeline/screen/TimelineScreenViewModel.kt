@@ -69,6 +69,7 @@ class TimelineScreenViewModel @Inject constructor(
         )
 
     private val timelineRoute = state.toRoute<TimelineScreenRoute>()
+    val experienceId: Int = timelineRoute.experienceId
     private val experienceID = timelineRoute.experienceId
     val consumerName = timelineRoute.consumerName
 
