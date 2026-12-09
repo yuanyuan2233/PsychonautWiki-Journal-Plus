@@ -25,6 +25,7 @@ import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -55,7 +56,9 @@ import com.isaakhanimann.journal.ui.tabs.settings.AppLanguage
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.theme.JournalTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import java.util.Locale
 import javax.inject.Inject
@@ -105,10 +108,15 @@ class MainActivity : ComponentActivity() {
             runCatching { dataPackManager.getActivePharmaPackPaths() }
         }
         lifecycleScope.launch {
-            userPreferences.appLanguageFlow.collect { lang ->
-                currentAppLanguage = lang
-                isLanguageLoaded = true
-            }
+            userPreferences.appLanguageFlow
+                .catch { e ->
+                    Log.e("MainActivity", "Failed to observe app language", e)
+                    isLanguageLoaded = true
+                }
+                .collect { lang ->
+                    currentAppLanguage = lang
+                    isLanguageLoaded = true
+                }
         }
         if (savedInstanceState == null) {
             routineDeepLinkState = extractRoutineDeepLink(intent)
@@ -179,7 +187,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         lifecycleScope.launch(Dispatchers.IO) {
-            routineSchedulerManager.reconcileAndRescheduleAll()
+            try {
+                routineSchedulerManager.reconcileAndRescheduleAll()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("MainActivity", "Routine reconcile failed on resume", t)
+            }
         }
     }
 

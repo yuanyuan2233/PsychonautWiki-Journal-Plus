@@ -18,6 +18,7 @@
 
 package com.isaakhanimann.journal.ui.tabs.journal
 
+import android.util.Log
 import androidx.compose.runtime.mutableStateOf
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -31,9 +32,11 @@ import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.data.substances.repositories.SearchRepository
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -54,6 +57,10 @@ class JournalViewModel @Inject constructor(
 ) : ViewModel() {
 
     val unconfirmedRoutineCountFlow = routineDao.getUnconfirmedRoutineCountFlow()
+        .catch { e ->
+            Log.e("JournalViewModel", "Failed to observe unconfirmed routine count", e)
+            emit(0)
+        }
         .stateIn(
             initialValue = 0,
             scope = viewModelScope,
@@ -88,15 +95,21 @@ class JournalViewModel @Inject constructor(
 
     fun maybeMigrate() {
         viewModelScope.launch {
-            dataStore.edit { settings ->
-                if (settings[IS_MIGRATED_0] == null) {
-                    experienceRepo.migrateBenzydamine()
-                    settings[IS_MIGRATED_0] = true
+            try {
+                dataStore.edit { settings ->
+                    if (settings[IS_MIGRATED_0] == null) {
+                        experienceRepo.migrateBenzydamine()
+                        settings[IS_MIGRATED_0] = true
+                    }
+                    if (settings[IS_MIGRATED_1] == null) {
+                        experienceRepo.migrateCannabisAndMushroomUnits()
+                        settings[IS_MIGRATED_1] = true
+                    }
                 }
-                if (settings[IS_MIGRATED_1] == null) {
-                    experienceRepo.migrateCannabisAndMushroomUnits()
-                    settings[IS_MIGRATED_1] = true
-                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.e("JournalViewModel", "One-time migration skipped due to error", t)
             }
         }
     }
@@ -184,6 +197,10 @@ class JournalViewModel @Inject constructor(
                 return@combine experiencesWithIngestions
             }
             .flowOn(Dispatchers.Default)
+            .catch { e ->
+                Log.e("JournalViewModel", "Failed to observe experiences", e)
+                emit(emptyList())
+            }
             .stateIn(
                 initialValue = emptyList(),
                 scope = viewModelScope,

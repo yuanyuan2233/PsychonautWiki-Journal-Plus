@@ -113,7 +113,8 @@ class SafeMigrationOpenHelperFactory(
                 }
             }
             if (!checkpointClean) {
-                throw IOException("WAL checkpoint(TRUNCATE) busy or incomplete; aborting unsafe pre-migration backup")
+                Log.w(TAG, "WAL checkpoint(TRUNCATE) busy or incomplete; skipping pre-migration .bak snapshot so Room can migrate normally")
+                return null
             }
 
             nativeDb.close()
@@ -146,8 +147,8 @@ class SafeMigrationOpenHelperFactory(
             Log.i(TAG, "Created pre-migration WAL snapshot: ${bakFile.absolutePath}")
             return bakFile.absolutePath
         } catch (e: Exception) {
-            Log.e(TAG, "Pre-migration .bak snapshot failed: ${e.message}", e)
-            throw e
+            Log.w(TAG, "Pre-migration .bak snapshot skipped due to non-fatal error: ${e.message}", e)
+            return null
         } finally {
             runCatching { nativeDb?.close() }
             runCatching { tmpFile?.delete() }

@@ -59,3 +59,24 @@
 #-keepnames class <1>$$serializer { # -keepnames suffices; class is kept when serializer() is kept.
 #    static <1>$$serializer INSTANCE;
 #}
+
+# Keep all Compose Navigation @Serializable routes unconditionally so R8 full mode
+# never strips INSTANCE / serializer() when a route is referenced only by KClass<T> (e.g., SaferUseTopLevelRoute).
+-keep @kotlinx.serialization.Serializable class com.isaakhanimann.journal.ui.main.navigation.** {
+    *;
+}
+-keep class com.isaakhanimann.journal.ui.main.navigation.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep class com.isaakhanimann.journal.ui.main.navigation.**$$serializer {
+    *;
+}
+
+# Keep INSTANCE & serializer() on all live @Serializable Kotlin objects without relying on `-if` field reachability.
+-keepclassmembers @kotlinx.serialization.Serializable class * {
+    public static *** INSTANCE;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep ncnn PP-OCRv5 JNI bridge & data beans (upstream AAR ships an empty proguard.txt).
+-keep class com.equationl.ncnnandroidppocr.** { *; }
