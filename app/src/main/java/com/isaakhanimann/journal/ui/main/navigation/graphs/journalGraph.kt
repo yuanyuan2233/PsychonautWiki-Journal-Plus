@@ -79,7 +79,17 @@ fun NavGraphBuilder.journalGraph(navController: NavHostController) {
             EditTimedNoteScreen(navigateBack = navController::popBackStack)
         }
         composableWithTransitions<TimelineScreenRoute> {
-            TimelineScreen(navigateBack = navController::popBackStack)
+            TimelineScreen(
+                navigateBack = navController::popBackStack,
+                navigateToPkPanorama = { experienceId, consumerName ->
+                    navController.navigate(
+                        PkPanoramaRoute(
+                            experienceId = experienceId,
+                            consumerName = consumerName
+                        )
+                    )
+                }
+            )
         }
         composableWithTransitions<VolumetricDosingOnJournalTabRoute> {
             VolumetricDosingScreen(navigateBack = navController::popBackStack)
@@ -115,6 +125,14 @@ fun NavGraphBuilder.journalGraph(navController: NavHostController) {
                         TimelineScreenRoute(
                             consumerName = consumerName,
                             experienceId = experienceId
+                        )
+                    )
+                },
+                navigateToPkPanorama = {
+                    navController.navigate(
+                        PkPanoramaRoute(
+                            experienceId = experienceId,
+                            consumerName = null
                         )
                     )
                 },

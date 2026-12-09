@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pk_panorama_entry_button">血药浓度</string>
+    <string name="pk_panorama_title">血药浓度全景</string>
+    <string name="pk_panorama_subtitle_anchored">已锚定当前体验</string>
+    <string name="pk_panorama_consumer_you">你</string>
+    <string name="pk_panorama_consumer_cd">切换服用人</string>
+
+    <string name="pk_panorama_range_experience">本次体验窗</string>
+    <string name="pk_panorama_range_24h">24小时</string>
+    <string name="pk_panorama_range_3d">3天</string>
+    <string name="pk_panorama_range_7d">7天</string>
+    <string name="pk_panorama_range_14d">14天</string>
+    <string name="pk_panorama_range_30d">30天</string>
+
+    <string name="pk_panorama_layout_overlay">多药叠加</string>
+    <string name="pk_panorama_layout_tracks">共享时间轴分轨</string>
+
+    <string name="pk_panorama_toggle_carryover">含历史残留</string>
+    <string name="pk_panorama_toggle_unconfirmed">含待确认日程</string>
+    <string name="pk_panorama_toggle_ddi_baseline">DDI 基准线</string>
+
+    <string name="pk_panorama_filter_all">全部显示 (%1$d)</string>
+    <string name="pk_panorama_filter_clear_hint">点击上方药名胶囊可筛选对比指定药物</string>
+
+    <string name="pk_panorama_chart_future_hint">右侧阴影区 = 此刻之后的未来消除预测</string>
+    <string name="pk_panorama_cursor_label">游标时刻</string>
+    <string name="pk_panorama_cursor_now">此刻</string>
+    <string name="pk_panorama_cursor_reset_now">回到此刻</string>
+    <string name="pk_panorama_zoom_label">横向缩放 %1$s×</string>
+
+    <string name="pk_panorama_section_substances">全部药物血药明细 (%1$d)</string>
+    <string name="pk_panorama_expand_all">全部展开</string>
+    <string name="pk_panorama_collapse_all">全部收起</string>
+    <string name="pk_panorama_card_carryover_badge">含前 %1$d 天残留 (%2$d 次)</string>
+    <string name="pk_panorama_card_current_only_badge">窗内给药</string>
+    <string name="pk_panorama_card_peak_ratio">窗内峰值 %1$s%% · %2$s× 单次峰</string>
+    <string name="pk_panorama_card_washout_est">预计还需约 %1$s 降至 &lt;5%%</string>
+    <string name="pk_panorama_card_washout_cleared">游标时刻已降至 &lt;5%%</string>
+    <string name="pk_panorama_card_doses_header">窗内给药明细 (%1$d 次)</string>
+    <string name="pk_panorama_card_no_doses_in_window">当前时间窗内无新增给药，曲线完全来自历史未排空蓄积</string>
+    <string name="pk_panorama_card_metabolites_header">游标时刻母体与活性代谢物分层读数</string>
+
+    <string name="pk_panorama_unmodeled_title">近期缺少 PK 参数而无法绘图的物质 (%1$d)</string>
+    <string name="pk_panorama_unmodeled_desc">以下物质在当前时间窗内有给药记录，但缺少半衰期或有效 PK 参数，暂无法计算血药浓度曲线：</string>
+    <string name="pk_panorama_unmodeled_item_count">%1$s · %2$d 次记录</string>
+
+    <string name="pk_panorama_empty_title">当前窗口暂无可绘制的血药浓度</string>
+    <string name="pk_panorama_empty_desc">所选时间窗及历史洗脱回溯范围内没有包含有效药代参数的给药记录。</string>
+    <string name="pk_panorama_note_carryover">注：按各药实际洗脱期自动追溯历史未排空剂量进行多剂次卷积推算（右侧阴影区为未来衰减预测）；仅供参考，个体代谢存在差异。</string>
+    <string name="pk_panorama_note_window_only">注：当前仅基于所选时间窗内的给药记录推算（已排除窗外历史残留；右侧阴影区为未来衰减预测），仅供参考。</string>
+</resources>

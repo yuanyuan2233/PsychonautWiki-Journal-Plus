@@ -70,6 +70,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.ui.YOU
 import com.isaakhanimann.journal.ui.tabs.search.substance.roa.toReadableString
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.isaakhanimann.journal.ui.tabs.stats.pk.PkPanoramaEntryButton
 import com.isaakhanimann.journal.ui.tabs.stats.tolerance.ToleranceEntryButton
 import com.isaakhanimann.journal.ui.theme.JournalTheme
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
@@ -81,12 +84,15 @@ fun StatsScreen(
     viewModel: StatsViewModel = hiltViewModel(),
     navigateToSubstanceCompanion: (substanceName: String, consumerName: String?) -> Unit,
     navigateToToleranceChart: () -> Unit = {},
+    navigateToPkPanorama: (consumerName: String?) -> Unit = {},
 ) {
+    val statsModel = viewModel.statsModelFlow.collectAsStateWithLifecycle().value
     StatsScreen(
         navigateToSubstanceCompanion = navigateToSubstanceCompanion,
         navigateToToleranceChart = navigateToToleranceChart,
+        navigateToPkPanorama = { navigateToPkPanorama(statsModel.consumerName) },
         onTapOption = viewModel::onTapOption,
-        statsModel = viewModel.statsModelFlow.collectAsStateWithLifecycle().value,
+        statsModel = statsModel,
         onChangeConsumerName = viewModel::onChangeConsumer,
         consumerNamesSorted = viewModel.sortedConsumerNamesFlow.collectAsStateWithLifecycle().value,
     )
@@ -103,6 +109,7 @@ fun StatsPreview(
         StatsScreen(
             navigateToSubstanceCompanion = { _, _ -> },
             navigateToToleranceChart = {},
+            navigateToPkPanorama = {},
             onTapOption = {},
             statsModel = statsModel,
             onChangeConsumerName = {},
@@ -116,6 +123,7 @@ fun StatsPreview(
 fun StatsScreen(
     navigateToSubstanceCompanion: (substanceName: String, consumerName: String?) -> Unit,
     navigateToToleranceChart: () -> Unit = {},
+    navigateToPkPanorama: () -> Unit = {},
     onTapOption: (option: TimePickerOption) -> Unit,
     statsModel: StatsModel,
     onChangeConsumerName: (String?) -> Unit,
@@ -126,17 +134,21 @@ fun StatsScreen(
             TopAppBar(
                 title = {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
                     ) {
                         Text(
                             if (statsModel.consumerName == null) {
                                 stringResource(R.string.stats_title)
                             } else {
                                 stringResource(R.string.stats_title_for_consumer, statsModel.consumerName)
-                            }
+                            },
+                            maxLines = 1
                         )
-                        Spacer(modifier = Modifier.width(16.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         ToleranceEntryButton(onClick = navigateToToleranceChart)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        PkPanoramaEntryButton(onClick = navigateToPkPanorama)
                     }
                 },
                 actions = {

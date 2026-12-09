@@ -44,6 +44,14 @@ fun NavGraphBuilder.statsGraph(navController: NavHostController) {
                 },
                 navigateToToleranceChart = {
                     navController.navigate(ToleranceChartRoute)
+                },
+                navigateToPkPanorama = { consumerName ->
+                    navController.navigate(
+                        PkPanoramaRoute(
+                            experienceId = null,
+                            consumerName = consumerName
+                        )
+                    )
                 }
             )
         }
@@ -64,3 +72,9 @@ object ToleranceChartRoute
 
 @Serializable
 data class SubstanceCompanionRoute(val substanceName: String, val consumerName: String?)
+
+@Serializable
+data class PkPanoramaRoute(
+    val experienceId: Int? = null,
+    val consumerName: String? = null,
+)

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pk_panorama_entry_button">Plasma PK</string>
+    <string name="pk_panorama_title">Blood Concentration Panorama</string>
+    <string name="pk_panorama_subtitle_anchored">Anchored to Experience</string>
+    <string name="pk_panorama_consumer_you">You</string>
+    <string name="pk_panorama_consumer_cd">Switch consumer</string>
+
+    <string name="pk_panorama_range_experience">This Experience</string>
+    <string name="pk_panorama_range_24h">24h</string>
+    <string name="pk_panorama_range_3d">3d</string>
+    <string name="pk_panorama_range_7d">7d</string>
+    <string name="pk_panorama_range_14d">14d</string>
+    <string name="pk_panorama_range_30d">30d</string>
+
+    <string name="pk_panorama_layout_overlay">Overlay</string>
+    <string name="pk_panorama_layout_tracks">Synced Tracks</string>
+
+    <string name="pk_panorama_toggle_carryover">Prior Carryover</string>
+    <string name="pk_panorama_toggle_unconfirmed">Pending Schedule</string>
+    <string name="pk_panorama_toggle_ddi_baseline">Unadjusted Baseline</string>
+
+    <string name="pk_panorama_filter_all">Show All (%1$d)</string>
+    <string name="pk_panorama_filter_clear_hint">Tap substance chips above to toggle visibility</string>
+
+    <string name="pk_panorama_chart_future_hint">Shaded right zone = projected washout</string>
+    <string name="pk_panorama_cursor_label">Cursor</string>
+    <string name="pk_panorama_cursor_now">Now</string>
+    <string name="pk_panorama_cursor_reset_now">Jump to Now</string>
+    <string name="pk_panorama_zoom_label">Zoom %1$s×</string>
+
+    <string name="pk_panorama_section_substances">All Substances (%1$d)</string>
+    <string name="pk_panorama_expand_all">Expand All</string>
+    <string name="pk_panorama_collapse_all">Collapse All</string>
+    <string name="pk_panorama_card_carryover_badge">Carryover %1$dd (%2$d prior)</string>
+    <string name="pk_panorama_card_current_only_badge">In Window</string>
+    <string name="pk_panorama_card_peak_ratio">Peak %1$s%% · %2$s× single dose</string>
+    <string name="pk_panorama_card_washout_est">Est. &lt;5%% washout in %1$s</string>
+    <string name="pk_panorama_card_washout_cleared">Below 5% at cursor</string>
+    <string name="pk_panorama_card_doses_header">Doses in Window (%1$d)</string>
+    <string name="pk_panorama_card_no_doses_in_window">Pure prior carryover in this window (no new dose logged inside window)</string>
+    <string name="pk_panorama_card_metabolites_header">Parent &amp; Active Metabolites at Cursor</string>
+
+    <string name="pk_panorama_unmodeled_title">Recent substances missing PK data (%1$d)</string>
+    <string name="pk_panorama_unmodeled_desc">These substances have doses in the selected window, but lack half-life or pharmacokinetic parameters required for concentration curve calculation:</string>
+    <string name="pk_panorama_unmodeled_item_count">%1$s · %2$d dose(s)</string>
+
+    <string name="pk_panorama_empty_title">No Plottable Concentrations</string>
+    <string name="pk_panorama_empty_desc">No pharmacokinetic-modeled doses fall inside this time window or prior washout range.</string>
+    <string name="pk_panorama_note_carryover">Note: Multi-dose Bateman convolution across unwashed prior doses by each substance\'s washout window (shaded right = projected decay). For reference only; individual clearance varies.</string>
+    <string name="pk_panorama_note_window_only">Note: Simulated strictly from doses inside the selected window (prior carryover excluded; shaded right = projected decay). For reference only.</string>
+</resources>

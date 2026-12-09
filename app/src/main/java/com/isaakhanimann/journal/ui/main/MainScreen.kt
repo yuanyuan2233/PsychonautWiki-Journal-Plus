@@ -35,6 +35,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.isaakhanimann.journal.RoutineDeepLinkRequest
 import com.isaakhanimann.journal.ui.main.navigation.graphs.ExperienceRoute
+import com.isaakhanimann.journal.ui.main.navigation.graphs.PkPanoramaRoute
 import com.isaakhanimann.journal.ui.main.navigation.graphs.RoutineRecordsRoute
 import com.isaakhanimann.journal.ui.main.navigation.graphs.journalGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.medicineBoxGraph
@@ -43,7 +44,9 @@ import com.isaakhanimann.journal.ui.main.navigation.graphs.searchGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.settingsGraph
 import com.isaakhanimann.journal.ui.main.navigation.graphs.statsGraph
 import com.isaakhanimann.journal.ui.main.navigation.JournalTopLevelRoute
+import com.isaakhanimann.journal.ui.main.navigation.composableWithTransitions
 import com.isaakhanimann.journal.ui.main.navigation.topLevelRoutes
+import com.isaakhanimann.journal.ui.tabs.stats.pk.PkPanoramaScreen
 
 @Composable
 fun MainScreen(
@@ -130,6 +133,9 @@ fun MainScreen(
                 medicineBoxGraph(navController)
                 saferGraph(navController)
                 settingsGraph(navController)
+                composableWithTransitions<PkPanoramaRoute> {
+                    PkPanoramaScreen(navigateBack = navController::popBackStack)
+                }
             }
         }
     } else {
