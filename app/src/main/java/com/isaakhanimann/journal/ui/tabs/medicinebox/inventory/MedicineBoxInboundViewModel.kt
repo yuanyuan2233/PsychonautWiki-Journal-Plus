@@ -62,6 +62,8 @@ data class MedicineBoxInboundUiState(
     val barcodeResolvedLabel: String? = null,
     val selfLearningHit: Boolean = false,
     val l2Candidates: List<FormulationCandidate> = emptyList(),
+    val knownStrengthOptions: List<CatalogStrengthOption> = emptyList(),
+    val strengthCheckStatus: StrengthCheckStatus = StrengthCheckStatus(),
     val selectedFormulationDetail: ClinicalFormulationDetailDto? = null,
     val selectedFormulation: ClinicalFormulationDto? = null,
     val selectedVariantId: String? = null,
@@ -221,49 +223,82 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         )
                     }
                 } else {
-                    // 主面识别：优先用全部 OCR 原文行反查本地临床药理库（解决“哌甲酯/专注达/Concerta”无后缀或大号剂量干扰问题）
-                    val catalogMatchFromLines = withContext(Dispatchers.IO) {
-                        findBestCatalogFormulationFromRawLines(
+                    // 主面识别：提取 OCR 全部文本与候选剂量，结合本地药典（L2）多规格联动对账
+                    val parsedName = parsed.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
+                    val mergedName = merged.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
+                    val candidateDetails = withContext(Dispatchers.IO) {
+                        findCatalogFormulationDetailsFromRawLines(
                             rawLines = parsed.rawLines,
-                            preferredRelease = parsed.releaseMechanism
+                            parsedDrugName = parsedName
                         )
                     }
-                    val preferEn = !_uiState.value.isCnRegion &&
-                        !Locale.getDefault().language.equals("zh", ignoreCase = true)
-                    val catalogDisplayName = catalogMatchFromLines?.let { frm ->
-                        if (preferEn) {
-                            frm.genericNameEn?.takeIf { it.isNotBlank() } ?: frm.genericNameZh
-                        } else {
-                            frm.genericNameZh
-                        }
-                    }
-                    val resolvedDrugName = catalogDisplayName
-                        ?: parsed.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
-                        ?: merged.genericOrDrugName?.takeIf { DrugBoxTextParser.isPlausibleDrugName(it) }
+                    val strengthCandidates = DrugBoxTextParser.extractStrengthCandidates(parsed.rawLines)
+                    val preferEn = isPreferEn()
+                    val reconciled = MedicineBoxCatalogStrengthReconciler.reconcile(
+                        candidateDetails = candidateDetails,
+                        preferredRelease = parsed.releaseMechanism,
+                        ocrStrengthCandidates = strengthCandidates,
+                        preferEn = preferEn
+                    )
+                    val resolvedDrugName = reconciled.cleanDrugName
+                        ?: parsedName
+                        ?: mergedName
 
                     val originGuess = guessOriginType(parsed.approvalOrNdcNumber ?: merged.approvalOrNdcRawOrNorm())
                     _uiState.update { state ->
-                        // 若本次重拍识别到了新的有效药名，清空上次残留的已选 L2 制剂，避免卡死在第一次结果
                         val shouldResetPrevSelection = resolvedDrugName != null &&
                             !resolvedDrugName.equals(state.drugNameInput, ignoreCase = true)
+                        val nextFormulation = if (candidateDetails.isNotEmpty()) {
+                            reconciled.selectedOption?.formulation ?: reconciled.fallbackFormulation
+                        } else if (shouldResetPrevSelection) {
+                            null
+                        } else {
+                            state.selectedFormulation
+                        }
+                        val nextDetail = if (candidateDetails.isNotEmpty()) {
+                            reconciled.selectedOption?.detail ?: reconciled.fallbackDetail
+                        } else if (shouldResetPrevSelection) {
+                            null
+                        } else {
+                            state.selectedFormulationDetail
+                        }
+                        val nextVariantId = if (nextFormulation?.formulationId == state.selectedFormulation?.formulationId) {
+                            state.selectedVariantId
+                        } else {
+                            null
+                        }
+                        val nextStrengthPerUnit = when {
+                            reconciled.resolvedStrengthValue != null ->
+                                MedicineBoxMassFormatter.formatQuantity(reconciled.resolvedStrengthValue)
+                            candidateDetails.isNotEmpty() &&
+                                reconciled.status.kind == StrengthReconciliationKind.NEEDS_SELECTION -> ""
+                            else -> parsed.strengthPerUnit
+                                ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
+                                ?: state.strengthPerUnitInput
+                        }
+                        val nextStrengthUnit = reconciled.resolvedStrengthUnit
+                            ?: parsed.strengthUnit
+                            ?: state.strengthUnitInput
+
                         state.copy(
                             captureSession = updatedSession,
                             ocrBannerStatus = OcrBannerStatus.PRIMARY_CAPTURED,
                             resolvedCodeType = BatchCodeType.OCR_BOX,
-                            selectedFormulation = if (shouldResetPrevSelection) null else state.selectedFormulation,
-                            selectedFormulationDetail = if (shouldResetPrevSelection) null else state.selectedFormulationDetail,
-                            selectedVariantId = if (shouldResetPrevSelection) null else state.selectedVariantId,
+                            knownStrengthOptions = reconciled.knownStrengthOptions,
+                            strengthCheckStatus = reconciled.status,
+                            selectedFormulation = nextFormulation,
+                            selectedFormulationDetail = nextDetail,
+                            selectedVariantId = nextVariantId,
                             drugNameInput = resolvedDrugName ?: state.drugNameInput,
                             approvalOrNdcInput = parsed.approvalOrNdcNumber ?: state.approvalOrNdcInput,
                             manufacturerInput = parsed.manufacturer ?: state.manufacturerInput,
                             releaseMechanism = parsed.releaseMechanism
-                                ?: catalogMatchFromLines?.releaseMechanism
+                                ?: reconciled.selectedOption?.formulation?.releaseMechanism
+                                ?: reconciled.fallbackFormulation?.releaseMechanism
                                 ?: state.releaseMechanism,
                             originType = if (originGuess != ProductOriginType.UNKNOWN) originGuess else state.originType,
-                            strengthPerUnitInput = parsed.strengthPerUnit
-                                ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
-                                ?: state.strengthPerUnitInput,
-                            strengthUnitInput = parsed.strengthUnit ?: state.strengthUnitInput,
+                            strengthPerUnitInput = nextStrengthPerUnit,
+                            strengthUnitInput = nextStrengthUnit,
                             quantityInput = parsed.packQuantity
                                 ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
                                 ?: state.quantityInput,
@@ -277,8 +312,12 @@ class MedicineBoxInboundViewModel @Inject constructor(
                             }
                         )
                     }
+                    val l2SearchName = (reconciled.cleanDrugName ?: resolvedDrugName)
+                        ?.let { MedicineBoxCatalogStrengthReconciler.stripStrengthSuffixFromName(it) }
+                        ?.takeIf { it.isNotBlank() }
+                        ?: _uiState.value.drugNameInput
                     runThreeTierMatching(
-                        drugName = resolvedDrugName ?: _uiState.value.drugNameInput,
+                        drugName = l2SearchName,
                         approvalRaw = parsed.approvalOrNdcNumber ?: _uiState.value.approvalOrNdcInput,
                         approvalNorm = parsed.approvalOrNdcNormalized ?: merged.approvalOrNdcNormalized,
                         traceCode = _uiState.value.rawCodeInput.takeIf { it.isNotBlank() },
@@ -311,6 +350,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 captureSession = DrugBoxCaptureSession(),
                 selfLearningHit = false,
                 l2Candidates = emptyList(),
+                knownStrengthOptions = emptyList(),
+                strengthCheckStatus = StrengthCheckStatus(),
                 selectedFormulationDetail = null,
                 selectedFormulation = null,
                 selectedVariantId = null,
@@ -337,6 +378,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
         _uiState.update {
             it.copy(
                 drugNameInput = cleaned,
+                knownStrengthOptions = emptyList(),
+                strengthCheckStatus = StrengthCheckStatus(),
                 selectedFormulation = null,
                 selectedFormulationDetail = null,
                 selectedVariantId = null,
@@ -346,12 +389,22 @@ class MedicineBoxInboundViewModel @Inject constructor(
         scheduleL2Search(cleaned, _uiState.value.releaseMechanism)
     }
 
-    private suspend fun findBestCatalogFormulationFromRawLines(
+    private suspend fun findCatalogFormulationDetailsFromRawLines(
         rawLines: List<String>,
-        preferredRelease: ReleaseMechanism?
-    ): ClinicalFormulationDto? {
-        val candidates = ArrayList<ClinicalFormulationDto>()
+        parsedDrugName: String?
+    ): List<ClinicalFormulationDetailDto> {
         val queries = linkedSetOf<String>()
+        if (!parsedDrugName.isNullOrBlank()) {
+            val trimmedParsed = parsedDrugName.trim()
+            if (DrugBoxTextParser.isPlausibleDrugName(trimmedParsed)) {
+                queries += trimmedParsed
+            }
+            val strippedParsed = MedicineBoxCatalogStrengthReconciler
+                .stripStrengthSuffixFromName(trimmedParsed)
+            if (DrugBoxTextParser.isPlausibleDrugName(strippedParsed)) {
+                queries += strippedParsed
+            }
+        }
         for (line in rawLines) {
             val trimmed = line.trim()
             if (DrugBoxTextParser.isPlausibleDrugName(trimmed)) {
@@ -363,17 +416,21 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 .filter { DrugBoxTextParser.isPlausibleDrugName(it) && it.length >= 2 }
                 .forEach { queries += it }
         }
+        val formulations = linkedMapOf<String, ClinicalFormulationDto>()
         for (q in queries.take(16)) {
-            val hits = runCatching { catalogReader.searchFormulations(q, limit = 5) }.getOrDefault(emptyList())
-            if (hits.isNotEmpty()) {
-                candidates += hits
+            val hits = runCatching {
+                catalogReader.searchFormulations(q, limit = 10)
+            }.getOrDefault(emptyList())
+            for (hit in hits) {
+                formulations.putIfAbsent(hit.formulationId, hit)
             }
         }
-        if (candidates.isEmpty()) return null
-        val preferred = preferredRelease?.let { pref ->
-            candidates.firstOrNull { it.releaseMechanism == pref }
-        }
-        return preferred ?: candidates.first()
+        if (formulations.isEmpty()) return emptyList()
+        return formulations.values
+            .take(12)
+            .mapNotNull { frm ->
+                runCatching { catalogReader.getFormulationDetail(frm.formulationId) }.getOrNull()
+            }
     }
 
     fun onBarcodeScanned(rawCode: String) {
@@ -407,6 +464,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
                     barcodeResolvedLabel = null,
                     selfLearningHit = false,
                     l2Candidates = emptyList(),
+                    knownStrengthOptions = emptyList(),
+                    strengthCheckStatus = StrengthCheckStatus(),
                     selectedFormulationDetail = null,
                     selectedFormulation = null,
                     selectedVariantId = null,
@@ -497,6 +556,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
             val changed = value != state.drugNameInput
             state.copy(
                 drugNameInput = value,
+                knownStrengthOptions = if (changed) emptyList() else state.knownStrengthOptions,
+                strengthCheckStatus = if (changed) StrengthCheckStatus() else state.strengthCheckStatus,
                 selectedFormulation = if (changed) null else state.selectedFormulation,
                 selectedFormulationDetail = if (changed) null else state.selectedFormulationDetail,
                 selectedVariantId = if (changed) null else state.selectedVariantId,
@@ -512,23 +573,84 @@ class MedicineBoxInboundViewModel @Inject constructor(
             val detail = withContext(Dispatchers.IO) {
                 runCatching { catalogReader.getFormulationDetail(candidate.formulation.formulationId) }.getOrNull()
             }
-            val preferEn = !_uiState.value.isCnRegion &&
-                !Locale.getDefault().language.equals("zh", ignoreCase = true)
-            val displayName = if (preferEn) {
-                candidate.formulation.genericNameEn?.takeIf { it.isNotBlank() }
-                    ?: candidate.formulation.genericNameZh
+            val displayName = MedicineBoxCatalogStrengthReconciler.localizedFormulationName(
+                candidate.formulation,
+                isPreferEn()
+            )
+            val singleStrength = MedicineBoxCatalogStrengthReconciler.extractSingleComponentStrength(detail)
+            val currentCandidates = _uiState.value.l2Candidates
+            val updatedKnownOptions = if (detail != null) {
+                val candidateDetails = withContext(Dispatchers.IO) {
+                    currentCandidates
+                        .map { it.formulation.formulationId }
+                        .distinct()
+                        .take(6)
+                        .mapNotNull { id ->
+                            if (id == detail.formulation.formulationId) {
+                                detail
+                            } else {
+                                runCatching { catalogReader.getFormulationDetail(id) }.getOrNull()
+                            }
+                        }
+                }
+                MedicineBoxCatalogStrengthReconciler.buildKnownStrengthOptions(
+                    candidateDetails = (listOf(detail) + candidateDetails),
+                    anchor = detail,
+                    preferredRelease = candidate.formulation.releaseMechanism
+                )
             } else {
-                candidate.formulation.genericNameZh
+                emptyList()
             }
+
             _uiState.update { state ->
                 state.copy(
                     selectedFormulationDetail = detail,
                     selectedFormulation = detail?.formulation ?: candidate.formulation,
+                    selectedVariantId = null,
                     releaseMechanism = candidate.formulation.releaseMechanism,
                     drugNameInput = displayName,
+                    strengthPerUnitInput = singleStrength
+                        ?.let { MedicineBoxMassFormatter.formatQuantity(it.first) }
+                        ?: state.strengthPerUnitInput,
+                    strengthUnitInput = singleStrength?.second ?: state.strengthUnitInput,
+                    knownStrengthOptions = if (updatedKnownOptions.isNotEmpty()) {
+                        updatedKnownOptions
+                    } else if (state.knownStrengthOptions.any {
+                            it.formulation.formulationId == candidate.formulation.formulationId
+                        }
+                    ) {
+                        state.knownStrengthOptions
+                    } else {
+                        emptyList()
+                    },
+                    strengthCheckStatus = if (singleStrength != null) {
+                        StrengthCheckStatus(kind = StrengthReconciliationKind.MATCHED)
+                    } else {
+                        StrengthCheckStatus()
+                    },
                     validationError = null
                 )
             }
+        }
+    }
+
+    fun selectCatalogStrengthOption(option: CatalogStrengthOption) {
+        val displayName = MedicineBoxCatalogStrengthReconciler.localizedFormulationName(
+            option.formulation,
+            isPreferEn()
+        )
+        _uiState.update { state ->
+            state.copy(
+                selectedFormulationDetail = option.detail,
+                selectedFormulation = option.formulation,
+                selectedVariantId = null,
+                releaseMechanism = option.formulation.releaseMechanism,
+                drugNameInput = displayName,
+                strengthPerUnitInput = MedicineBoxMassFormatter.formatQuantity(option.strengthValue),
+                strengthUnitInput = option.strengthUnit,
+                strengthCheckStatus = StrengthCheckStatus(kind = StrengthReconciliationKind.MATCHED),
+                validationError = null
+            )
         }
     }
 
@@ -564,11 +686,57 @@ class MedicineBoxInboundViewModel @Inject constructor(
     }
 
     fun updateStrengthPerUnit(value: String) {
-        _uiState.update { it.copy(strengthPerUnitInput = value, validationError = null) }
+        _uiState.update { state ->
+            reconcileManualStrengthInput(state.copy(strengthPerUnitInput = value, validationError = null))
+        }
     }
 
     fun updateStrengthUnit(value: String) {
-        _uiState.update { it.copy(strengthUnitInput = value, validationError = null) }
+        _uiState.update { state ->
+            reconcileManualStrengthInput(state.copy(strengthUnitInput = value, validationError = null))
+        }
+    }
+
+    private fun reconcileManualStrengthInput(nextState: MedicineBoxInboundUiState): MedicineBoxInboundUiState {
+        if (nextState.knownStrengthOptions.isEmpty()) {
+            return nextState.copy(strengthCheckStatus = StrengthCheckStatus())
+        }
+        val (matchedOption, status) = MedicineBoxCatalogStrengthReconciler.evaluateManualStrength(
+            strengthText = nextState.strengthPerUnitInput,
+            strengthUnit = nextState.strengthUnitInput,
+            knownStrengthOptions = nextState.knownStrengthOptions
+        )
+        return if (matchedOption != null) {
+            nextState.copy(
+                selectedFormulationDetail = matchedOption.detail,
+                selectedFormulation = matchedOption.formulation,
+                selectedVariantId = if (matchedOption.formulation.formulationId == nextState.selectedFormulation?.formulationId) {
+                    nextState.selectedVariantId
+                } else {
+                    null
+                },
+                releaseMechanism = matchedOption.formulation.releaseMechanism,
+                drugNameInput = MedicineBoxCatalogStrengthReconciler.localizedFormulationName(
+                    matchedOption.formulation,
+                    isPreferEn()
+                ),
+                strengthCheckStatus = status
+            )
+        } else {
+            val cleanName = if (nextState.drugNameInput.isNotBlank()) {
+                MedicineBoxCatalogStrengthReconciler.stripStrengthSuffixFromName(nextState.drugNameInput)
+                    .ifBlank { nextState.drugNameInput }
+            } else {
+                nextState.drugNameInput
+            }
+            nextState.copy(
+                selectedFormulationDetail = null,
+                selectedFormulation = null,
+                selectedVariantId = null,
+                drugNameInput = cleanName,
+                strengthCheckStatus = status
+            )
+        }
     }
 
     fun updateExpiryEpochDay(epochDay: Long?) {
@@ -706,7 +874,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                     catalogReader = catalogReader,
                     query = query,
                     preferredReleaseMechanism = preferredRelease,
-                    maxCandidates = 3
+                    maxCandidates = 6
                 )
             }
             _uiState.update { it.copy(l2Candidates = candidates) }
@@ -732,7 +900,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 approvalOrNdcNormalized = approvalNorm,
                 traceCode = traceCode,
                 preferredReleaseMechanism = preferredRelease,
-                maxCandidates = 3
+                maxCandidates = 6
             )
         }
 
@@ -750,11 +918,12 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 val parsedOrigin = ProductOriginType.entries
                     .firstOrNull { it.name.equals(src.originType, ignoreCase = true) }
                     ?: state.originType
+                val hasPreResolvedStrength = state.strengthPerUnitInput.isNotBlank()
                 state.copy(
                     selfLearningHit = true,
                     l2Candidates = matchResult.l2Candidates,
-                    selectedFormulationDetail = learnedDetail ?: state.selectedFormulationDetail,
-                    selectedFormulation = learnedDetail?.formulation ?: state.selectedFormulation,
+                    selectedFormulationDetail = state.selectedFormulationDetail ?: learnedDetail,
+                    selectedFormulation = state.selectedFormulation ?: learnedDetail?.formulation,
                     selectedVariantId = src.variantId ?: state.selectedVariantId,
                     drugNameInput = state.drugNameInput.ifBlank {
                         learnedDetail?.formulation?.genericNameZh ?: src.legacyName.orEmpty()
@@ -762,7 +931,11 @@ class MedicineBoxInboundViewModel @Inject constructor(
                     strengthPerUnitInput = state.strengthPerUnitInput.ifBlank {
                         src.strengthPerUnit?.let { MedicineBoxMassFormatter.formatQuantity(it) }.orEmpty()
                     },
-                    strengthUnitInput = src.strengthUnit?.takeIf { it.isNotBlank() } ?: state.strengthUnitInput,
+                    strengthUnitInput = if (hasPreResolvedStrength) {
+                        state.strengthUnitInput
+                    } else {
+                        src.strengthUnit?.takeIf { it.isNotBlank() } ?: state.strengthUnitInput
+                    },
                     qtyUnitInput = src.qtyUnit.takeIf { it.isNotBlank() } ?: state.qtyUnitInput,
                     quantityInput = state.quantityInput.ifBlank {
                         MedicineBoxMassFormatter.formatQuantity(src.initialQty)
@@ -781,6 +954,11 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 state.copy(l2Candidates = matchResult.l2Candidates)
             }
         }
+    }
+
+    private fun isPreferEn(): Boolean {
+        return !_uiState.value.isCnRegion &&
+            !Locale.getDefault().language.equals("zh", ignoreCase = true)
     }
 
     private fun com.isaakhanimann.journal.data.ocr.DrugBoxParsedDraft.approvalOrNdcRawOrNorm(): String? {

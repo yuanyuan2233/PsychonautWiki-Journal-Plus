@@ -430,6 +430,106 @@ fun MedicineBoxInboundScreen(
                             )
                         }
                     }
+
+                    val strengthStatus = uiState.strengthCheckStatus
+                    when (strengthStatus.kind) {
+                        StrengthReconciliationKind.CALIBRATED_FROM_OCR -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.medicine_box_strength_calibrated_hint,
+                                        strengthStatus.ocrValue
+                                            ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
+                                            ?: uiState.strengthPerUnitInput,
+                                        strengthStatus.ocrUnit ?: uiState.strengthUnitInput,
+                                        strengthStatus.suggestedValue
+                                            ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
+                                            ?: uiState.strengthPerUnitInput,
+                                        strengthStatus.suggestedUnit ?: uiState.strengthUnitInput
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        StrengthReconciliationKind.MISMATCH_WITH_CATALOG -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.medicine_box_strength_mismatch_hint,
+                                        strengthStatus.ocrValue
+                                            ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
+                                            ?: uiState.strengthPerUnitInput,
+                                        strengthStatus.ocrUnit ?: uiState.strengthUnitInput
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        StrengthReconciliationKind.NEEDS_SELECTION -> {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.medicine_box_strength_select_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+
+                    if (uiState.knownStrengthOptions.isNotEmpty()) {
+                        Text(
+                            text = stringResource(R.string.medicine_box_catalog_strengths_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(
+                                items = uiState.knownStrengthOptions,
+                                key = { it.formulation.formulationId }
+                            ) { option ->
+                                val selected =
+                                    uiState.selectedFormulation?.formulationId == option.formulation.formulationId
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.selectCatalogStrengthOption(option) },
+                                    leadingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    label = {
+                                        Text(
+                                            "${MedicineBoxMassFormatter.formatQuantity(option.strengthValue)} ${option.strengthUnit}"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

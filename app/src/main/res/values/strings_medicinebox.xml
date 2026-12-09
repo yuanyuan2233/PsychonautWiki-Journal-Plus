@@ -176,4 +176,8 @@
     <string name="medicine_box_err_policy_lookback_days">Lookback window must be between 1 and 365 days.</string>
     <string name="medicine_box_err_policy_low_abs_qty">Absolute low quantity must be 0 or greater.</string>
     <string name="medicine_box_err_policy_expiry_warn">Expiry warning must be between 0 and 365 days.</string>
+    <string name="medicine_box_catalog_strengths_label">Catalog strengths (tap to fill)</string>
+    <string name="medicine_box_strength_calibrated_hint">OCR read %1$s %2$s and matched the catalog strength %3$s %4$s. Please confirm against the box.</string>
+    <string name="medicine_box_strength_mismatch_hint">%1$s %2$s is not in this drug\'s catalog strengths. Tap a chip below to correct, or keep your custom value.</string>
+    <string name="medicine_box_strength_select_hint">This drug has multiple catalog strengths. Please select one below or enter it manually.</string>
 </resources>

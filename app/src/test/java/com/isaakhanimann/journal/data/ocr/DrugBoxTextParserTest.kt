@@ -89,4 +89,40 @@ class DrugBoxTextParserTest {
         assertEquals("LOT889", gs1.lotNumber)
         assertEquals("SN0042", gs1.serialNumber)
     }
+
+    @Test
+    fun extractsChineseUnitsAndPrioritizesPerUnitSpecOverTotalPackWeight() {
+        val draft = DrugBoxTextParser.parse(
+            listOf(
+                DrugBoxTextBlock("氯硝西泮片"),
+                DrugBoxTextBlock("每盒40mg"),
+                DrugBoxTextBlock("规格：2毫克×20片")
+            )
+        )
+        assertEquals(2.0, draft.strengthPerUnit!!, 1e-6)
+        assertEquals("mg", draft.strengthUnit)
+        assertEquals(20.0, draft.packQuantity!!, 1e-6)
+        assertEquals("片", draft.quantityUnit)
+
+        val decimalChineseDraft = DrugBoxTextParser.parse(
+            listOf(
+                DrugBoxTextBlock("氯硝西泮片"),
+                DrugBoxTextBlock("每片含氯硝西泮 0.5毫克")
+            )
+        )
+        assertEquals(0.5, decimalChineseDraft.strengthPerUnit!!, 1e-6)
+        assertEquals("mg", decimalChineseDraft.strengthUnit)
+
+        val candidates = DrugBoxTextParser.extractStrengthCandidates(
+            listOf("每盒40mg", "0.002 g", "规格：2mg×20片", "500微克")
+        )
+        assertEquals(2, candidates.size)
+        assertEquals(2.0, candidates[0].first, 1e-6)
+        assertEquals("mg", candidates[0].second)
+        assertEquals(500.0, candidates[1].first, 1e-6)
+        assertEquals("mcg", candidates[1].second)
+
+        assertEquals(2.0, DrugBoxTextParser.toMgEquivalent(0.002, "g")!!, 1e-6)
+        assertEquals(0.5, DrugBoxTextParser.toMgEquivalent(500.0, "mcg")!!, 1e-6)
+    }
 }

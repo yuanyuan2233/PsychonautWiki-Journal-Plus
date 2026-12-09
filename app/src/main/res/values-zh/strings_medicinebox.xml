@@ -176,4 +176,8 @@
     <string name="medicine_box_err_policy_lookback_days">回溯窗口必须在 1 到 365 天之间。</string>
     <string name="medicine_box_err_policy_low_abs_qty">绝对低库存阈值必须大于或等于 0。</string>
     <string name="medicine_box_err_policy_expiry_warn">临期预警天数必须在 0 到 365 之间。</string>
+    <string name="medicine_box_catalog_strengths_label">药典常见规格（点击快速填入）</string>
+    <string name="medicine_box_strength_calibrated_hint">识别到 %1$s %2$s，已按药典自动校准为 %3$s %4$s，请核对药盒确认。</string>
+    <string name="medicine_box_strength_mismatch_hint">当前规格 %1$s %2$s 与药典收录规格不一致，请点击下方药典规格一键修正或保留手填值。</string>
+    <string name="medicine_box_strength_select_hint">该药品存在多种规格，请从下方药典规格中选择或手动填写。</string>
 </resources>

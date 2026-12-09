@@ -26,7 +26,19 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
     private val STRENGTH_REGEX = Regex(
-        """(\d+(?:\.\d+)?)\s*(mg|g|mcg|μg|ug|ml|mL|IU|毫克|微克|克|毫升)\b""",
+        """(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(?:(mg|g|mcg|μg|ug|ml|mL|IU)(?![A-Za-z])|(毫克|微克|克|毫升))""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SPEC_LINE_REGEX = Regex(
+        """(?:规格|每片|每粒|每丸|每袋|每支|每贴|PER\s+TABLET|PER\s+CAPSULE|STRENGTH)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TOTAL_PACK_PREFIX_REGEX = Regex(
+        """(?:每盒|总含量|总重|净含量|整盒|TOTAL)\s*[:：]?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PER_UNIT_AFTER_REGEX = Regex(
+        """^(?:\s*[×xX*]\s*\d|\s*/\s*(?:片|粒|丸|袋|支|贴|tablet|cap))""",
         RegexOption.IGNORE_CASE
     )
     private val CN_PACK_QTY_REGEX = Regex(
@@ -146,7 +158,8 @@ object DrugBoxTextParser {
 
         val (approvalRaw, approvalNorm) = extractApprovalOrNdc(joined)
         val releaseMechanism = detectReleaseMechanism(joined)
-        val (strengthVal, strengthUnit) = extractStrength(joined)
+        val (strengthVal, strengthUnit) = extractStrengthCandidates(lines).firstOrNull()
+            ?: (null to null)
         val (packQty, qtyUnit) = extractPackQuantity(joined)
         val lotNumber = extractLotNumber(lines, joined)
         val (expiryDay, expiryRaw) = extractExpiry(lines, joined, allowStandaloneFallback = faceRole == DrugBoxFaceRole.EXPIRY_LOT_FACE)
@@ -238,18 +251,84 @@ object DrugBoxTextParser {
         }
     }
 
-    private fun extractStrength(text: String): Pair<Double?, String?> {
-        val match = STRENGTH_REGEX.find(text) ?: return null to null
-        val value = match.groupValues[1].toDoubleOrNull() ?: return null to null
-        val normalizedUnit = when (match.groupValues[2].lowercase()) {
+    fun normalizeStrengthUnit(raw: String): String {
+        return when (raw.trim().lowercase()) {
             "mg", "毫克" -> "mg"
             "g", "克" -> "g"
             "mcg", "μg", "ug", "微克" -> "mcg"
             "ml", "毫升" -> "mL"
             "iu" -> "IU"
-            else -> match.groupValues[2]
+            else -> raw.trim()
         }
-        return value to normalizedUnit
+    }
+
+    fun toMgEquivalent(value: Double, unit: String): Double? {
+        if (!value.isFinite() || value <= 0.0) return null
+        return when (normalizeStrengthUnit(unit)) {
+            "g" -> value * 1000.0
+            "mg" -> value
+            "mcg" -> value / 1000.0
+            else -> null
+        }
+    }
+
+    /**
+     * 从 OCR 行列表中提取所有有效单片含量规格候选（按可信度降序并按等价剂量去重）：
+     * 1. 显式单片规格行或紧跟装量乘号/每片标注的命中（排除紧邻“每盒/总含量/净含量”前缀）；
+     * 2. 不含整盒/总重前缀的常规规格命中；
+     * 3. 仅当前两类均为空时才纳入整盒/总重前缀命中的兜底候选。
+     */
+    fun extractStrengthCandidates(lines: List<String>): List<Pair<Double, String>> {
+        if (lines.isEmpty()) return emptyList()
+        val highPriority = ArrayList<Pair<Double, String>>()
+        val regularPriority = ArrayList<Pair<Double, String>>()
+        val totalPackFallback = ArrayList<Pair<Double, String>>()
+
+        for (rawLine in lines) {
+            val line = normalizeFullWidth(rawLine).trim()
+            if (line.isEmpty()) continue
+            val isSpecLine = SPEC_LINE_REGEX.containsMatchIn(line)
+            for (match in STRENGTH_REGEX.findAll(line)) {
+                val value = match.groupValues[1].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: continue
+                val rawUnit = match.groupValues[2].ifEmpty { match.groupValues[3] }
+                if (rawUnit.isBlank()) continue
+                val unit = normalizeStrengthUnit(rawUnit)
+                val prefix = line.substring(0, match.range.first)
+                val suffix = line.substring(match.range.last + 1)
+                val isTotalPackContext = TOTAL_PACK_PREFIX_REGEX.containsMatchIn(prefix)
+                val hasPerUnitAfter = PER_UNIT_AFTER_REGEX.containsMatchIn(suffix)
+                val candidate = value to unit
+                when {
+                    !isTotalPackContext && (isSpecLine || hasPerUnitAfter) -> highPriority += candidate
+                    !isTotalPackContext -> regularPriority += candidate
+                    else -> totalPackFallback += candidate
+                }
+            }
+        }
+
+        val orderedRaw = if (highPriority.isNotEmpty() || regularPriority.isNotEmpty()) {
+            highPriority + regularPriority
+        } else {
+            totalPackFallback
+        }
+        val deduplicated = ArrayList<Pair<Double, String>>()
+        for (item in orderedRaw) {
+            val alreadyExists = deduplicated.any { existing ->
+                val mgA = toMgEquivalent(existing.first, existing.second)
+                val mgB = toMgEquivalent(item.first, item.second)
+                if (mgA != null && mgB != null) {
+                    kotlin.math.abs(mgA - mgB) <= maxOf(1e-6, maxOf(mgA, mgB) * 1e-3)
+                } else {
+                    existing.second.equals(item.second, ignoreCase = true) &&
+                        kotlin.math.abs(existing.first - item.first) <= maxOf(1e-6, maxOf(existing.first, item.first) * 1e-3)
+                }
+            }
+            if (!alreadyExists) {
+                deduplicated += item
+            }
+        }
+        return deduplicated
     }
 
     private fun extractPackQuantity(text: String): Pair<Double?, String?> {
