@@ -355,6 +355,10 @@ def collect_combined_clinical_catalog(
         formulations = bundle["core_formulations"]
         variants = bundle["core_variants"]
         extra_aliases.extend(bundle["core_aliases"])
+        for v in variants:
+            for code_type, code_val, _qty in v.get("codes") or []:
+                if str(code_val).startswith(("8199", "6999", "06999")):
+                    raise RuntimeError(f"Staging 生产包禁止包含保留演示前缀条码: ({code_type}, {code_val}) -> {v['variant_id']}")
         validate_clinical_catalog(moieties, metabolites, formulations, rules, variants=variants, strict_2cmt_beta=False)
         return moieties, metabolites, formulations, variants, rules, extra_aliases, bundle
 

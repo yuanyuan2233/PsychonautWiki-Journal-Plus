@@ -317,11 +317,8 @@ def load_staging_bundle(
     tcm_l1 = [l1_all[mid] for mid in sorted(used_in_tcm_l2 | tcm_only_l1_ids) if mid in l1_all]
 
     # 5. 分流 L3 变体与包装码（西药 -> core；中成药 -> tcm_ext）
+    # 生产合库路径仅使用 Task 05/06 的真实 NMPA L3 变体与条码，不混入 seed_variants 早期 8199/6999 演示占位码
     core_variants_by_id: dict[str, dict[str, Any]] = {}
-    for sv in seed_variants:
-        vcopy = dict(sv)
-        vcopy["codes"] = list(sv.get("codes") or [])
-        core_variants_by_id[vcopy["variant_id"]] = vcopy
 
     tcm_variants_by_id: dict[str, dict[str, Any]] = {}
     for jf in task_files["task05_nmpa_l3_variants"]:
