@@ -95,7 +95,7 @@ class ManifestEnvelopeVerifierTest {
             keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false),
             defaultPolicy = ManifestValidationPolicy(
                 currentAppVersion = 73,
-                nowProvider = { Instant.parse("2026-12-09T00:00:00Z") }
+                nowProvider = { Instant.parse("2026-12-12T00:00:00Z") }
             )
         )
         val res = verifier.verifyAndParse(manifestText)

@@ -1,0 +1,413 @@
+# -*- coding: utf-8 -*-
+"""
+多源药典 Staging 数据加载与融合工具（work/staging/task01..task06 -> core-pharma & pharma-ext-tcm-common）。
+
+严格执行：
+1. 主键归一化：ing:sub_<x> / ing:<x> -> moi:<x>（已验证无碰撞）；
+2. 核心库严格剔除无 ATC 且无临床制剂的非临床/娱乐 ing:sub_* 物质，及全部 frm:sub_* 自动桥接制剂；
+3. frm:apap_codeine:tablet:ir:500_8_4mg 归一化并入探针 frm:acetaminophen_codeine:tablet:ir:500_8_4mg；
+4. 西药核心与中成药扩展（frm:tcm_*）严格分流：core-pharma 仅含西药临床资产，pharma-ext-tcm-common 承载中成药与闭合 L1。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+FORMULATION_ID_REMAP: dict[str, str] = {
+    "frm:apap_codeine:tablet:ir:500_8_4mg": "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
+}
+
+
+def map_moiety_id(raw_id: str) -> str:
+    if raw_id.startswith("moi:"):
+        return raw_id
+    if raw_id.startswith("ing:sub_"):
+        return "moi:" + raw_id[len("ing:sub_") :]
+    if raw_id.startswith("ing:"):
+        return "moi:" + raw_id[len("ing:") :]
+    return raw_id
+
+
+def map_formulation_id(raw_id: str) -> str:
+    return FORMULATION_ID_REMAP.get(raw_id, raw_id)
+
+
+def _normalize_cyp_dict(cyp: dict[str, Any] | None) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    if not cyp:
+        return out
+    for k, arr in cyp.items():
+        if isinstance(arr, list) and arr:
+            out[k] = [str(x) for x in arr]
+    return out
+
+
+def _convert_moiety(m: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "moiety_id": map_moiety_id(m["moiety_id"]),
+        "canonical_name_zh": m["canonical_name_zh"],
+        "canonical_name_en": m.get("canonical_name_en"),
+        "inn_name": m.get("inn_name"),
+        "atc_code": m.get("atc_code"),
+        "pharma_class_codes_json": json.dumps(m.get("pharma_class_codes") or [], ensure_ascii=False, separators=(",", ":")),
+        "receptor_profile_json": json.dumps(m.get("receptor_profile") or [], ensure_ascii=False, separators=(",", ":")),
+        "cyp450_profile_json": json.dumps(_normalize_cyp_dict(m.get("cyp450_profile")), ensure_ascii=False, separators=(",", ":")),
+        "reference_half_life_hours": m.get("reference_half_life_hours"),
+        "default_washout_hours": m.get("default_washout_hours"),
+        "pregnancy_lactation_warning_zh": m.get("pregnancy_lactation_warning_zh"),
+        "hepatic_renal_warning_zh": m.get("hepatic_renal_warning_zh"),
+        "contraindication_summary_zh": m.get("contraindication_summary_zh"),
+    }
+
+
+def _merge_moiety(base: dict[str, Any], incoming: dict[str, Any], protect_seed_classes: bool = False) -> dict[str, Any]:
+    merged = dict(base)
+    for k in (
+        "canonical_name_zh",
+        "canonical_name_en",
+        "inn_name",
+        "atc_code",
+        "reference_half_life_hours",
+        "default_washout_hours",
+        "pregnancy_lactation_warning_zh",
+        "hepatic_renal_warning_zh",
+        "contraindication_summary_zh",
+    ):
+        val = incoming.get(k)
+        if val is not None and (not isinstance(val, str) or val.strip()):
+            if k == "default_washout_hours" and protect_seed_classes and merged.get(k) is not None:
+                # 保留基线精修过的 Depot 长洗脱期，或取较大者避免缩水
+                merged[k] = max(float(merged[k]), float(val))
+            elif protect_seed_classes and k in ("pregnancy_lactation_warning_zh", "hepatic_renal_warning_zh", "contraindication_summary_zh") and merged.get(k):
+                continue
+            else:
+                merged[k] = val
+
+    # 合并列表类 JSON（保护种子药理类以便 L4 DDI 规则 100% 有效）
+    if protect_seed_classes:
+        base_cls = json.loads(merged["pharma_class_codes_json"])
+        inc_cls = json.loads(incoming["pharma_class_codes_json"])
+        seen = set(base_cls)
+        merged["pharma_class_codes_json"] = json.dumps(
+            base_cls + [c for c in inc_cls if c not in seen], ensure_ascii=False, separators=(",", ":")
+        )
+        base_rec = json.loads(merged["receptor_profile_json"])
+        if not base_rec:
+            merged["receptor_profile_json"] = incoming["receptor_profile_json"]
+        base_cyp = json.loads(merged["cyp450_profile_json"])
+        inc_cyp = json.loads(incoming["cyp450_profile_json"])
+        if not base_cyp and inc_cyp:
+            merged["cyp450_profile_json"] = incoming["cyp450_profile_json"]
+    else:
+        for jk in ("pharma_class_codes_json", "receptor_profile_json", "cyp450_profile_json"):
+            inc_obj = json.loads(incoming[jk])
+            if inc_obj:
+                merged[jk] = incoming[jk]
+    return merged
+
+
+def _convert_metabolite(met: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "metabolite_id": met["metabolite_id"],
+        "parent_moiety_id": map_moiety_id(met["parent_moiety_id"]),
+        "name_zh": met["name_zh"],
+        "name_en": met.get("name_en"),
+        "pathway_enzyme": met.get("pathway_enzyme"),
+        "formation_fraction": met.get("formation_fraction") if met.get("formation_fraction") is not None else 1.0,
+        "half_life_hours": met["half_life_hours"],
+        "tmax_hours": met.get("tmax_hours"),
+        "exposure_ratio": met.get("exposure_ratio") if met.get("exposure_ratio") is not None else 1.0,
+        "potency_weight": met.get("potency_weight"),
+        "pharmacological_role": met.get("pharmacological_role") or "ACTIVE_METABOLITE",
+    }
+
+
+def _convert_formulation(f: dict[str, Any]) -> dict[str, Any]:
+    fid = map_formulation_id(f["formulation_id"])
+    comps = []
+    for c in f.get("components") or []:
+        comps.append(
+            [
+                map_moiety_id(c["moiety_id"]),
+                c.get("strength_value"),
+                c.get("strength_unit"),
+                c.get("strength_mg_equivalent"),
+                c.get("sort_order", 0),
+            ]
+        )
+    return {
+        "formulation_id": fid,
+        "generic_name_zh": f["generic_name_zh"],
+        "generic_name_en": f.get("generic_name_en"),
+        "dosage_form": f["dosage_form"],
+        "release_mechanism": f["release_mechanism"],
+        "route": f["route"],
+        "is_compound": int(f.get("is_compound") or 0),
+        "compartment_count": int(f.get("compartment_count") or 1),
+        "half_life_hours": f.get("half_life_hours"),
+        "tmax_hours": f.get("tmax_hours"),
+        "ka_hours_inv": f.get("ka_hours_inv"),
+        "ke_hours_inv": f.get("ke_hours_inv"),
+        "kcp_hours_inv": f.get("kcp_hours_inv"),
+        "kpc_hours_inv": f.get("kpc_hours_inv"),
+        "k13_hours_inv": f.get("k13_hours_inv"),
+        "k31_hours_inv": f.get("k31_hours_inv"),
+        "clearance_l_per_h": f.get("clearance_l_per_h"),
+        "vd_central_l": f.get("vd_central_l"),
+        "lag_time_hours": float(f.get("lag_time_hours") if f.get("lag_time_hours") is not None else 0.0),
+        "release_duration_hours": float(f.get("release_duration_hours") if f.get("release_duration_hours") is not None else 0.0),
+        "bioavailability_fraction": f.get("bioavailability_fraction"),
+        "food_effect": f.get("food_effect") or "UNKNOWN",
+        "pk_role": f.get("pk_role") or "STANDARD",
+        "max_single_dose_mg": f.get("max_single_dose_mg"),
+        "max_daily_dose_mg": f.get("max_daily_dose_mg"),
+        "min_interval_hours": f.get("min_interval_hours"),
+        "risk_banner_zh": f.get("risk_banner_zh"),
+        "components": comps,
+    }
+
+
+def _merge_formulation(base: dict[str, Any], incoming: dict[str, Any], source_task: str, protect_seed_pk: bool = False) -> dict[str, Any]:
+    merged = dict(base)
+    for k, v in incoming.items():
+        if k == "components":
+            if v and not (protect_seed_pk and merged.get("components")):
+                merged[k] = v
+            elif k not in merged:
+                merged[k] = v
+        elif k in ("generic_name_zh", "max_single_dose_mg", "max_daily_dose_mg", "min_interval_hours", "risk_banner_zh"):
+            # Task 04 NMPA 临床边界优先于 Task 03，但保留种子/Task04已有非空值
+            if source_task == "task03_pubmed_poppk" and merged.get(k) is not None:
+                continue
+            if v is not None:
+                merged[k] = v
+        elif v is not None or k not in merged:
+            merged[k] = v
+    return merged
+
+
+def load_staging_bundle(
+    staging_dir: Path,
+    seed_moieties: list[dict[str, Any]],
+    seed_metabolites: list[dict[str, Any]],
+    seed_formulations: list[dict[str, Any]],
+    seed_variants: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """
+    加载 work/staging/task01..task06，并与 seed/extended 目录数据做分层融合，
+    返回供 core-pharma 与 pharma-ext-tcm-common 构建使用的结构化字典。
+    """
+    task_files: dict[str, list[Path]] = {}
+    for tname in (
+        "task01_intl_baseline",
+        "task02_fda_ema_pk",
+        "task03_pubmed_poppk",
+        "task04_nmpa_formulations",
+        "task05_nmpa_l3_variants",
+        "task06_l3_package_codes",
+    ):
+        tdir = staging_dir / tname
+        task_files[tname] = sorted(tdir.glob("*.json")) if tdir.is_dir() else []
+
+    # 1. 收集并融合 L1 (seed -> task01 -> task02 -> task04)
+    seed_m_ids = {m["moiety_id"] for m in seed_moieties}
+    l1_all: dict[str, dict[str, Any]] = {m["moiety_id"]: dict(m) for m in seed_moieties}
+    deprecated_l1: set[str] = set()
+    tcm_only_l1_ids: set[str] = set()
+    staging_l1_raw_by_task: list[tuple[str, str, dict[str, Any]]] = []
+
+    for tname in ("task01_intl_baseline", "task02_fda_ema_pk", "task04_nmpa_formulations"):
+        for jf in task_files[tname]:
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for m in d.get("active_moieties", []):
+                if m.get("deprecated_at"):
+                    deprecated_l1.add(map_moiety_id(m["moiety_id"]))
+                    continue
+                conv = _convert_moiety(m)
+                mid = conv["moiety_id"]
+                if jf.name == "202612_task04_tcm_ext_001.json":
+                    tcm_only_l1_ids.add(mid)
+                staging_l1_raw_by_task.append((tname, jf.name, conv))
+                if mid in l1_all:
+                    l1_all[mid] = _merge_moiety(l1_all[mid], conv, protect_seed_classes=(mid in seed_m_ids))
+                else:
+                    l1_all[mid] = conv
+
+    # 2. 收集并融合 L2 (seed -> task02 -> task04 -> task03)
+    seed_f_ids = {f["formulation_id"] for f in seed_formulations}
+    l2_all: dict[str, dict[str, Any]] = {f["formulation_id"]: dict(f) for f in seed_formulations}
+    l2_sources_map: dict[str, list[str]] = defaultdict(list)
+    for fid in seed_f_ids:
+        l2_sources_map[fid].append("seed")
+
+    for tname in ("task02_fda_ema_pk", "task04_nmpa_formulations", "task03_pubmed_poppk"):
+        for jf in task_files[tname]:
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for f in d.get("clinical_formulations", []):
+                if f.get("deprecated_at"):
+                    continue
+                raw_fid = f["formulation_id"]
+                if raw_fid.startswith("frm:sub_"):
+                    continue
+                conv = _convert_formulation(f)
+                fid = conv["formulation_id"]
+                l2_sources_map[fid].append(tname)
+                if fid in l2_all:
+                    l2_all[fid] = _merge_formulation(
+                        l2_all[fid],
+                        conv,
+                        source_task=tname,
+                        protect_seed_pk=(fid in seed_f_ids and tname in ("task02_fda_ema_pk", "task04_nmpa_formulations")),
+                    )
+                else:
+                    l2_all[fid] = conv
+
+    western_l2 = [f for fid, f in sorted(l2_all.items()) if not fid.startswith("frm:tcm_")]
+    tcm_l2 = [f for fid, f in sorted(l2_all.items()) if fid.startswith("frm:tcm_")]
+
+    # 3. 收集 L1 活性代谢物 (seed -> task02 -> task03)
+    met_all: dict[str, dict[str, Any]] = {m["metabolite_id"]: dict(m) for m in seed_metabolites}
+    for tname in ("task02_fda_ema_pk", "task03_pubmed_poppk"):
+        for jf in task_files[tname]:
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for met in d.get("active_metabolites", []):
+                conv = _convert_metabolite(met)
+                met_all[conv["metabolite_id"]] = conv
+
+    # 4. 筛选核心西药库有效 L1（剔除无 ATC 且未被引用的娱乐/非临床物质及纯 TCM 独占成分）
+    used_in_western_l2 = {c[0] for f in western_l2 for c in f.get("components", [])}
+    used_in_tcm_l2 = {c[0] for f in tcm_l2 for c in f.get("components", [])}
+    used_in_mets = {m["parent_moiety_id"] for m in met_all.values()}
+
+    # 注意：判断是否为临床物质时，需参考原始 staging ID 是否非 sub_、是否有 atc_code 或被引用
+    raw_non_sub_ids: set[str] = set(seed_m_ids)
+    for tname in ("task01_intl_baseline", "task02_fda_ema_pk", "task04_nmpa_formulations"):
+        for jf in task_files[tname]:
+            if jf.name == "202612_task04_tcm_ext_001.json":
+                continue
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for m in d.get("active_moieties", []):
+                if not m.get("deprecated_at") and not m["moiety_id"].startswith("ing:sub_"):
+                    raw_non_sub_ids.add(map_moiety_id(m["moiety_id"]))
+
+    core_l1: list[dict[str, Any]] = []
+    core_l1_ids: set[str] = set()
+    for mid, m in sorted(l1_all.items()):
+        if mid in deprecated_l1 and mid not in seed_m_ids:
+            continue
+        is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in raw_non_sub_ids) and (mid not in used_in_western_l2)
+        if is_tcm_exclusive:
+            continue
+        keep = (
+            (mid in raw_non_sub_ids)
+            or bool(m.get("atc_code"))
+            or (mid in used_in_western_l2)
+            or (mid in used_in_mets)
+        )
+        if keep:
+            core_l1.append(m)
+            core_l1_ids.add(mid)
+
+    core_mets = [m for m in sorted(met_all.values(), key=lambda x: x["metabolite_id"]) if m["parent_moiety_id"] in core_l1_ids]
+
+    tcm_l1 = [l1_all[mid] for mid in sorted(used_in_tcm_l2 | tcm_only_l1_ids) if mid in l1_all]
+
+    # 5. 分流 L3 变体与包装码（西药 -> core；中成药 -> tcm_ext）
+    core_variants_by_id: dict[str, dict[str, Any]] = {}
+    for sv in seed_variants:
+        vcopy = dict(sv)
+        vcopy["codes"] = list(sv.get("codes") or [])
+        core_variants_by_id[vcopy["variant_id"]] = vcopy
+
+    tcm_variants_by_id: dict[str, dict[str, Any]] = {}
+    for jf in task_files["task05_nmpa_l3_variants"]:
+        d = json.loads(jf.read_text(encoding="utf-8"))
+        is_tcm = "tcm_ext" in jf.name
+        for v in d.get("manufactured_product_variants", []):
+            if v.get("deprecated_at"):
+                continue
+            fid = map_formulation_id(v["formulation_id"])
+            vrec = {
+                "variant_id": v["variant_id"],
+                "formulation_id": fid,
+                "brand_name_zh": v.get("brand_name_zh"),
+                "manufacturer_zh": v.get("manufacturer_zh"),
+                "origin_type": v["origin_type"],
+                "approval_number": v.get("approval_number"),
+                "approval_number_normalized": v.get("approval_number_normalized"),
+                "insurance_code_prefix": v.get("insurance_code_prefix"),
+                "spec_label_zh": v["spec_label_zh"],
+                "quantity_unit_zh": v["quantity_unit_zh"],
+                "units_per_pack": v.get("units_per_pack"),
+                "strength_per_unit": v.get("strength_per_unit"),
+                "strength_unit": v.get("strength_unit"),
+                "codes": [],
+            }
+            if is_tcm:
+                tcm_variants_by_id[vrec["variant_id"]] = vrec
+            else:
+                core_variants_by_id[vrec["variant_id"]] = vrec
+
+    for jf in task_files["task06_l3_package_codes"]:
+        d = json.loads(jf.read_text(encoding="utf-8"))
+        is_tcm = "tcm_ext" in jf.name
+        target_map = tcm_variants_by_id if is_tcm else core_variants_by_id
+        for pc in d.get("package_code_mappings", []):
+            vid = pc["variant_id"]
+            if vid in target_map:
+                target_map[vid]["codes"].append([pc["code_type"], pc["code_prefix_or_gtin"], pc["pack_quantity"]])
+
+    core_variants = [core_variants_by_id[k] for k in sorted(core_variants_by_id)]
+    tcm_variants = [tcm_variants_by_id[k] for k in sorted(tcm_variants_by_id)]
+
+    # 6. 收集并映射 Staging 别名，按核心包/扩展包各自目标闭包过滤
+    core_f_ids = {f["formulation_id"] for f in western_l2}
+    core_v_ids = set(core_variants_by_id.keys())
+    tcm_l1_ids = {m["moiety_id"] for m in tcm_l1}
+    tcm_f_ids = {f["formulation_id"] for f in tcm_l2}
+    tcm_v_ids = set(tcm_variants_by_id.keys())
+
+    core_aliases: list[tuple[str, str, str, str]] = []
+    tcm_aliases: list[tuple[str, str, str, str]] = []
+
+    for tname in ("task01_intl_baseline", "task04_nmpa_formulations", "task05_nmpa_l3_variants"):
+        for jf in task_files[tname]:
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for a in d.get("legacy_name_aliases", []):
+                tt = a["target_type"]
+                raw_tid = a["target_id"]
+                txt = a["alias_text"]
+                loc = a.get("locale") or "zh"
+                if tt == "MOIETY":
+                    tid = map_moiety_id(raw_tid)
+                    if tid in core_l1_ids:
+                        core_aliases.append((txt, "MOIETY", tid, loc))
+                    if tid in tcm_l1_ids:
+                        tcm_aliases.append((txt, "MOIETY", tid, loc))
+                elif tt == "FORMULATION":
+                    tid = map_formulation_id(raw_tid)
+                    if tid in core_f_ids:
+                        core_aliases.append((txt, "FORMULATION", tid, loc))
+                    if tid in tcm_f_ids:
+                        tcm_aliases.append((txt, "FORMULATION", tid, loc))
+                elif tt == "VARIANT":
+                    if raw_tid in core_v_ids:
+                        core_aliases.append((txt, "VARIANT", raw_tid, loc))
+                    if raw_tid in tcm_v_ids:
+                        tcm_aliases.append((txt, "VARIANT", raw_tid, loc))
+
+    return {
+        "core_moieties": core_l1,
+        "core_metabolites": core_mets,
+        "core_formulations": western_l2,
+        "core_variants": core_variants,
+        "core_aliases": core_aliases,
+        "tcm_moieties": tcm_l1,
+        "tcm_formulations": tcm_l2,
+        "tcm_variants": tcm_variants,
+        "tcm_aliases": tcm_aliases,
+    }

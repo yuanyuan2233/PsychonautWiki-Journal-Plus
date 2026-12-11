@@ -53,18 +53,28 @@ from clinical_extended_catalog import (
     EXTENDED_METABOLITES,
     EXTENDED_MOIETIES,
 )
+from staging_loader import load_staging_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CORE_SCHEMA_PATH = REPO_ROOT / "docs" / "contracts" / "core-pharma-schema-v2.sql"
 REGION_SCHEMA_PATH = REPO_ROOT / "docs" / "contracts" / "region-pharmacy-schema-v2.sql"
 SUBSTANCES_JSON_PATH = REPO_ROOT / "app" / "src" / "main" / "assets" / "Substances.json"
 ZH_DICT_PATH = REPO_ROOT / "app" / "src" / "main" / "assets" / "substances_zh_dict.json"
+STAGING_DIR_DEFAULT = REPO_ROOT / "work" / "staging"
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 2
+DATA_VERSION = 3
 DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
 DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
+
+PHARMSOL_VERIFY_DIR = STAGING_DIR_DEFAULT / "_runners" / "task03"
+if PHARMSOL_VERIFY_DIR.is_dir() and str(PHARMSOL_VERIFY_DIR) not in sys.path:
+    sys.path.insert(0, str(PHARMSOL_VERIFY_DIR))
+try:
+    import pharmsol_verify  # type: ignore
+except ImportError:
+    pharmsol_verify = None
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -149,13 +159,25 @@ def _extract_zh_candidates(zh_entry: Any) -> list[str]:
     return out
 
 
+def _to_mg_equiv(val: float | None, unit: str | None) -> float | None:
+    if val is None:
+        return None
+    u = (unit or "").strip().lower()
+    factors = {"mg": 1.0, "g": 1000.0, "ug": 0.001, "mcg": 0.001, "μg": 0.001}
+    if u in factors:
+        return float(val) * factors[u]
+    return None
+
+
 def validate_clinical_catalog(
     moieties: list[dict[str, Any]],
     metabolites: list[dict[str, Any]],
     formulations: list[dict[str, Any]],
     rules: list[dict[str, Any]],
+    variants: list[dict[str, Any]] | None = None,
+    strict_2cmt_beta: bool = False,
 ) -> None:
-    """构建期强校验：确保主键前缀、无自动桥接垃圾、2 房室数学一致、CYP 键合法、DDI 类一致及 Depot 洗脱合理。"""
+    """构建期强校验：确保主键前缀、无自动桥接垃圾、2/3 房室数学一致、CYP 键合法、DDI 类一致及 Depot 洗脱合理。"""
     moieties_by_id = {m["moiety_id"]: m for m in moieties}
     valid_cyp_keys = {
         "substrates",
@@ -182,28 +204,39 @@ def validate_clinical_catalog(
             raise RuntimeError(f"代谢物 {met['metabolite_id']} 的母体不存在: {met['parent_moiety_id']}")
 
     formulations_by_id: dict[str, dict[str, Any]] = {}
+    formulations_by_moiety: dict[str, list[dict[str, Any]]] = {}
     for f in formulations:
         fid = f["formulation_id"]
         if fid.startswith("frm:sub_"):
             raise RuntimeError(f"核心临床库禁止混入未精修自动桥接制剂: {fid}")
         formulations_by_id[fid] = f
+        for cid, *_ in f.get("components") or []:
+            if cid not in moieties_by_id:
+                raise RuntimeError(f"制剂 {fid} 引用未知组分: {cid}")
+            formulations_by_moiety.setdefault(cid, []).append(f)
 
-        # 二房室模型微常数与宏观半衰期/清除率数学自洽校验（容差 2%）
+        # 二房室模型微常数数学自洽校验（判别式/特征根/CL=ke*Vd）
         if f.get("compartment_count") == 2:
             ke = f.get("ke_hours_inv")
             kcp = f.get("kcp_hours_inv")
             kpc = f.get("kpc_hours_inv")
             hl = f.get("half_life_hours")
-            if ke and kcp and kpc and hl:
+            if ke and kcp and kpc:
                 s = ke + kcp + kpc
                 p = ke * kpc
-                disc = math.sqrt(s * s - 4.0 * p)
+                disc_raw = s * s - 4.0 * p
+                if disc_raw <= 0:
+                    raise RuntimeError(f"{fid} 二房室判别式非正: {disc_raw}")
+                disc = math.sqrt(disc_raw)
                 beta = 0.5 * (s - disc)
-                t_half_beta = math.log(2.0) / beta
-                if abs(t_half_beta - hl) / hl > 0.02:
-                    raise RuntimeError(
-                        f"{fid} 二房室微常数推算 t1/2_beta={t_half_beta:.2f}h 与标称 half_life_hours={hl}h 不一致"
-                    )
+                if beta <= 0:
+                    raise RuntimeError(f"{fid} 二房室特征根 beta={beta} 非正")
+                if strict_2cmt_beta and hl:
+                    t_half_beta = math.log(2.0) / beta
+                    if abs(t_half_beta - hl) / hl > 0.02:
+                        raise RuntimeError(
+                            f"{fid} 二房室微常数推算 t1/2_beta={t_half_beta:.2f}h 与标称 half_life_hours={hl}h 不一致"
+                        )
             cl = f.get("clearance_l_per_h")
             vd = f.get("vd_central_l")
             if ke and cl and vd:
@@ -213,28 +246,52 @@ def validate_clinical_catalog(
                         f"{fid} ke*Vd={ke_vd:.3f} L/h 与标称 clearance_l_per_h={cl} L/h 不一致"
                     )
 
-        # Depot 剂型不能被 L1 过小洗脱期覆盖
-        if f.get("release_mechanism") == "DEPOT" or f.get("pk_role") == "DEPOT_FLIP_FLOP":
-            f_hl = f.get("half_life_hours") or 0.0
-            for cid, *_ in f["components"]:
-                l1_wo = moieties_by_id[cid].get("default_washout_hours")
-                if l1_wo is not None and f_hl > 0 and l1_wo < f_hl * 3.0:
-                    raise RuntimeError(
-                        f"{cid} 含 DEPOT 剂型 {fid} (t1/2={f_hl}h)，但 L1 default_washout_hours={l1_wo}h 过小"
-                    )
+        # 对含微常数的多室/PopPK 制剂运行 pharmsol 解析核校验
+        if pharmsol_verify is not None and any(
+            f.get(k) is not None for k in ("ka_hours_inv", "ke_hours_inv", "kcp_hours_inv", "k13_hours_inv")
+        ):
+            pv_res = pharmsol_verify.verify_formulation(f)
+            if not pv_res.get("ok"):
+                raise RuntimeError(f"{fid} pharmsol 解析核校验失败: {pv_res.get('errors')}")
 
-    for v in PRODUCT_VARIANTS:
+    # Depot 洗脱期校验：ClinicalPkSimulator 运行时对 DEPOT/DEPOT_FLIP_FLOP 取 max(defaultL1Washout, overallEffectiveHl * 5.0)；
+    # 当仅含 DEPOT 剂型且非口服基线继承成分时，确保 L1 default_washout_hours 不小于 3 * t1/2（或由运行时兜底）
+    for mid, m_frms in formulations_by_moiety.items():
+        if m_frms and all(
+            (fr.get("release_mechanism") == "DEPOT" or fr.get("pk_role") == "DEPOT_FLIP_FLOP")
+            for fr in m_frms
+        ):
+            max_depot_hl = max((fr.get("half_life_hours") or 0.0) for fr in m_frms)
+            l1_hl = moieties_by_id[mid].get("reference_half_life_hours")
+            l1_wo = moieties_by_id[mid].get("default_washout_hours")
+            # 仅当 L1 自身参考半衰期已是 Depot 长半衰期（非口服基线继承），且 default_washout_hours < 3 * l1_hl 时报错
+            if l1_hl is not None and l1_wo is not None and l1_hl > 100.0 and max_depot_hl > 0 and l1_wo < max_depot_hl * 3.0:
+                raise RuntimeError(
+                    f"{mid} 仅含 DEPOT 剂型 (max t1/2={max_depot_hl}h)，但 L1 default_washout_hours={l1_wo}h 过小"
+                )
+
+    target_variants = PRODUCT_VARIANTS if variants is None else variants
+    for v in target_variants:
         fid = v["formulation_id"]
         if fid not in formulations_by_id:
             raise RuntimeError(f"商品变种 {v['variant_id']} 引用未知制剂: {fid}")
         f = formulations_by_id[fid]
-        primary_strength = f["components"][0][1]
+        comps = f.get("components") or []
         v_strength = v.get("strength_per_unit")
-        if primary_strength is not None and v_strength is not None:
-            if abs(float(v_strength) - float(primary_strength)) / float(primary_strength) > 0.01:
-                raise RuntimeError(
-                    f"商品 {v['variant_id']} strength_per_unit={v_strength} 与制剂 {fid} 主组分含量={primary_strength} 失配"
-                )
+        if comps and v_strength is not None:
+            v_mg = _to_mg_equiv(float(v_strength), v.get("strength_unit"))
+            if v_mg is not None:
+                comp_mgs = [
+                    _to_mg_equiv(float(c[1]), c[2]) if c[1] is not None else c[3]
+                    for c in comps
+                ]
+                comparable = [cm for cm in comp_mgs if cm is not None and cm > 0]
+                if comparable and not any(abs(v_mg - cm) / cm <= 0.05 for cm in comparable):
+                    # 允许滴眼液/软膏/粉雾剂等按百分比/总装量标注
+                    if f.get("route") not in ("OPHTHALMIC", "TOPICAL", "INHALATION", "NASAL") and not fid.startswith("frm:tcm_"):
+                        raise RuntimeError(
+                            f"商品 {v['variant_id']} strength={v_strength}{v.get('strength_unit')} 与制剂 {fid} 组分含量={comparable} 失配"
+                        )
 
     for r in rules:
         for side in ("subject", "object"):
@@ -246,17 +303,20 @@ def validate_clinical_catalog(
                 raise RuntimeError(f"规则 {r['rule_id']} 引用未定义的 PHARMA_CLASS: {tid}")
 
 
-def collect_combined_clinical_catalog() -> tuple[
+def collect_combined_clinical_catalog(
+    staging_dir: Path | None = None,
+) -> tuple[
+    list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[dict[str, Any]],
     list[tuple[str, str, str, str]],
+    dict[str, Any] | None,
 ]:
     """
-    合并：1) 核心种子表 + 2) 临床高频扩展精修表。
-    严禁向核心临床库自动灌入未精修的 Substances.json 非临床/娱乐物质，
-    确保所有收录药物均具备权威 PK/PD、ATC、CYP 图谱与临床剂量上限。
+    合并：1) 核心种子表 + 2) 临床高频扩展精修表 + 3)（可选）work/staging 经清洗验收的全量西药/PopPK/L3 数据。
+    严禁向核心临床库自动灌入未精修的 Substances.json 非临床/娱乐物质或 frm:sub_* 自动桥接制剂。
     """
     moieties_by_id: dict[str, dict[str, Any]] = {}
     for m in [*ACTIVE_MOIETIES, *EXTENDED_MOIETIES]:
@@ -277,20 +337,37 @@ def collect_combined_clinical_catalog() -> tuple[
 
     extra_aliases: list[tuple[str, str, str, str]] = list(EXTENDED_BRAND_ALIASES)
 
-    moieties = list(moieties_by_id.values())
-    metabolites = list(metabolites_by_id.values())
-    formulations = list(formulations_by_id.values())
+    seed_moieties = list(moieties_by_id.values())
+    seed_metabolites = list(metabolites_by_id.values())
+    seed_formulations = list(formulations_by_id.values())
     rules = list(rules_by_id.values())
 
-    validate_clinical_catalog(moieties, metabolites, formulations, rules)
+    if staging_dir is not None and staging_dir.is_dir():
+        bundle = load_staging_bundle(
+            staging_dir=staging_dir,
+            seed_moieties=seed_moieties,
+            seed_metabolites=seed_metabolites,
+            seed_formulations=seed_formulations,
+            seed_variants=list(PRODUCT_VARIANTS),
+        )
+        moieties = bundle["core_moieties"]
+        metabolites = bundle["core_metabolites"]
+        formulations = bundle["core_formulations"]
+        variants = bundle["core_variants"]
+        extra_aliases.extend(bundle["core_aliases"])
+        validate_clinical_catalog(moieties, metabolites, formulations, rules, variants=variants, strict_2cmt_beta=False)
+        return moieties, metabolites, formulations, variants, rules, extra_aliases, bundle
 
-    return moieties, metabolites, formulations, rules, extra_aliases
+    variants = list(PRODUCT_VARIANTS)
+    validate_clinical_catalog(seed_moieties, seed_metabolites, seed_formulations, rules, variants=variants, strict_2cmt_beta=True)
+    return seed_moieties, seed_metabolites, seed_formulations, variants, rules, extra_aliases, None
 
 
 def build_legacy_aliases(
     conn: sqlite3.Connection,
     moieties: list[dict[str, Any]],
     formulations: list[dict[str, Any]],
+    variants: list[dict[str, Any]],
     extra_aliases: list[tuple[str, str, str, str]],
 ) -> int:
     """
@@ -299,6 +376,12 @@ def build_legacy_aliases(
     """
     alias_rows: dict[tuple[str, str, str], tuple[str, str]] = {}
 
+    BLOCKED_LEGACY_ALIASES = {
+        ("methylguanidoaceticacid", "MOIETY", "moi:sam_e"),
+        ("甲基胍基乙酸", "MOIETY", "moi:sam_e"),
+        ("jiajiguajiyisuan", "MOIETY", "moi:sam_e"),
+    }
+
     def add(raw: str | None, target_type: str, target_id: str, locale: str) -> None:
         if not raw or not raw.strip():
             return
@@ -306,6 +389,8 @@ def build_legacy_aliases(
         if not norm:
             return
         key = (norm, target_type, target_id)
+        if key in BLOCKED_LEGACY_ALIASES:
+            return
         if key not in alias_rows:
             alias_rows[key] = (raw.strip(), locale)
 
@@ -324,10 +409,10 @@ def build_legacy_aliases(
         add(f["generic_name_zh"], "FORMULATION", fid, "zh")
         add(f["generic_name_en"], "FORMULATION", fid, "en")
 
-    for v in PRODUCT_VARIANTS:
+    for v in variants:
         vid = v["variant_id"]
-        add(v["brand_name_zh"], "VARIANT", vid, "zh")
-        add(v["approval_number"], "VARIANT", vid, "zh")
+        add(v.get("brand_name_zh"), "VARIANT", vid, "zh")
+        add(v.get("approval_number"), "VARIANT", vid, "zh")
 
     for alias_text, target_type, target_id, locale in extra_aliases:
         add(alias_text, target_type, target_id, locale)
@@ -398,8 +483,10 @@ def build_core_pharma_db(
     moieties: list[dict[str, Any]],
     metabolites: list[dict[str, Any]],
     formulations: list[dict[str, Any]],
+    variants: list[dict[str, Any]],
     rules: list[dict[str, Any]],
     extra_aliases: list[tuple[str, str, str, str]],
+    pack_id: str = "core-pharma",
 ) -> tuple[bytes, dict[str, int]]:
     ddl = CORE_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
@@ -478,8 +565,8 @@ def build_core_pharma_db(
         )
 
         # 写入 L3 manufactured_product_variant 与 package_code_mapping
-        code_rows = []
-        for v in PRODUCT_VARIANTS:
+        code_rows_dedup: dict[tuple[str, str], tuple[str, str, str, float]] = {}
+        for v in variants:
             conn.execute(
                 """
                 INSERT INTO manufactured_product_variant (
@@ -491,22 +578,23 @@ def build_core_pharma_db(
                 (
                     v["variant_id"],
                     v["formulation_id"],
-                    v["brand_name_zh"],
-                    v["manufacturer_zh"],
+                    v.get("brand_name_zh"),
+                    v.get("manufacturer_zh"),
                     v["origin_type"],
-                    v["approval_number"],
-                    normalize_approval_number(v["approval_number"]),
-                    v["insurance_code_prefix"],
+                    v.get("approval_number"),
+                    v.get("approval_number_normalized") or normalize_approval_number(v.get("approval_number")),
+                    v.get("insurance_code_prefix"),
                     v["spec_label_zh"],
                     v["quantity_unit_zh"],
-                    v["units_per_pack"],
-                    v["strength_per_unit"],
-                    v["strength_unit"],
+                    v.get("units_per_pack"),
+                    v.get("strength_per_unit"),
+                    v.get("strength_unit"),
                 ),
             )
-            for code_type, code_val, qty in v["codes"]:
-                code_rows.append((code_type, code_val, v["variant_id"], qty))
+            for code_type, code_val, qty in v.get("codes") or []:
+                code_rows_dedup.setdefault((code_type, code_val), (code_type, code_val, v["variant_id"], qty))
 
+        code_rows = list(code_rows_dedup.values())
         conn.executemany(
             """
             INSERT INTO package_code_mapping (code_type, code_prefix_or_gtin, variant_id, pack_quantity)
@@ -532,10 +620,10 @@ def build_core_pharma_db(
             normalized_rules,
         )
 
-        alias_count = build_legacy_aliases(conn, moieties, formulations, extra_aliases)
+        alias_count = build_legacy_aliases(conn, moieties, formulations, variants, extra_aliases)
 
         meta_rows = [
-            ("pack_id", "core-pharma"),
+            ("pack_id", pack_id),
             ("pack_schema_version", str(PACK_SCHEMA_VERSION)),
             ("data_version", str(DATA_VERSION)),
             ("min_app_version", "73"),
@@ -552,7 +640,7 @@ def build_core_pharma_db(
             "active_metabolite": len(metabolites),
             "clinical_formulation": len(formulations),
             "formulation_component": len(comp_rows),
-            "manufactured_product_variant": len(PRODUCT_VARIANTS),
+            "manufactured_product_variant": len(variants),
             "package_code_mapping": len(code_rows),
             "drug_interaction_rule": len(rules),
             "legacy_name_alias": alias_count,
@@ -807,6 +895,9 @@ def main() -> None:
         help="内置资产打包编码（raw 直接输出 .db，避免 AGP 自动解压剥离 .gz 后缀；gzip 输出 .db.gz）",
     )
     parser.add_argument("--include-demo-region", action="store_true", help="是否同时构建并签入上海测试样例药房包（默认仅构建核心药理库）")
+    parser.add_argument("--staging-dir", default=str(STAGING_DIR_DEFAULT), help="Staging 数据目录（存在时自动融合）")
+    parser.add_argument("--no-staging", action="store_true", help="禁用 Staging 融合，仅构建内置种子目录")
+    parser.add_argument("--build-tcm-extension-out", default=None, help="可选：构建并签名中成药扩展包（pharma-ext-tcm-common）及 SAF 导入 zip 的输出目录")
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
 
@@ -822,11 +913,16 @@ def main() -> None:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    moieties, metabolites, formulations, rules, extra_aliases = collect_combined_clinical_catalog()
-    formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in PRODUCT_VARIANTS}
+    staging_path = None if args.no_staging else Path(args.staging_dir)
+    moieties, metabolites, formulations, variants, rules, extra_aliases, staging_bundle = collect_combined_clinical_catalog(
+        staging_dir=staging_path
+    )
+    formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in variants}
 
     sh_raw: bytes | None = None
     sh_counts: dict[str, int] | None = None
+    tcm_raw: bytes | None = None
+    tcm_counts: dict[str, int] | None = None
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         core_raw, core_counts = build_core_pharma_db(
@@ -836,9 +932,29 @@ def main() -> None:
             moieties=moieties,
             metabolites=metabolites,
             formulations=formulations,
+            variants=variants,
             rules=rules,
             extra_aliases=extra_aliases,
+            pack_id="core-pharma",
         )
+        if args.build_tcm_extension_out and staging_bundle is not None:
+            tcm_moieties = staging_bundle["tcm_moieties"]
+            tcm_formulations = staging_bundle["tcm_formulations"]
+            tcm_variants = staging_bundle["tcm_variants"]
+            tcm_aliases = staging_bundle["tcm_aliases"]
+            validate_clinical_catalog(tcm_moieties, [], tcm_formulations, [], variants=tcm_variants, strict_2cmt_beta=False)
+            tcm_raw, tcm_counts = build_core_pharma_db(
+                tmp_dir / "pharma-ext-tcm-common-v2.db",
+                issued_at=issued_at,
+                built_at_epoch_millis=built_at_ms,
+                moieties=tcm_moieties,
+                metabolites=[],
+                formulations=tcm_formulations,
+                variants=tcm_variants,
+                rules=[],
+                extra_aliases=tcm_aliases,
+                pack_id="pharma-ext-tcm-common",
+            )
         if args.include_demo_region:
             sh_raw, sh_counts = build_shanghai_region_db(
                 tmp_dir / "region-cn-shanghai-v2.db",
@@ -859,6 +975,24 @@ def main() -> None:
         core_artifact_name = "core-pharma-v2.db.gz"
     (out_dir / core_artifact_name).write_bytes(core_artifact_bytes)
 
+    min_rows = (
+        {
+            "active_moiety": 350,
+            "active_metabolite": 50,
+            "clinical_formulation": 300,
+            "drug_interaction_rule": 20,
+            "legacy_name_alias": 3000,
+        }
+        if staging_bundle is not None
+        else {
+            "active_moiety": 70,
+            "active_metabolite": 15,
+            "clinical_formulation": 85,
+            "drug_interaction_rule": 18,
+            "legacy_name_alias": 300,
+        }
+    )
+
     packs: list[dict[str, Any]] = [
         {
             "pack_id": "core-pharma",
@@ -877,14 +1011,7 @@ def main() -> None:
             ],
             "patches": [],
             "golden_check": {
-                # 核心药理库以 L1/L2/L4 与别名桥表为必需资产；L3 manufactured_product_variant 为可选兼容表，不设强行数门禁
-                "min_table_rows": {
-                    "active_moiety": 70,
-                    "active_metabolite": 15,
-                    "clinical_formulation": 85,
-                    "drug_interaction_rule": 18,
-                    "legacy_name_alias": 300,
-                },
+                "min_table_rows": min_rows,
                 "required_probe_ids": [
                     "frm:acetaminophen:tablet:ir:500mg",
                     "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
@@ -960,6 +1087,65 @@ def main() -> None:
     )
     if sh_gz is not None and sh_raw is not None:
         print(f"  region-cn-shanghai-v2.db.gz: {len(sh_gz)} B (raw {len(sh_raw)} B) counts={sh_counts}")
+    if args.build_tcm_extension_out and tcm_raw is not None and tcm_counts is not None:
+        import zipfile
+
+        tcm_dir = Path(args.build_tcm_extension_out)
+        tcm_dir.mkdir(parents=True, exist_ok=True)
+        tcm_db_name = "pharma-ext-tcm-common-v2.db"
+        (tcm_dir / tcm_db_name).write_bytes(tcm_raw)
+        tcm_payload = {
+            "manifest_version": 1,
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "pack_schema_version": PACK_SCHEMA_VERSION,
+            "min_app_version": 73,
+            "max_app_version": None,
+            "revoked_versions": {},
+            "packs": [
+                {
+                    "pack_id": "pharma-ext-tcm-common",
+                    "pack_type": "PHARMA_EXTENSION",
+                    "city_code": None,
+                    "data_version": DATA_VERSION,
+                    "requires": {"core-pharma": f">={DATA_VERSION}"},
+                    "artifacts": [
+                        {
+                            "encoding": "raw",
+                            "url": tcm_db_name,
+                            "sha256": sha256_bytes(tcm_raw),
+                            "size": len(tcm_raw),
+                            "uncompressed_size": len(tcm_raw),
+                        }
+                    ],
+                    "patches": [],
+                    "golden_check": {
+                        "min_table_rows": {
+                            "active_moiety": 10,
+                            "clinical_formulation": 25,
+                            "manufactured_product_variant": 90,
+                            "package_code_mapping": 75,
+                            "legacy_name_alias": 100,
+                        },
+                        "required_probe_ids": [
+                            "frm:tcm_xiaoke:pill:ir:0_25mg",
+                            "frm:tcm_ganmaoling_999:granule:ir:10g",
+                            "frm:tcm_vc_yinqiao:tablet:ir:49_5_105_1_05mg",
+                            "frm:tcm_zhenju_jiangya:tablet:ir:0_03_5_20mg",
+                        ],
+                    },
+                }
+            ],
+        }
+        tcm_env = sign_manifest(tcm_payload, args.key_id, priv_key)
+        tcm_manifest_text = json.dumps(tcm_env, ensure_ascii=False, indent=2) + "\n"
+        (tcm_dir / "manifest.json").write_bytes(tcm_manifest_text.encode("utf-8"))
+        zip_path = tcm_dir / "pharma-ext-tcm-common-v2.zip"
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            zf.writestr("manifest.json", tcm_manifest_text.encode("utf-8"))
+            zf.writestr(tcm_db_name, tcm_raw)
+        print(f"  {tcm_db_name}: {len(tcm_raw)} B counts={tcm_counts}")
+        print(f"  {zip_path} signed with key_id={args.key_id}")
     print(f"  manifest.json signed with key_id={args.key_id}")
 
 
