@@ -65,7 +65,7 @@
     <string name="custom_pk_field_half_life">半衰期 t½（小时）</string>
     <string name="custom_pk_field_tmax">达峰时间（小时）</string>
     <string name="custom_pk_field_washout">洗脱期（小时）</string>
-    <string name="custom_pk_field_bioavailability">生物利用度 (%)</string>
+    <string name="custom_pk_field_bioavailability" formatted="false">生物利用度 (%)</string>
     <string name="custom_pk_error_positive">请输入大于 0 的数字</string>
     <string name="custom_pk_error_percent_range">请输入 0~100 之间的数值</string>
     <string name="custom_pk_role_title">剂型动力学角色</string>
@@ -115,7 +115,7 @@
     <string name="pk_view_chain_title">母体 → 活性代谢物转化链</string>
     <string name="pk_view_parent_fallback">母体化合物</string>
     <string name="pk_view_chain_parent_prodrug">前药原型（需经体内代谢转化为活性分子）</string>
-    <string name="pk_view_chain_parent_er">双相缓释母体（30% 速释相 + 70% 持续缓释相）</string>
+    <string name="pk_view_chain_parent_er" formatted="false">双相缓释母体（30% 速释相 + 70% 持续缓释相）</string>
     <string name="pk_view_chain_parent_zero">零级饱和消除母体（酶饱和时呈线性恒速清除）</string>
     <string name="pk_view_chain_parent_default">母体活性原型</string>
     <string name="pk_view_met_pathway_fallback">体内代谢转化</string>
@@ -129,7 +129,7 @@
     <string name="pk_view_chart_parent_short">母体</string>
     <string name="pk_view_chart_total_label">总活性组分暴露</string>
     <string name="pk_view_chart_caption_zero_order">单次给药米氏饱和消除模拟（高浓度近似直线下降，低浓度平滑过渡为一级尾段）</string>
-    <string name="pk_view_chart_caption_er">单次给药双相缓释平顶模拟（30% 速释启动 + 70% 持续释放维持平稳血药平台）</string>
+    <string name="pk_view_chart_caption_er" formatted="false">单次给药双相缓释平顶模拟（30% 速释启动 + 70% 持续释放维持平稳血药平台）</string>
     <string name="pk_view_chart_caption_single">单次给药相对暴露模拟（覆盖 5× 终末半衰期，完整体现代谢物接力与长尾效应）</string>
     <string name="pk_view_chart_caption_steady">按每 %1$s 重复给药蓄积模拟；红色虚线为预计稳态平台（约 %2$s）</string>
     <string name="pk_view_elim_title">体内代谢消除与安全洗脱期</string>
@@ -137,7 +137,7 @@
     <string name="pk_view_elim_stage_zero">消除参考阶段（米氏饱和→一级尾段）</string>
     <string name="pk_view_elim_stage_first">消除阶段（一级动力学）</string>
     <string name="pk_view_elim_remaining_col">剩余活性浓度</string>
-    <string name="pk_view_elim_cleared">&lt; 3.2%（药代清除）</string>
+    <string name="pk_view_elim_cleared" formatted="false">&lt; 3.2%（药代清除）</string>
     <string name="pk_view_elim_full_clear">活性组分完全药代清除（~5×t½）：约 %1$s</string>
     <string name="pk_view_elim_washout_title">临床安全洗脱 / 生物效应期</string>
     <string name="pk_view_elim_washout_with_time">临床安全洗脱 / 生物效应期：%1$s</string>

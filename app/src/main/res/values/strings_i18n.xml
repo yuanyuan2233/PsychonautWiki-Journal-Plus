@@ -65,7 +65,7 @@
     <string name="custom_pk_field_half_life">Half-life t½ (h)</string>
     <string name="custom_pk_field_tmax">Tmax (h)</string>
     <string name="custom_pk_field_washout">Washout (h)</string>
-    <string name="custom_pk_field_bioavailability">Bioavailability (%)</string>
+    <string name="custom_pk_field_bioavailability" formatted="false">Bioavailability (%)</string>
     <string name="custom_pk_error_positive">Enter number &gt; 0</string>
     <string name="custom_pk_error_percent_range">Enter 0 &lt; value &lt;= 100</string>
     <string name="custom_pk_role_title">Formulation / PK Role</string>
@@ -115,7 +115,7 @@
     <string name="pk_view_chain_title">Parent → Active Metabolite Cascade</string>
     <string name="pk_view_parent_fallback">Parent Drug</string>
     <string name="pk_view_chain_parent_prodrug">Prodrug (requires metabolic bioactivation)</string>
-    <string name="pk_view_chain_parent_er">Extended-release parent (30% IR + 70% ER)</string>
+    <string name="pk_view_chain_parent_er" formatted="false">Extended-release parent (30% IR + 70% ER)</string>
     <string name="pk_view_chain_parent_zero">Saturable-clearance parent (zero-order at high levels)</string>
     <string name="pk_view_chain_parent_default">Parent active compound</string>
     <string name="pk_view_met_pathway_fallback">Metabolic conversion</string>
@@ -129,7 +129,7 @@
     <string name="pk_view_chart_parent_short">Parent</string>
     <string name="pk_view_chart_total_label">Total Active Moiety</string>
     <string name="pk_view_chart_caption_zero_order">Single-dose Michaelis-Menten trajectory (quasi-linear high-level clearance with 1st-order tail)</string>
-    <string name="pk_view_chart_caption_er">Single-dose biphasic extended-release trajectory (30% IR + 70% sustained-release plateau)</string>
+    <string name="pk_view_chart_caption_er" formatted="false">Single-dose biphasic extended-release trajectory (30% IR + 70% sustained-release plateau)</string>
     <string name="pk_view_chart_caption_single">Single-dose relative AUC trajectory over 5× terminal t½</string>
     <string name="pk_view_chart_caption_steady">Repeated dosing every %1$s; red dashed line marks ~steady state (%2$s)</string>
     <string name="pk_view_elim_title">Elimination &amp; Clinical Washout</string>
@@ -137,7 +137,7 @@
     <string name="pk_view_elim_stage_zero">Elimination Reference (Zero→1st-Order)</string>
     <string name="pk_view_elim_stage_first">Elimination Stage (1st-Order)</string>
     <string name="pk_view_elim_remaining_col">Remaining Active</string>
-    <string name="pk_view_elim_cleared">&lt; 3.2% (PK Cleared)</string>
+    <string name="pk_view_elim_cleared" formatted="false">&lt; 3.2% (PK Cleared)</string>
     <string name="pk_view_elim_full_clear">Estimated active-moiety clearance (~5× t½): %1$s</string>
     <string name="pk_view_elim_washout_title">Clinical Washout / Biological Recovery</string>
     <string name="pk_view_elim_washout_with_time">Clinical Washout / Biological Recovery: %1$s</string>
