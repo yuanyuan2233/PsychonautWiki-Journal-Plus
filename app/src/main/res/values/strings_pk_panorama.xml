@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pk_panorama_entry_button">Plasma PK</string>
-    <string name="pk_panorama_title">Blood Concentration Panorama</string>
+    <string name="pk_panorama_title">Blood Concentration</string>
     <string name="pk_panorama_subtitle_anchored">Anchored to Experience</string>
     <string name="pk_panorama_consumer_you">You</string>
     <string name="pk_panorama_consumer_cd">Switch consumer</string>
+    <string name="pk_panorama_options_cd">Chart &amp; data options</string>
+    <string name="pk_panorama_options_layout">Chart Layout</string>
+    <string name="pk_panorama_options_data">Calculation Scope</string>
 
     <string name="pk_panorama_range_experience">This Experience</string>
     <string name="pk_panorama_range_24h">24h</string>
@@ -23,7 +26,10 @@
     <string name="pk_panorama_filter_all">Show All (%1$d)</string>
     <string name="pk_panorama_filter_clear_hint">Tap substance chips above to toggle visibility</string>
 
-    <string name="pk_panorama_chart_future_hint">Shaded right zone = projected washout</string>
+    <string name="pk_panorama_chart_future_hint">Shaded area = projected washout</string>
+    <string name="pk_panorama_chart_future_only_badge">Projected Future</string>
+    <string name="pk_panorama_chart_gesture_hint">Drag to pan · Tap or hold to inspect · Pinch to zoom</string>
+    <string name="pk_panorama_chart_empty_viewport">No active plasma levels in this range — drag left or right to browse</string>
     <string name="pk_panorama_cursor_label">Cursor</string>
     <string name="pk_panorama_cursor_now">Now</string>
     <string name="pk_panorama_cursor_reset_now">Jump to Now</string>

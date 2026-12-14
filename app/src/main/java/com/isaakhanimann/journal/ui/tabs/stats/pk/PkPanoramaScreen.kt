@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -76,7 +78,6 @@ import com.isaakhanimann.journal.ui.tabs.search.substance.PkCurveCalculator
 import com.isaakhanimann.journal.ui.tabs.search.substance.PkModelMethodologyNotice
 import com.isaakhanimann.journal.ui.tabs.search.substance.SubstanceLivePkProfile
 import com.isaakhanimann.journal.ui.tabs.search.substance.UnmodeledPkSubstance
-import com.isaakhanimann.journal.ui.tabs.stats.EmptyScreenDisclaimer
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
 import com.isaakhanimann.journal.ui.utils.getStringOfPattern
 import java.time.Instant
@@ -103,9 +104,10 @@ fun PkPanoramaScreen(
         onToggleSubstanceExpanded = viewModel::toggleSubstanceExpanded,
         onExpandAllSubstances = viewModel::expandAllSubstances,
         onCollapseAllSubstances = viewModel::collapseAllSubstances,
+        onPanSeconds = viewModel::panViewportBySeconds,
+        onZoom = viewModel::zoomViewport,
         onScrubChange = viewModel::updateScrubEpochSecond,
         onJumpToNow = viewModel::jumpScrubToNow,
-        onZoomChange = viewModel::updateZoomFactor,
     )
 }
 
@@ -125,12 +127,18 @@ fun PkPanoramaScreen(
     onToggleSubstanceExpanded: (String) -> Unit,
     onExpandAllSubstances: (List<String>) -> Unit,
     onCollapseAllSubstances: () -> Unit,
+    onPanSeconds: (Long) -> Unit,
+    onZoom: (scaleFactor: Float, anchorFraction: Float) -> Unit,
     onScrubChange: (Long) -> Unit,
     onJumpToNow: () -> Unit,
-    onZoomChange: (Float) -> Unit,
 ) {
     val isZh = SubstanceLocalizationHelper.isChinese()
     BackHandler(onBack = navigateBack)
+
+    val allProfiles = uiState.simulation?.profiles.orEmpty()
+    val hasDdiBaseline = remember(allProfiles) {
+        allProfiles.any { it.unadjustedTotalActivePoints.size >= 2 }
+    }
 
     Scaffold(
         topBar = {
@@ -167,26 +175,60 @@ fun PkPanoramaScreen(
                     }
                 },
                 actions = {
-                    if (uiState.availableConsumers.isNotEmpty() || uiState.consumerName != null) {
-                        var consumerMenuExpanded by remember { mutableStateOf(false) }
-                        IconButton(onClick = { consumerMenuExpanded = true }) {
+                    // 视图模式与计算口径收纳菜单（减少首屏芯片堆叠）
+                    Box {
+                        var optionsExpanded by remember { mutableStateOf(false) }
+                        IconButton(onClick = { optionsExpanded = true }) {
                             Icon(
-                                imageVector = Icons.Outlined.Person,
-                                contentDescription = stringResource(R.string.pk_panorama_consumer_cd)
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = stringResource(R.string.pk_panorama_options_cd)
                             )
                         }
                         DropdownMenu(
-                            expanded = consumerMenuExpanded,
-                            onDismissRequest = { consumerMenuExpanded = false }
+                            expanded = optionsExpanded,
+                            onDismissRequest = { optionsExpanded = false }
                         ) {
+                            if (allProfiles.size > 1) {
+                                Text(
+                                    text = stringResource(R.string.pk_panorama_options_layout),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                                PkPanoramaChartLayout.entries.forEach { layout ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(layout.labelRes)) },
+                                        onClick = {
+                                            onSelectChartLayout(layout)
+                                            optionsExpanded = false
+                                        },
+                                        leadingIcon = {
+                                            if (uiState.chartLayout == layout) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                            Text(
+                                text = stringResource(R.string.pk_panorama_options_data),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.pk_panorama_consumer_you)) },
+                                text = { Text(stringResource(R.string.pk_panorama_toggle_carryover)) },
                                 onClick = {
-                                    onSelectConsumer(null)
-                                    consumerMenuExpanded = false
+                                    onToggleCarryover(!uiState.includeCarryover)
+                                    optionsExpanded = false
                                 },
                                 leadingIcon = {
-                                    if (uiState.consumerName == null) {
+                                    if (uiState.includeCarryover) {
                                         Icon(
                                             imageVector = Icons.Filled.Check,
                                             contentDescription = null,
@@ -195,15 +237,31 @@ fun PkPanoramaScreen(
                                     }
                                 }
                             )
-                            uiState.availableConsumers.forEach { consumer ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pk_panorama_toggle_unconfirmed)) },
+                                onClick = {
+                                    onToggleUnconfirmed(!uiState.includeUnconfirmedRoutineDoses)
+                                    optionsExpanded = false
+                                },
+                                leadingIcon = {
+                                    if (uiState.includeUnconfirmedRoutineDoses) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(ButtonDefaults.IconSize)
+                                        )
+                                    }
+                                }
+                            )
+                            if (hasDdiBaseline) {
                                 DropdownMenuItem(
-                                    text = { Text(consumer) },
+                                    text = { Text(stringResource(R.string.pk_panorama_toggle_ddi_baseline)) },
                                     onClick = {
-                                        onSelectConsumer(consumer)
-                                        consumerMenuExpanded = false
+                                        onToggleDdiBaseline(!uiState.showUnadjustedDdiBaseline)
+                                        optionsExpanded = false
                                     },
                                     leadingIcon = {
-                                        if (uiState.consumerName == consumer) {
+                                        if (uiState.showUnadjustedDdiBaseline) {
                                             Icon(
                                                 imageVector = Icons.Filled.Check,
                                                 contentDescription = null,
@@ -212,6 +270,57 @@ fun PkPanoramaScreen(
                                         }
                                     }
                                 )
+                            }
+                        }
+                    }
+
+                    if (uiState.availableConsumers.isNotEmpty() || uiState.consumerName != null) {
+                        Box {
+                            var consumerMenuExpanded by remember { mutableStateOf(false) }
+                            IconButton(onClick = { consumerMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Person,
+                                    contentDescription = stringResource(R.string.pk_panorama_consumer_cd)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = consumerMenuExpanded,
+                                onDismissRequest = { consumerMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.pk_panorama_consumer_you)) },
+                                    onClick = {
+                                        onSelectConsumer(null)
+                                        consumerMenuExpanded = false
+                                    },
+                                    leadingIcon = {
+                                        if (uiState.consumerName == null) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                                            )
+                                        }
+                                    }
+                                )
+                                uiState.availableConsumers.forEach { consumer ->
+                                    DropdownMenuItem(
+                                        text = { Text(consumer) },
+                                        onClick = {
+                                            onSelectConsumer(consumer)
+                                            consumerMenuExpanded = false
+                                        },
+                                        leadingIcon = {
+                                            if (uiState.consumerName == consumer) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -231,133 +340,141 @@ fun PkPanoramaScreen(
             return@Scaffold
         }
 
-        val simulation = uiState.simulation
-        val allProfiles = simulation?.profiles.orEmpty()
         val visibleProfiles = remember(allProfiles, uiState.hiddenSubstanceKeys) {
             allProfiles.filter { it.canonicalName !in uiState.hiddenSubstanceKeys }
         }
-        val hasDdiBaseline = remember(allProfiles) {
-            allProfiles.any { it.unadjustedTotalActivePoints.size >= 2 }
-        }
-        val effectiveScrubEpoch = simulation?.let { sim ->
-            (uiState.scrubEpochSecond ?: uiState.nowEpochSecond)
-                .coerceIn(sim.windowStartEpochSecond, sim.windowEndEpochSecond)
-        } ?: uiState.nowEpochSecond
+        val vpStart = uiState.viewportStartEpochSecond
+        val vpEnd = uiState.viewportEndEpochSecond.coerceAtLeast(vpStart + 3600L)
+        val effectiveScrubEpoch = (uiState.scrubEpochSecond ?: uiState.nowEpochSecond)
+            .coerceIn(vpStart, vpEnd)
 
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentAlignment = Alignment.TopCenter
         ) {
-            // 1. 时间窗选择栏
-            item(key = "range_controls") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    uiState.availableRanges.forEach { range ->
-                        FilterChip(
-                            selected = uiState.selectedRange == range,
-                            onClick = { onSelectRange(range) },
-                            label = { Text(stringResource(range.labelRes), maxLines = 1) }
-                        )
-                    }
-                }
-            }
-
-            // 2. 视图布局与数据口径开关
-            item(key = "mode_controls") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PkPanoramaChartLayout.entries.forEach { layout ->
-                        FilterChip(
-                            selected = uiState.chartLayout == layout,
-                            onClick = { onSelectChartLayout(layout) },
-                            label = { Text(stringResource(layout.labelRes), maxLines = 1) }
-                        )
-                    }
-                    FilterChip(
-                        selected = uiState.includeCarryover,
-                        onClick = { onToggleCarryover(!uiState.includeCarryover) },
-                        label = { Text(stringResource(R.string.pk_panorama_toggle_carryover), maxLines = 1) }
-                    )
-                    FilterChip(
-                        selected = uiState.includeUnconfirmedRoutineDoses,
-                        onClick = { onToggleUnconfirmed(!uiState.includeUnconfirmedRoutineDoses) },
-                        label = { Text(stringResource(R.string.pk_panorama_toggle_unconfirmed), maxLines = 1) }
-                    )
-                    if (hasDdiBaseline) {
-                        FilterChip(
-                            selected = uiState.showUnadjustedDdiBaseline,
-                            onClick = { onToggleDdiBaseline(!uiState.showUnadjustedDdiBaseline) },
-                            label = { Text(stringResource(R.string.pk_panorama_toggle_ddi_baseline), maxLines = 1) }
-                        )
-                    }
-                }
-            }
-
-            if (allProfiles.isEmpty()) {
-                item(key = "empty_state") {
-                    EmptyScreenDisclaimer(
-                        title = stringResource(R.string.pk_panorama_empty_title),
-                        description = stringResource(R.string.pk_panorama_empty_desc)
-                    )
-                }
-            } else {
-                // 3. 全部药物多选过滤胶囊
-                item(key = "substance_filter_chips") {
-                    val isDarkTheme = isSystemInDarkTheme()
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 920.dp),
+                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // 1. 紧凑单行时间跨度分段条 + 非默认口径状态徽标
+                item(key = "range_controls") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = uiState.hiddenSubstanceKeys.isEmpty(),
-                            onClick = onShowAllSubstances,
-                            label = {
-                                Text(
-                                    text = stringResource(R.string.pk_panorama_filter_all, allProfiles.size),
-                                    maxLines = 1
-                                )
-                            }
-                        )
-                        allProfiles.forEach { profile ->
-                            val isSelected = profile.canonicalName !in uiState.hiddenSubstanceKeys
-                            val dotColor = profile.color.getComposeColor(isDarkTheme)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onToggleSubstanceVisibility(profile.canonicalName) },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isSelected) dotColor else dotColor.copy(alpha = 0.35f))
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = profile.displayName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                uiState.availableRanges.forEach { range ->
+                                    val isSelected = uiState.selectedRange == range && uiState.isViewportAtDefault
+                                    Surface(
+                                        onClick = { onSelectRange(range) },
+                                        shape = RoundedCornerShape(9.dp),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            androidx.compose.ui.graphics.Color.Transparent
+                                        },
+                                    ) {
+                                        Text(
+                                            text = stringResource(range.labelRes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
+                            }
+                        }
+
+                        if (!uiState.includeCarryover) {
+                            StatusPill(
+                                text = stringResource(R.string.pk_panorama_card_current_only_badge),
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        if (uiState.includeUnconfirmedRoutineDoses) {
+                            StatusPill(
+                                text = stringResource(R.string.pk_panorama_toggle_unconfirmed),
+                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                             )
                         }
                     }
                 }
 
-                // 4. CYP450 相互作用汇总
+                // 2. 多药筛选胶囊（仅当存在 >= 2 种药物时展示，避免单药界面冗余）
+                if (allProfiles.size > 1) {
+                    item(key = "substance_filter_chips") {
+                        val isDarkTheme = isSystemInDarkTheme()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = uiState.hiddenSubstanceKeys.isEmpty(),
+                                onClick = onShowAllSubstances,
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.pk_panorama_filter_all, allProfiles.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            )
+                            allProfiles.forEach { profile ->
+                                val isSelected = profile.canonicalName !in uiState.hiddenSubstanceKeys
+                                val dotColor = profile.color.getComposeColor(isDarkTheme)
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { onToggleSubstanceVisibility(profile.canonicalName) },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isSelected) dotColor else dotColor.copy(alpha = 0.35f))
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = profile.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. CYP450 相互作用汇总
                 if (uiState.activeDdiFindings.isNotEmpty()) {
                     item(key = "ddi_banner") {
                         EnzymaticDdiFindingsBanner(
@@ -367,110 +484,114 @@ fun PkPanoramaScreen(
                     }
                 }
 
-                // 5. 主画布与时间游标交互卡片
-                if (simulation != null) {
-                    item(key = "main_chart") {
-                        PkPanoramaMainChartCard(
-                            simulation = simulation,
-                            visibleProfiles = visibleProfiles,
-                            chartLayout = uiState.chartLayout,
+                // 4. 主可自由滑动图表卡片（始终保留，即使滑入空白时段也能继续左右拖回或一键回到此刻）
+                item(key = "main_chart") {
+                    PkPanoramaMainChartCard(
+                        visibleProfiles = visibleProfiles,
+                        hasAnyProfilesInBuffer = allProfiles.isNotEmpty(),
+                        chartLayout = if (allProfiles.size <= 1) PkPanoramaChartLayout.OVERLAY else uiState.chartLayout,
+                        showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
+                        viewportStartEpochSecond = vpStart,
+                        viewportEndEpochSecond = vpEnd,
+                        isViewportAtDefault = uiState.isViewportAtDefault,
+                        scrubEpochSecond = effectiveScrubEpoch,
+                        nowEpochSecond = uiState.nowEpochSecond,
+                        isZh = isZh,
+                        onPanSeconds = onPanSeconds,
+                        onZoom = onZoom,
+                        onScrubChange = onScrubChange,
+                        onJumpToNow = onJumpToNow,
+                    )
+                }
+
+                if (allProfiles.isNotEmpty()) {
+                    // 5. 全部药物卡片列表头
+                    item(key = "substance_list_header") {
+                        val allExpanded = allProfiles.all { it.canonicalName in uiState.expandedSubstanceKeys }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.pk_panorama_section_substances, allProfiles.size),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = {
+                                    if (allExpanded) {
+                                        onCollapseAllSubstances()
+                                    } else {
+                                        onExpandAllSubstances(allProfiles.map { it.canonicalName })
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (allExpanded) R.string.pk_panorama_collapse_all
+                                        else R.string.pk_panorama_expand_all
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    // 6. 全部药物独立可展开卡片
+                    items(
+                        items = allProfiles,
+                        key = { "pk_card_${it.canonicalName}" }
+                    ) { profile ->
+                        val isExpanded = profile.canonicalName in uiState.expandedSubstanceKeys
+                        val isVisibleInChart = profile.canonicalName !in uiState.hiddenSubstanceKeys
+                        PkSubstanceDetailCard(
+                            profile = profile,
+                            isExpanded = isExpanded,
+                            isVisibleInChart = isVisibleInChart,
                             showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
+                            viewportStartEpochSecond = vpStart,
+                            viewportEndEpochSecond = vpEnd,
                             scrubEpochSecond = effectiveScrubEpoch,
                             nowEpochSecond = uiState.nowEpochSecond,
-                            zoomFactor = uiState.zoomFactor,
                             isZh = isZh,
-                            onScrubChange = onScrubChange,
-                            onJumpToNow = onJumpToNow,
-                            onZoomChange = onZoomChange,
+                            onToggleExpand = { onToggleSubstanceExpanded(profile.canonicalName) },
                         )
                     }
                 }
 
-                // 6. 全部药物卡片列表头
-                item(key = "substance_list_header") {
-                    val allExpanded = allProfiles.isNotEmpty() &&
-                        allProfiles.all { it.canonicalName in uiState.expandedSubstanceKeys }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(R.string.pk_panorama_section_substances, allProfiles.size),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        TextButton(
-                            onClick = {
-                                if (allExpanded) {
-                                    onCollapseAllSubstances()
-                                } else {
-                                    onExpandAllSubstances(allProfiles.map { it.canonicalName })
-                                }
+                // 7. 近期缺少 PK 参数的物质折叠提示
+                if (uiState.unmodeledSubstances.isNotEmpty()) {
+                    item(key = "unmodeled_substances") {
+                        UnmodeledSubstancesNoticeCard(unmodeled = uiState.unmodeledSubstances)
+                    }
+                }
+
+                // 8. 模型口径说明与动态免责声明
+                if (allProfiles.isNotEmpty()) {
+                    item(key = "methodology_and_note") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val methodologies = remember(allProfiles) {
+                                allProfiles.mapTo(linkedSetOf()) { it.modelMethodology }
                             }
-                        ) {
+                            PkModelMethodologyNotice(
+                                methodologies = methodologies,
+                                isZh = isZh,
+                            )
                             Text(
                                 text = stringResource(
-                                    if (allExpanded) R.string.pk_panorama_collapse_all
-                                    else R.string.pk_panorama_expand_all
-                                )
+                                    if (uiState.includeCarryover) R.string.pk_panorama_note_carryover
+                                    else R.string.pk_panorama_note_window_only
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
 
-                // 7. 全部药物独立可展开卡片（全部药物并行展示，不再局限单药切换）
-                items(
-                    items = allProfiles,
-                    key = { "pk_card_${it.canonicalName}" }
-                ) { profile ->
-                    val isExpanded = profile.canonicalName in uiState.expandedSubstanceKeys
-                    val isVisibleInChart = profile.canonicalName !in uiState.hiddenSubstanceKeys
-                    PkSubstanceDetailCard(
-                        profile = profile,
-                        isExpanded = isExpanded,
-                        isVisibleInChart = isVisibleInChart,
-                        showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
-                        scrubEpochSecond = effectiveScrubEpoch,
-                        nowEpochSecond = uiState.nowEpochSecond,
-                        isZh = isZh,
-                        onToggleExpand = { onToggleSubstanceExpanded(profile.canonicalName) },
-                    )
+                item(key = "bottom_spacer") {
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
-            }
-
-            // 8. 近期缺少 PK 参数的物质折叠提示
-            if (uiState.unmodeledSubstances.isNotEmpty()) {
-                item(key = "unmodeled_substances") {
-                    UnmodeledSubstancesNoticeCard(unmodeled = uiState.unmodeledSubstances)
-                }
-            }
-
-            // 9. 模型口径说明与动态免责声明
-            if (allProfiles.isNotEmpty()) {
-                item(key = "methodology_and_note") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val methodologies = remember(allProfiles) {
-                            allProfiles.mapTo(linkedSetOf()) { it.modelMethodology }
-                        }
-                        PkModelMethodologyNotice(
-                            methodologies = methodologies,
-                            isZh = isZh,
-                        )
-                        Text(
-                            text = stringResource(
-                                if (uiState.includeCarryover) R.string.pk_panorama_note_carryover
-                                else R.string.pk_panorama_note_window_only
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            item(key = "bottom_spacer") {
-                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -483,6 +604,8 @@ private fun PkSubstanceDetailCard(
     isExpanded: Boolean,
     isVisibleInChart: Boolean,
     showUnadjustedDdiBaseline: Boolean,
+    viewportStartEpochSecond: Long,
+    viewportEndEpochSecond: Long,
     scrubEpochSecond: Long,
     nowEpochSecond: Long,
     isZh: Boolean,
@@ -490,8 +613,8 @@ private fun PkSubstanceDetailCard(
 ) {
     val isDarkTheme = isSystemInDarkTheme()
     val subColor = profile.color.getComposeColor(isDarkTheme)
-    val winStart = profile.windowStartEpochSecond
-    val scrubHours = ((scrubEpochSecond - winStart).toDouble() / 3600.0)
+    val bufStart = profile.windowStartEpochSecond
+    val scrubHours = ((scrubEpochSecond - bufStart).toDouble() / 3600.0)
         .toFloat()
         .coerceIn(0f, profile.totalHorizonHours.coerceAtLeast(0f))
     val sampleAtCursor = remember(profile, scrubHours) {
@@ -501,8 +624,22 @@ private fun PkSubstanceDetailCard(
         PkCurveCalculator.estimateRemainingWashoutHours(profile, fromHours = scrubHours)
     }
     val cursorPct = (sampleAtCursor.normalizedTotal * 100f).roundToInt()
-    val windowPeakPct = remember(profile.totalActivePoints) {
-        ((profile.totalActivePoints.maxOfOrNull { it.normalizedValue } ?: 0f) * 100f).roundToInt()
+
+    // 统计当前可见视口内的峰值（若视口内无采样点则回退到缓冲区峰值）
+    val viewportPeakPct = remember(profile.totalActivePoints, bufStart, viewportStartEpochSecond, viewportEndEpochSecond) {
+        val vpPeak = profile.totalActivePoints
+            .filter { pt ->
+                val epoch = bufStart + (pt.hoursFromStart * 3600.0).toLong()
+                epoch in viewportStartEpochSecond..viewportEndEpochSecond
+            }
+            .maxOfOrNull { it.normalizedValue }
+            ?: profile.totalActivePoints.maxOfOrNull { it.normalizedValue }
+            ?: 0f
+        (vpPeak * 100f).roundToInt()
+    }
+
+    val doseEventsInViewport = remember(profile.doseEventsInWindow, viewportStartEpochSecond, viewportEndEpochSecond) {
+        profile.doseEventsInWindow.filter { it.timeEpochSecond in viewportStartEpochSecond..viewportEndEpochSecond }
     }
 
     ElevatedCard(
@@ -547,10 +684,12 @@ private fun PkSubstanceDetailCard(
                 if (!isExpanded) {
                     SubstanceMiniSparkline(
                         profile = profile,
+                        viewportStartEpochSecond = viewportStartEpochSecond,
+                        viewportEndEpochSecond = viewportEndEpochSecond,
                         scrubEpochSecond = scrubEpochSecond,
                         nowEpochSecond = nowEpochSecond,
                         modifier = Modifier
-                            .width(72.dp)
+                            .width(76.dp)
                             .height(34.dp)
                     )
                 }
@@ -585,7 +724,7 @@ private fun PkSubstanceDetailCard(
                 StatusPill(
                     text = stringResource(
                         R.string.pk_panorama_card_peak_ratio,
-                        windowPeakPct.toString(),
+                        viewportPeakPct.toString(),
                         factorStr
                     ),
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -624,6 +763,8 @@ private fun PkSubstanceDetailCard(
                         profile = profile,
                         sampleAtCursor = sampleAtCursor,
                         showUnadjustedDdiBaseline = showUnadjustedDdiBaseline,
+                        viewportStartEpochSecond = viewportStartEpochSecond,
+                        viewportEndEpochSecond = viewportEndEpochSecond,
                         scrubEpochSecond = scrubEpochSecond,
                         nowEpochSecond = nowEpochSecond,
                         isZh = isZh,
@@ -637,12 +778,12 @@ private fun PkSubstanceDetailCard(
                     Text(
                         text = stringResource(
                             R.string.pk_panorama_card_doses_header,
-                            profile.doseEventsInWindow.size
+                            doseEventsInViewport.size
                         ),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (profile.doseEventsInWindow.isEmpty()) {
+                    if (doseEventsInViewport.isEmpty()) {
                         Text(
                             text = stringResource(R.string.pk_panorama_card_no_doses_in_window),
                             style = MaterialTheme.typography.bodySmall,
@@ -650,7 +791,7 @@ private fun PkSubstanceDetailCard(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            profile.doseEventsInWindow.forEach { ev ->
+                            doseEventsInViewport.forEach { ev ->
                                 val timeStr = Instant.ofEpochSecond(ev.timeEpochSecond)
                                     .getStringOfPattern("MM/dd HH:mm")
                                 val doseStr = ev.dose?.let { d ->

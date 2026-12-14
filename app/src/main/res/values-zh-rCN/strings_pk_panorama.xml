@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pk_panorama_entry_button">血药浓度</string>
-    <string name="pk_panorama_title">血药浓度全景</string>
+    <string name="pk_panorama_title">血药浓度</string>
     <string name="pk_panorama_subtitle_anchored">已锚定当前体验</string>
     <string name="pk_panorama_consumer_you">你</string>
     <string name="pk_panorama_consumer_cd">切换服用人</string>
+    <string name="pk_panorama_options_cd">视图与口径设置</string>
+    <string name="pk_panorama_options_layout">视图模式</string>
+    <string name="pk_panorama_options_data">计算口径</string>
 
     <string name="pk_panorama_range_experience">本次体验窗</string>
     <string name="pk_panorama_range_24h">24小时</string>
@@ -23,7 +26,10 @@
     <string name="pk_panorama_filter_all">全部显示 (%1$d)</string>
     <string name="pk_panorama_filter_clear_hint">点击上方药名胶囊可筛选对比指定药物</string>
 
-    <string name="pk_panorama_chart_future_hint">右侧阴影区 = 此刻之后的未来消除预测</string>
+    <string name="pk_panorama_chart_future_hint">阴影区为未来消除预测</string>
+    <string name="pk_panorama_chart_future_only_badge">未来预测区间</string>
+    <string name="pk_panorama_chart_gesture_hint">左右拖动自由滑动 · 点击或长按查看数值 · 双指缩放</string>
+    <string name="pk_panorama_chart_empty_viewport">该时段暂无有效血药残留，可左右拖动查看其他时间</string>
     <string name="pk_panorama_cursor_label">游标时刻</string>
     <string name="pk_panorama_cursor_now">此刻</string>
     <string name="pk_panorama_cursor_reset_now">回到此刻</string>

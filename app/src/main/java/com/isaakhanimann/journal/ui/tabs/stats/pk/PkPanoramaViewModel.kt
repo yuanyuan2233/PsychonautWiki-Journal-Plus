@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import javax.inject.Inject
+import kotlin.math.abs
 
 @HiltViewModel
 class PkPanoramaViewModel @Inject constructor(
@@ -61,7 +62,23 @@ class PkPanoramaViewModel @Inject constructor(
     private val _hiddenKeysFlow = MutableStateFlow<Set<String>>(emptySet())
     private val _expandedKeysFlow = MutableStateFlow<Set<String>>(emptySet())
     private val _scrubEpochFlow = MutableStateFlow<Long?>(null)
-    private val _zoomFactorFlow = MutableStateFlow(1f)
+
+    /** 用户手动平移或双指缩放后的可见视口 (startEpochSec, endEpochSec)；null 表示跟随默认时间窗。 */
+    private val _customViewportFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+
+    /** 后台曲线模拟缓冲区间 (bufferStartEpochSec, bufferEndEpochSec)；仅在逼近边缘或大幅缩放时更新。 */
+    private val _bufferOverrideFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+
+    @Volatile
+    private var latestDefaultViewport: Pair<Long, Long> =
+        PkPanoramaRange.DAYS_3.computeWindowBounds(Instant.now().epochSecond)
+
+    @Volatile
+    private var latestBufferBounds: Pair<Long, Long> =
+        computeSimulationBufferBounds(latestDefaultViewport.first, latestDefaultViewport.second)
+
+    @Volatile
+    private var latestNowEpochSecond: Long = Instant.now().epochSecond
 
     private val currentTimeFlow: Flow<Instant> = flow {
         while (true) {
@@ -94,23 +111,24 @@ class PkPanoramaViewModel @Inject constructor(
         flowOf(emptyList())
     }
 
-    private data class WindowSpec(
+    private data class DefaultWindowSpec(
         val range: PkPanoramaRange,
         val consumerName: String?,
-        val winStart: Instant,
-        val winEnd: Instant,
+        val defaultViewportStart: Long,
+        val defaultViewportEnd: Long,
         val nowEpochSecond: Long,
         val firstAnchorTime: Instant,
         val anchoredTitle: String?,
     )
 
-    private val windowSpecFlow: Flow<WindowSpec> = combine(
+    private val defaultWindowSpecFlow: Flow<DefaultWindowSpec> = combine(
         _selectedRangeFlow,
         _consumerNameFlow,
         minuteNowFlow,
         anchoredExperienceFlow,
         anchoredIngestionsFlow,
     ) { range, consumerName, nowEpoch, anchoredExp, anchoredIngestions ->
+        latestNowEpochSecond = nowEpoch
         if (range == PkPanoramaRange.EXPERIENCE_WINDOW && anchoredExperienceId != null) {
             val matchingIngestions = anchoredIngestions
                 .filter { it.ingestion.consumerName == consumerName }
@@ -120,34 +138,76 @@ class PkPanoramaViewModel @Inject constructor(
                 ?: Instant.ofEpochSecond(nowEpoch)
             val lastTime = matchingIngestions.maxOfOrNull { it.ingestion.endTime ?: it.ingestion.time }
                 ?: firstTime
-            val winStart = firstTime.minus(1, ChronoUnit.HOURS)
-            val plusFirst = firstTime.plus(24, ChronoUnit.HOURS)
-            val plusLast = lastTime.plus(18, ChronoUnit.HOURS)
-            val winEnd = if (plusLast.isAfter(plusFirst)) plusLast else plusFirst
-            WindowSpec(
+            val winStart = firstTime.minus(1, ChronoUnit.HOURS).epochSecond
+            val plusFirst = firstTime.plus(24, ChronoUnit.HOURS).epochSecond
+            val plusLast = lastTime.plus(18, ChronoUnit.HOURS).epochSecond
+            val winEnd = maxOf(plusFirst, plusLast)
+            latestDefaultViewport = winStart to winEnd
+            DefaultWindowSpec(
                 range = range,
                 consumerName = consumerName,
-                winStart = winStart,
-                winEnd = winEnd,
+                defaultViewportStart = winStart,
+                defaultViewportEnd = winEnd,
                 nowEpochSecond = nowEpoch,
                 firstAnchorTime = firstTime,
                 anchoredTitle = anchoredExp?.title,
             )
         } else {
             val (startSec, endSec) = range.computeWindowBounds(nowEpoch)
-            val startInstant = Instant.ofEpochSecond(startSec)
-            val endInstant = Instant.ofEpochSecond(endSec)
-            WindowSpec(
+            latestDefaultViewport = startSec to endSec
+            DefaultWindowSpec(
                 range = range,
                 consumerName = consumerName,
-                winStart = startInstant,
-                winEnd = endInstant,
+                defaultViewportStart = startSec,
+                defaultViewportEnd = endSec,
                 nowEpochSecond = nowEpoch,
-                firstAnchorTime = startInstant,
+                firstAnchorTime = Instant.ofEpochSecond(startSec),
                 anchoredTitle = anchoredExp?.title,
             )
         }
     }.distinctUntilChanged()
+
+    private data class BufferSimulationSpec(
+        val defaultSpec: DefaultWindowSpec,
+        val bufferStartEpochSecond: Long,
+        val bufferEndEpochSecond: Long,
+        val gridSteps: Int,
+        val isCustomBuffer: Boolean,
+    )
+
+    private val bufferSpecFlow: Flow<BufferSimulationSpec> = combine(
+        defaultWindowSpecFlow,
+        _bufferOverrideFlow,
+    ) { defaultSpec, overrideBounds ->
+        val (bufStart, bufEnd) = overrideBounds ?: computeSimulationBufferBounds(
+            viewportStartEpochSecond = defaultSpec.defaultViewportStart,
+            viewportEndEpochSecond = defaultSpec.defaultViewportEnd,
+        )
+        latestBufferBounds = bufStart to bufEnd
+        val refViewportSpan = _customViewportFlow.value?.let { (s, e) -> (e - s).coerceAtLeast(3600L) }
+            ?: (defaultSpec.defaultViewportEnd - defaultSpec.defaultViewportStart).coerceAtLeast(3600L)
+        val gridSteps = computeBufferGridSteps(
+            baseGridSteps = defaultSpec.range.gridSteps,
+            viewportSpanSeconds = refViewportSpan,
+            bufferSpanSeconds = (bufEnd - bufStart).coerceAtLeast(3600L),
+        )
+        BufferSimulationSpec(
+            defaultSpec = defaultSpec,
+            bufferStartEpochSecond = bufStart,
+            bufferEndEpochSecond = bufEnd,
+            gridSteps = gridSteps,
+            isCustomBuffer = overrideBounds != null,
+        )
+    }.distinctUntilChanged { old, new ->
+        old.defaultSpec.range == new.defaultSpec.range &&
+            old.defaultSpec.consumerName == new.defaultSpec.consumerName &&
+            old.bufferStartEpochSecond == new.bufferStartEpochSecond &&
+            old.bufferEndEpochSecond == new.bufferEndEpochSecond &&
+            old.gridSteps == new.gridSteps &&
+            old.defaultSpec.anchoredTitle == new.defaultSpec.anchoredTitle &&
+            // 仅在默认视口下随分钟刷新重算；自由滑动到历史/未来时不打断当前缓冲
+            (old.isCustomBuffer && new.isCustomBuffer || old.defaultSpec.nowEpochSecond == new.defaultSpec.nowEpochSecond)
+    }
 
     private val pkContextFlow = combine(
         experienceRepo.getCustomSubstancesFlow(),
@@ -158,23 +218,25 @@ class PkPanoramaViewModel @Inject constructor(
     }
 
     private data class ComputedPanoramaPayload(
-        val spec: WindowSpec,
+        val bufferSpec: BufferSimulationSpec,
         val assembly: LivePkAssemblyResult,
         val includeCarryover: Boolean,
         val includeUnconfirmed: Boolean,
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val computedPayloadFlow: Flow<ComputedPanoramaPayload?> = windowSpecFlow
+    private val computedPayloadFlow: Flow<ComputedPanoramaPayload?> = bufferSpecFlow
         .flatMapLatest { spec ->
-            val lookbackStart = spec.winStart.minus(
+            val bufStartInstant = Instant.ofEpochSecond(spec.bufferStartEpochSecond)
+            val bufEndInstant = Instant.ofEpochSecond(spec.bufferEndEpochSecond)
+            val lookbackStart = bufStartInstant.minus(
                 SmartExperienceSelector.MAX_PK_CARRYOVER_LOOKBACK_HOURS,
                 ChronoUnit.HOURS
             )
             combine(
                 experienceRepo.getIngestionsWithExperiencesFlow(
                     fromInstant = lookbackStart,
-                    toInstant = spec.winEnd.plusSeconds(1)
+                    toInstant = bufEndInstant.plusSeconds(1)
                 ),
                 experienceRepo.getAllSubstanceCompanionsFlow(),
                 pkContextFlow,
@@ -182,7 +244,7 @@ class PkPanoramaViewModel @Inject constructor(
                 _includeUnconfirmedFlow,
             ) { windowIngestions, companions, pkContext, includeCarryover, includeUnconfirmed ->
                 val (customSubstances, pkCustomizations, enabledExtraInteractions) = pkContext
-                val scopeExperienceId = if (spec.range == PkPanoramaRange.EXPERIENCE_WINDOW) {
+                val scopeExperienceId = if (spec.defaultSpec.range == PkPanoramaRange.EXPERIENCE_WINDOW && !spec.isCustomBuffer) {
                     anchoredExperienceId
                 } else {
                     null
@@ -193,17 +255,17 @@ class PkPanoramaViewModel @Inject constructor(
                     customSubstances = customSubstances,
                     pkCustomizations = pkCustomizations,
                     enabledExtraInteractions = enabledExtraInteractions,
-                    windowStartEpochSecond = spec.winStart.epochSecond,
-                    windowEndEpochSecond = spec.winEnd.epochSecond,
-                    currentTimeEpochSecond = spec.nowEpochSecond,
-                    consumerName = spec.consumerName,
+                    windowStartEpochSecond = spec.bufferStartEpochSecond,
+                    windowEndEpochSecond = spec.bufferEndEpochSecond,
+                    currentTimeEpochSecond = spec.defaultSpec.nowEpochSecond,
+                    consumerName = spec.defaultSpec.consumerName,
                     currentExperienceId = scopeExperienceId,
                     includeCarryover = includeCarryover,
                     includeUnconfirmedRoutineDoses = includeUnconfirmed,
-                    gridSteps = spec.range.gridSteps,
+                    gridSteps = spec.gridSteps,
                 )
                 ComputedPanoramaPayload(
-                    spec = spec,
+                    bufferSpec = spec,
                     assembly = assembly,
                     includeCarryover = includeCarryover,
                     includeUnconfirmed = includeUnconfirmed,
@@ -218,15 +280,15 @@ class PkPanoramaViewModel @Inject constructor(
         val hiddenKeys: Set<String>,
         val expandedKeys: Set<String>,
         val scrubEpochSecond: Long?,
-        val zoomFactor: Float,
+        val customViewport: Pair<Long, Long>?,
     )
 
     private val uiInteractionPrefsFlow: Flow<UiInteractionPrefs> = combine(
         combine(_chartLayoutFlow, _showDdiBaselineFlow, _hiddenKeysFlow) { layout, ddi, hidden ->
             Triple(layout, ddi, hidden)
         },
-        combine(_expandedKeysFlow, _scrubEpochFlow, _zoomFactorFlow) { expanded, scrub, zoom ->
-            Triple(expanded, scrub, zoom)
+        combine(_expandedKeysFlow, _scrubEpochFlow, _customViewportFlow) { expanded, scrub, customVp ->
+            Triple(expanded, scrub, customVp)
         },
     ) { left, right ->
         UiInteractionPrefs(
@@ -235,7 +297,7 @@ class PkPanoramaViewModel @Inject constructor(
             hiddenKeys = left.third,
             expandedKeys = right.first,
             scrubEpochSecond = right.second,
-            zoomFactor = right.third,
+            customViewport = right.third,
         )
     }
 
@@ -243,8 +305,10 @@ class PkPanoramaViewModel @Inject constructor(
         computedPayloadFlow,
         availableConsumersFlow,
         uiInteractionPrefsFlow,
-    ) { payload, consumers, prefs ->
+        minuteNowFlow,
+    ) { payload, consumers, prefs, liveNowEpoch ->
         if (payload == null) {
+            val (initStart, initEnd) = latestDefaultViewport
             PkPanoramaUiState(
                 isLoading = true,
                 anchoredExperienceId = anchoredExperienceId,
@@ -252,24 +316,33 @@ class PkPanoramaViewModel @Inject constructor(
                 availableConsumers = consumers,
                 selectedRange = _selectedRangeFlow.value,
                 availableRanges = availableRanges,
+                viewportStartEpochSecond = initStart,
+                viewportEndEpochSecond = initEnd,
+                isViewportAtDefault = true,
+                nowEpochSecond = liveNowEpoch,
             )
         } else {
+            val defaultSpec = payload.bufferSpec.defaultSpec
+            val effectiveNow = maxOf(liveNowEpoch, defaultSpec.nowEpochSecond)
+            val (vpStart, vpEnd) = prefs.customViewport
+                ?: (defaultSpec.defaultViewportStart to defaultSpec.defaultViewportEnd)
+            val safeVpEnd = vpEnd.coerceAtLeast(vpStart + 3600L)
+            val isAtDefault = prefs.customViewport == null || (
+                abs(vpStart - defaultSpec.defaultViewportStart) <= 120L &&
+                    abs(safeVpEnd - defaultSpec.defaultViewportEnd) <= 120L
+                )
+
             val sim = payload.assembly.simulation
-            val clampedScrub = if (sim != null) {
-                val winStart = sim.windowStartEpochSecond
-                val winEnd = sim.windowEndEpochSecond
-                val rawScrub = prefs.scrubEpochSecond ?: payload.spec.nowEpochSecond.coerceIn(winStart, winEnd)
-                rawScrub.coerceIn(winStart, winEnd)
-            } else {
-                null
-            }
+            val rawScrub = prefs.scrubEpochSecond ?: effectiveNow
+            val clampedScrub = rawScrub.coerceIn(vpStart, safeVpEnd)
+
             PkPanoramaUiState(
                 isLoading = false,
                 anchoredExperienceId = anchoredExperienceId,
-                anchoredExperienceTitle = payload.spec.anchoredTitle,
-                consumerName = payload.spec.consumerName,
+                anchoredExperienceTitle = defaultSpec.anchoredTitle,
+                consumerName = defaultSpec.consumerName,
                 availableConsumers = consumers,
-                selectedRange = payload.spec.range,
+                selectedRange = defaultSpec.range,
                 availableRanges = availableRanges,
                 chartLayout = prefs.chartLayout,
                 includeCarryover = payload.includeCarryover,
@@ -281,9 +354,11 @@ class PkPanoramaViewModel @Inject constructor(
                 hiddenSubstanceKeys = prefs.hiddenKeys,
                 expandedSubstanceKeys = prefs.expandedKeys,
                 scrubEpochSecond = clampedScrub,
-                zoomFactor = prefs.zoomFactor,
-                nowEpochSecond = payload.spec.nowEpochSecond,
-                firstAnchorTime = payload.spec.firstAnchorTime,
+                viewportStartEpochSecond = vpStart,
+                viewportEndEpochSecond = safeVpEnd,
+                isViewportAtDefault = isAtDefault,
+                nowEpochSecond = effectiveNow,
+                firstAnchorTime = defaultSpec.firstAnchorTime,
             )
         }
     }.stateIn(
@@ -295,11 +370,15 @@ class PkPanoramaViewModel @Inject constructor(
             consumerName = route.consumerName,
             selectedRange = if (anchoredExperienceId != null) PkPanoramaRange.EXPERIENCE_WINDOW else PkPanoramaRange.DAYS_3,
             availableRanges = availableRanges,
+            viewportStartEpochSecond = latestDefaultViewport.first,
+            viewportEndEpochSecond = latestDefaultViewport.second,
         )
     )
 
     fun selectRange(range: PkPanoramaRange) {
         _selectedRangeFlow.value = range
+        _customViewportFlow.value = null
+        _bufferOverrideFlow.value = null
         _scrubEpochFlow.value = null
     }
 
@@ -350,14 +429,72 @@ class PkPanoramaViewModel @Inject constructor(
     }
 
     fun updateScrubEpochSecond(epochSecond: Long) {
-        _scrubEpochFlow.value = epochSecond
+        val (vpStart, vpEnd) = _customViewportFlow.value ?: latestDefaultViewport
+        _scrubEpochFlow.value = epochSecond.coerceIn(vpStart, vpEnd)
+    }
+
+    fun panViewportBySeconds(deltaSeconds: Long) {
+        if (deltaSeconds == 0L) return
+        val (curStart, curEnd) = _customViewportFlow.value ?: latestDefaultViewport
+        val span = (curEnd - curStart).coerceAtLeast(3600L)
+        val minStart = latestNowEpochSecond - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = latestNowEpochSecond + PK_MAX_PAN_OFFSET_SECONDS - span
+        val newStart = (curStart + deltaSeconds).coerceIn(minStart, maxStart)
+        val newEnd = newStart + span
+        _customViewportFlow.value = newStart to newEnd
+
+        // 如果显式设置的游标被拖出了视口，将其贴合回新视口内
+        _scrubEpochFlow.value?.let { currentScrub ->
+            if (currentScrub !in newStart..newEnd) {
+                _scrubEpochFlow.value = currentScrub.coerceIn(newStart, newEnd)
+            }
+        }
+        maybeRecenterBuffer(newStart, newEnd)
+    }
+
+    fun zoomViewport(scaleFactor: Float, anchorFraction: Float) {
+        if (!scaleFactor.isFinite() || abs(scaleFactor - 1f) < 0.002f) return
+        val (curStart, curEnd) = _customViewportFlow.value ?: latestDefaultViewport
+        val (rawStart, rawEnd) = computeZoomedViewport(
+            currentStartEpochSecond = curStart,
+            currentEndEpochSecond = curEnd,
+            scaleFactor = scaleFactor,
+            anchorFraction = anchorFraction,
+        )
+        val span = (rawEnd - rawStart).coerceAtLeast(PK_MIN_VIEWPORT_SPAN_SECONDS)
+        val minStart = latestNowEpochSecond - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = latestNowEpochSecond + PK_MAX_PAN_OFFSET_SECONDS - span
+        val newStart = rawStart.coerceIn(minStart, maxStart)
+        val newEnd = newStart + span
+        _customViewportFlow.value = newStart to newEnd
+
+        _scrubEpochFlow.value?.let { currentScrub ->
+            if (currentScrub !in newStart..newEnd) {
+                _scrubEpochFlow.value = currentScrub.coerceIn(newStart, newEnd)
+            }
+        }
+        maybeRecenterBuffer(newStart, newEnd)
     }
 
     fun jumpScrubToNow() {
+        val currentRange = _selectedRangeFlow.value
+        if (currentRange == PkPanoramaRange.EXPERIENCE_WINDOW) {
+            val (defStart, defEnd) = latestDefaultViewport
+            if (latestNowEpochSecond !in defStart..defEnd) {
+                _selectedRangeFlow.value = PkPanoramaRange.DAYS_3
+            }
+        }
+        _customViewportFlow.value = null
+        _bufferOverrideFlow.value = null
         _scrubEpochFlow.value = null
     }
 
-    fun updateZoomFactor(zoom: Float) {
-        _zoomFactorFlow.value = zoom.coerceIn(1f, 5f)
+    private fun maybeRecenterBuffer(viewportStart: Long, viewportEnd: Long) {
+        val (bufStart, bufEnd) = _bufferOverrideFlow.value ?: latestBufferBounds
+        if (shouldRecenterSimulationBuffer(viewportStart, viewportEnd, bufStart, bufEnd)) {
+            val newBuffer = computeSimulationBufferBounds(viewportStart, viewportEnd)
+            latestBufferBounds = newBuffer
+            _bufferOverrideFlow.value = newBuffer
+        }
     }
 }

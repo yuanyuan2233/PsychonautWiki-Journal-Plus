@@ -25,10 +25,12 @@ import com.isaakhanimann.journal.ui.tabs.search.substance.RealDoseEvent
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
+import java.time.ZoneOffset
 
 class LivePkTimelineAssemblerAndPanoramaTest {
 
@@ -307,6 +309,72 @@ class LivePkTimelineAssemblerAndPanoramaTest {
             assertTrue("Range $range should project past now", end > now)
             assertEquals(range.pastHours * 3600L, now - start)
             assertEquals(range.futureHours * 3600L, end - now)
+        }
+    }
+
+    @Test
+    fun simulationBufferAndRecentering_supportsSeamlessPastAndFuturePanning() {
+        val vpStart = 1_750_000_000L
+        val vpSpan = 72L * 3600L
+        val vpEnd = vpStart + vpSpan
+
+        val (bufStart, bufEnd) = computeSimulationBufferBounds(vpStart, vpEnd)
+        assertTrue(bufStart < vpStart)
+        assertTrue(bufEnd > vpEnd)
+        assertEquals((vpSpan * 1.5).toLong(), vpStart - bufStart)
+        assertEquals((vpSpan * 1.5).toLong(), bufEnd - vpEnd)
+
+        // 在缓冲区中央轻微左右平移时不应触发后台重算
+        assertFalse(shouldRecenterSimulationBuffer(vpStart, vpEnd, bufStart, bufEnd))
+        assertFalse(shouldRecenterSimulationBuffer(vpStart - 24L * 3600L, vpEnd - 24L * 3600L, bufStart, bufEnd))
+        assertFalse(shouldRecenterSimulationBuffer(vpStart + 24L * 3600L, vpEnd + 24L * 3600L, bufStart, bufEnd))
+
+        // 逼近过去边界或未来边界时应触发无缝缓冲扩展
+        val nearPastEdgeStart = bufStart + 6L * 3600L
+        assertTrue(shouldRecenterSimulationBuffer(nearPastEdgeStart, nearPastEdgeStart + vpSpan, bufStart, bufEnd))
+        val nearFutureEdgeEnd = bufEnd - 6L * 3600L
+        assertTrue(shouldRecenterSimulationBuffer(nearFutureEdgeEnd - vpSpan, nearFutureEdgeEnd, bufStart, bufEnd))
+    }
+
+    @Test
+    fun computeZoomedViewport_preservesAnchorAndRespectsSpanLimits() {
+        val start = 1_750_000_000L
+        val span = 48L * 3600L
+        val end = start + span
+        val anchorFrac = 0.75f
+        val expectedAnchor = start + (span * anchorFrac).toLong()
+
+        val (zoomInStart, zoomInEnd) = computeZoomedViewport(start, end, scaleFactor = 2f, anchorFraction = anchorFrac)
+        assertEquals(span / 2L, zoomInEnd - zoomInStart)
+        val actualAnchor = zoomInStart + ((zoomInEnd - zoomInStart) * anchorFrac).toLong()
+        assertTrue(kotlin.math.abs(actualAnchor - expectedAnchor) <= 2L)
+
+        // 极限放大/缩小应受最小 6h 与最大 90d 约束
+        val (minStart, minEnd) = computeZoomedViewport(start, end, scaleFactor = 1000f, anchorFraction = 0.5f)
+        assertEquals(PK_MIN_VIEWPORT_SPAN_SECONDS, minEnd - minStart)
+
+        val (maxStart, maxEnd) = computeZoomedViewport(start, end, scaleFactor = 0.001f, anchorFraction = 0.5f)
+        assertEquals(PK_MAX_VIEWPORT_SPAN_SECONDS, maxEnd - maxStart)
+    }
+
+    @Test
+    fun computeNiceTimeTicks_generatesOrderedInRangeTicks() {
+        val start = Instant.parse("2026-12-09T23:31:00Z").epochSecond
+        val end3d = start + 96L * 3600L
+        val ticks3d = computeNiceTimeTicks(start, end3d, ZoneOffset.UTC)
+        assertTrue("Expected multiple daily ticks", ticks3d.size in 3..5)
+        ticks3d.forEach { tick ->
+            assertTrue(tick.epochSecond in start..end3d)
+            assertTrue(tick.fraction in 0f..1f)
+            assertFalse("Tick label should not contain irregular :31 minute", tick.label.contains(":31"))
+        }
+
+        val end24h = start + 24L * 3600L
+        val ticks24h = computeNiceTimeTicks(start, end24h, ZoneOffset.UTC)
+        assertTrue("Expected multiple 6h ticks", ticks24h.size in 3..5)
+        ticks24h.forEach { tick ->
+            assertTrue(tick.epochSecond in start..end24h)
+            assertFalse(tick.label.contains(":31"))
         }
     }
 
