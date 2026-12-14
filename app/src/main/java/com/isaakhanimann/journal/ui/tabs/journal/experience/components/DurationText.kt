@@ -22,71 +22,56 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.ui.tabs.journal.components.roundToOneDecimal
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import java.util.Locale
 import kotlin.math.absoluteValue
 
-fun getDurationText(fromInstant: Instant, toInstant: Instant, context: Context? = null): String {
+fun getDurationText(fromInstant: Instant, toInstant: Instant, context: Context): String {
     val duration = Duration.between(fromInstant, toInstant)
-    val effectiveLocale = if (context != null) {
-        val locales = context.resources.configuration.locales
-        if (!locales.isEmpty) locales[0] else Locale.getDefault()
-    } else {
-        Locale.getDefault()
-    }
-    val isZh = effectiveLocale.language.equals("zh", ignoreCase = true)
     return when {
         duration.toDays().absoluteValue > 500 -> {
             val years = roundToOneDecimal(duration.toDays().toDouble().absoluteValue / 365.0)
-            if (context != null) context.getString(R.string.journal_duration_years, years)
-            else if (isZh) "$years 年" else "$years years"
+            context.getString(R.string.journal_duration_years, years)
         }
 
         duration.toDays().absoluteValue > 60 -> {
             val months = roundToOneDecimal(duration.toDays().toDouble().absoluteValue / 30.0)
-            if (context != null) context.getString(R.string.journal_duration_months, months)
-            else if (isZh) "$months 个月" else "$months months"
+            context.getString(R.string.journal_duration_months, months)
         }
 
         duration.toDays().absoluteValue > 20 -> {
             val weeks = roundToOneDecimal(duration.toDays().toDouble().absoluteValue / 7.0)
-            if (context != null) context.getString(R.string.journal_duration_weeks, weeks)
-            else if (isZh) "$weeks 周" else "$weeks weeks"
+            context.getString(R.string.journal_duration_weeks, weeks)
         }
 
         duration.toDays().absoluteValue > 4 -> {
             val days = duration.toDays().absoluteValue
-            if (context != null) context.getString(R.string.journal_duration_days, days.toString())
-            else if (isZh) "$days 天" else "$days days"
+            context.getString(R.string.journal_duration_days, days.toString())
         }
 
         duration.toHours().absoluteValue > 40 -> {
             val days = roundToOneDecimal(duration.toHours().toDouble().absoluteValue / 24.0)
-            if (context != null) context.getString(R.string.journal_duration_days, days)
-            else if (isZh) "$days 天" else "$days days"
+            context.getString(R.string.journal_duration_days, days)
         }
 
         duration.toHours().absoluteValue > 1 -> {
             val hours = roundToOneDecimal(duration.toMinutes().toDouble().absoluteValue / 60.0)
-            if (context != null) context.getString(R.string.journal_duration_hours, hours)
-            else if (isZh) "$hours 小时" else "$hours hr"
+            context.getString(R.string.journal_duration_hours, hours)
         }
 
         duration.toMinutes().absoluteValue > 0 -> {
             val minutes = duration.toMinutes().absoluteValue
-            if (context != null) context.getString(R.string.journal_duration_minutes, minutes.toString())
-            else if (isZh) "$minutes 分钟" else "$minutes min"
+            context.getString(R.string.journal_duration_minutes, minutes.toString())
         }
 
         else -> {
             val seconds = (duration.toMillis().toDouble().absoluteValue / 1000.0).toInt()
-            if (context != null) context.getString(R.string.journal_duration_seconds, seconds)
-            else if (isZh) "$seconds 秒" else "$seconds s"
+            context.getString(R.string.journal_duration_seconds, seconds)
         }
     }
 }
@@ -94,18 +79,21 @@ fun getDurationText(fromInstant: Instant, toInstant: Instant, context: Context? 
 @Preview(showBackground = true)
 @Composable
 fun TimeRelativeToStartTextPreview() {
+    val context = LocalContext.current
     Column {
 
         Text(
             text = getDurationText(
                 fromInstant = Instant.now().minus(4, ChronoUnit.HOURS),
-                toInstant = Instant.now()
+                toInstant = Instant.now(),
+                context = context
             )
         )
         Text(
             text = getDurationText(
                 fromInstant = Instant.now().minus(20, ChronoUnit.MINUTES),
-                toInstant = Instant.now()
+                toInstant = Instant.now(),
+                context = context
             )
         )
     }

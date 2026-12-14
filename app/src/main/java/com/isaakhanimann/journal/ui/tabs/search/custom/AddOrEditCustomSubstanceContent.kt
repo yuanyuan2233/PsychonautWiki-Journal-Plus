@@ -18,6 +18,7 @@
 
 package com.isaakhanimann.journal.ui.tabs.search.custom
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -200,16 +201,15 @@ internal fun formatBioavailabilityPercentFromFraction(fraction: Double?): String
 
 private data class PkRoleChipOption(
     val roleValue: String?,
-    val zhLabel: String,
-    val enLabel: String,
+    @StringRes val labelRes: Int,
 )
 
 private val CUSTOM_PK_ROLE_OPTIONS = listOf(
-    PkRoleChipOption(roleValue = null, zhLabel = "标准", enLabel = "Standard"),
-    PkRoleChipOption(roleValue = "EXTENDED_RELEASE", zhLabel = "缓释", enLabel = "Extended"),
-    PkRoleChipOption(roleValue = "PRODRUG", zhLabel = "前药", enLabel = "Prodrug"),
-    PkRoleChipOption(roleValue = "DEPOT_FLIP_FLOP", zhLabel = "储库", enLabel = "Depot"),
-    PkRoleChipOption(roleValue = "ZERO_ORDER", zhLabel = "零级", enLabel = "Zero-Order"),
+    PkRoleChipOption(roleValue = null, labelRes = R.string.custom_pk_role_standard),
+    PkRoleChipOption(roleValue = "EXTENDED_RELEASE", labelRes = R.string.custom_pk_role_extended),
+    PkRoleChipOption(roleValue = "PRODRUG", labelRes = R.string.custom_pk_role_prodrug),
+    PkRoleChipOption(roleValue = "DEPOT_FLIP_FLOP", labelRes = R.string.custom_pk_role_depot),
+    PkRoleChipOption(roleValue = "ZERO_ORDER", labelRes = R.string.custom_pk_role_zero_order),
 )
 
 @Preview
@@ -311,9 +311,9 @@ private fun CustomSubstancePkSection(
     pkState: CustomSubstancePkFormState,
     onDoneKeyboardAction: () -> Unit,
 ) {
-    val isZh = SubstanceLocalizationHelper.isChinese()
     var userExpanded by remember { mutableStateOf<Boolean?>(null) }
     val expanded = userExpanded ?: pkState.hasAnyData
+    val positiveErrorMsg = stringResource(R.string.custom_pk_error_positive)
 
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -327,17 +327,13 @@ private fun CustomSubstancePkSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isZh) "药代动力学与时程参数（可选）" else "Pharmacokinetics & Duration (Optional)",
+                        text = stringResource(R.string.custom_pk_section_title),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isZh) {
-                            "配置半衰期、剂型角色、常用剂量或时程后将自动参与血药曲线与 DDI 分析"
-                        } else {
-                            "Used for PK concentration curves, DDI engine & dose thresholds"
-                        },
+                        text = stringResource(R.string.custom_pk_section_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -348,11 +344,9 @@ private fun CustomSubstancePkSection(
                     } else {
                         Icons.Default.KeyboardArrowDown
                     },
-                    contentDescription = if (expanded) {
-                        if (isZh) "收起" else "Collapse"
-                    } else {
-                        if (isZh) "展开" else "Expand"
-                    }
+                    contentDescription = stringResource(
+                        if (expanded) R.string.custom_pk_collapse else R.string.custom_pk_expand
+                    )
                 )
             }
 
@@ -372,18 +366,18 @@ private fun CustomSubstancePkSection(
                         OptionalDecimalField(
                             value = pkState.halfLifeText,
                             onValueChange = { pkState.halfLifeText = it },
-                            label = if (isZh) "半衰期 t½ (h)" else "Half-life t½ (h)",
+                            label = stringResource(R.string.custom_pk_field_half_life),
                             isError = !pkState.isHalfLifeValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
                         OptionalDecimalField(
                             value = pkState.tMaxText,
                             onValueChange = { pkState.tMaxText = it },
-                            label = if (isZh) "达峰时间 Tmax (h)" else "Tmax (h)",
+                            label = stringResource(R.string.custom_pk_field_tmax),
                             isError = !pkState.isTMaxValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
@@ -396,25 +390,25 @@ private fun CustomSubstancePkSection(
                         OptionalDecimalField(
                             value = pkState.washoutText,
                             onValueChange = { pkState.washoutText = it },
-                            label = if (isZh) "洗脱期 (h)" else "Washout (h)",
+                            label = stringResource(R.string.custom_pk_field_washout),
                             isError = !pkState.isWashoutValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
                         OptionalDecimalField(
                             value = pkState.bioavailabilityPercentText,
                             onValueChange = { pkState.bioavailabilityPercentText = it },
-                            label = if (isZh) "生物利用度 (%)" else "Bioavailability (%)",
+                            label = stringResource(R.string.custom_pk_field_bioavailability),
                             isError = !pkState.isBioavailabilityValid,
-                            errorMessage = if (isZh) "请输入 0~100 之间的数值" else "Enter 0 < value <= 100",
+                            errorMessage = stringResource(R.string.custom_pk_error_percent_range),
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
                     }
 
                     Text(
-                        text = if (isZh) "剂型动力学角色" else "Formulation / PK Role",
+                        text = stringResource(R.string.custom_pk_role_title),
                         style = MaterialTheme.typography.labelLarge
                     )
                     FlowRow(
@@ -431,30 +425,30 @@ private fun CustomSubstancePkSection(
                             FilterChip(
                                 selected = selected,
                                 onClick = { pkState.pkRole = option.roleValue },
-                                label = { Text(if (isZh) option.zhLabel else option.enLabel) }
+                                label = { Text(stringResource(option.labelRes)) }
                             )
                         }
                     }
 
                     val trimmedUnits = units.trim()
                     val doseLabel = if (trimmedUnits.isNotEmpty()) {
-                        if (isZh) "常用单次剂量 ($trimmedUnits)" else "Common Dose ($trimmedUnits)"
+                        stringResource(R.string.custom_pk_field_common_dose_with_unit, trimmedUnits)
                     } else {
-                        if (isZh) "常用单次剂量" else "Common Dose"
+                        stringResource(R.string.custom_pk_field_common_dose)
                     }
                     OptionalDecimalField(
                         value = pkState.commonDoseText,
                         onValueChange = { pkState.commonDoseText = it },
                         label = doseLabel,
                         isError = !pkState.isCommonDoseValid,
-                        errorMessage = positiveNumberErrorText(isZh),
+                        errorMessage = positiveErrorMsg,
                         onDone = onDoneKeyboardAction,
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     HorizontalDivider(modifier = Modifier.padding(top = 2.dp))
                     Text(
-                        text = if (isZh) "活性代谢物（可选）" else "Active Metabolite (Optional)",
+                        text = stringResource(R.string.custom_pk_metabolite_section),
                         style = MaterialTheme.typography.labelLarge
                     )
                     Row(
@@ -465,7 +459,7 @@ private fun CustomSubstancePkSection(
                             value = pkState.activeMetaboliteName,
                             onValueChange = { pkState.activeMetaboliteName = it },
                             label = {
-                                Text(if (isZh) "代谢物名称" else "Metabolite Name")
+                                Text(stringResource(R.string.custom_pk_field_metabolite_name))
                             },
                             keyboardActions = KeyboardActions(onDone = { onDoneKeyboardAction() }),
                             keyboardOptions = KeyboardOptions(
@@ -478,9 +472,9 @@ private fun CustomSubstancePkSection(
                         OptionalDecimalField(
                             value = pkState.activeMetaboliteHalfLifeText,
                             onValueChange = { pkState.activeMetaboliteHalfLifeText = it },
-                            label = if (isZh) "代谢物半衰期 (h)" else "Metabolite t½ (h)",
+                            label = stringResource(R.string.custom_pk_field_metabolite_half_life),
                             isError = !pkState.isActiveMetaboliteHalfLifeValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
@@ -488,11 +482,7 @@ private fun CustomSubstancePkSection(
 
                     HorizontalDivider(modifier = Modifier.padding(top = 2.dp))
                     Text(
-                        text = if (isZh) {
-                            "主观时程参考（可选，留空时可由半衰期自动推导）"
-                        } else {
-                            "Duration Timeline (Optional, auto-derived from t½ if empty)"
-                        },
+                        text = stringResource(R.string.custom_pk_duration_section),
                         style = MaterialTheme.typography.labelLarge
                     )
                     Row(
@@ -502,27 +492,27 @@ private fun CustomSubstancePkSection(
                         OptionalDecimalField(
                             value = pkState.onsetText,
                             onValueChange = { pkState.onsetText = it },
-                            label = if (isZh) "起效 (h)" else "Onset (h)",
+                            label = stringResource(R.string.custom_pk_field_onset),
                             isError = !pkState.isOnsetValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
                         OptionalDecimalField(
                             value = pkState.peakText,
                             onValueChange = { pkState.peakText = it },
-                            label = if (isZh) "峰值 (h)" else "Peak (h)",
+                            label = stringResource(R.string.custom_pk_field_peak),
                             isError = !pkState.isPeakValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
                         OptionalDecimalField(
                             value = pkState.totalDurationText,
                             onValueChange = { pkState.totalDurationText = it },
-                            label = if (isZh) "总时长 (h)" else "Total (h)",
+                            label = stringResource(R.string.custom_pk_field_total),
                             isError = !pkState.isTotalDurationValid,
-                            errorMessage = positiveNumberErrorText(isZh),
+                            errorMessage = positiveErrorMsg,
                             onDone = onDoneKeyboardAction,
                             modifier = Modifier.weight(1f)
                         )
@@ -558,8 +548,4 @@ private fun OptionalDecimalField(
         singleLine = true,
         modifier = modifier
     )
-}
-
-private fun positiveNumberErrorText(isZh: Boolean): String {
-    return if (isZh) "请输入大于 0 的数字" else "Enter number > 0"
 }

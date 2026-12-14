@@ -92,16 +92,16 @@ fun ExperiencePkTimelineCard(
         ) {
             CardTitle(
                 title = if (includeCarryover) {
-                    if (isZh) "血药与活性代谢物实况 (跨日蓄积)" else "Live Plasma & Active Metabolites (Cross-Day)"
+                    stringResource(R.string.pk_live_title_carryover)
                 } else {
-                    if (isZh) "血药与活性代谢物实况 (仅本次体验)" else "Live Plasma & Active Metabolites (Current)"
+                    stringResource(R.string.pk_live_title_current)
                 }
             )
             if (onExpandPkPanorama != null) {
                 IconButton(onClick = onExpandPkPanorama) {
                     Icon(
                         imageVector = Icons.Default.OpenInFull,
-                        contentDescription = if (isZh) "展开全部血药浓度" else "Expand all blood concentrations"
+                        contentDescription = stringResource(R.string.pk_live_cd_expand)
                     )
                 }
             }
@@ -184,9 +184,9 @@ fun ExperiencePkTimelineContent(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (includeCarryover) {
-                        if (isZh) "跨日血药与活性代谢物实况 (历史残留卷积)" else "Cross-Day Plasma & Active Metabolites"
+                        stringResource(R.string.pk_live_header_carryover)
                     } else {
-                        if (isZh) "本次体验实时血药与代谢物实况" else "Current Experience Plasma & Metabolites"
+                        stringResource(R.string.pk_live_header_current)
                     },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -200,7 +200,7 @@ fun ExperiencePkTimelineContent(
                 ) {
                     Icon(
                         imageVector = Icons.Default.OpenInFull,
-                        contentDescription = if (isZh) "展开全部血药浓度" else "Expand all blood concentrations",
+                        contentDescription = stringResource(R.string.pk_live_cd_expand),
                         modifier = Modifier.size(18.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -267,19 +267,21 @@ fun ExperiencePkTimelineContent(
                     onClick = { selectedCanonical = null },
                     label = {
                         Text(
-                            text = if (isZh) "全部叠加 (${profiles.size})" else "Overlay (${profiles.size})",
+                            text = stringResource(R.string.pk_live_overlay_chip, profiles.size),
                             maxLines = 1
                         )
                     }
                 )
             }
+            val carryoverBadge = stringResource(R.string.pk_live_badge_carryover)
+            val priorBadge = stringResource(R.string.pk_live_badge_prior)
             profiles.forEach { profile ->
                 val badge = buildString {
                     append(profile.displayName)
                     if (profile.currentIngestionCount == 0 && profile.carryoverIngestionCount > 0) {
-                        append(if (isZh) " · 跨日驻留" else " · Carryover")
+                        append(carryoverBadge)
                     } else if (profile.carryoverIngestionCount > 0) {
-                        append(if (isZh) " · 含历史蓄积" else " · +Prior")
+                        append(priorBadge)
                     }
                 }
                 FilterChip(
@@ -315,16 +317,10 @@ fun ExperiencePkTimelineContent(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    val totalPrior = carryoverProfiles.sumOf { it.carryoverIngestionCount }
+                    val maxDays = carryoverProfiles.maxOf { it.lookbackDaysMax }
                     Text(
-                        text = if (isZh) {
-                            val totalPrior = carryoverProfiles.sumOf { it.carryoverIngestionCount }
-                            val maxDays = carryoverProfiles.maxOf { it.lookbackDaysMax }
-                            "已叠加前 $maxDays 天内共 $totalPrior 次尚未排空的历史给药及其活性代谢物（点击上方药名查看母体与代谢物分层明细）"
-                        } else {
-                            val totalPrior = carryoverProfiles.sumOf { it.carryoverIngestionCount }
-                            val maxDays = carryoverProfiles.maxOf { it.lookbackDaysMax }
-                            "Includes $totalPrior unwashed prior doses from the past ${maxDays}d (tap a substance chip for parent/metabolite breakdown)"
-                        },
+                        text = stringResource(R.string.pk_live_overlay_carryover_summary, totalPrior, maxDays),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -598,14 +594,13 @@ fun ExperiencePkTimelineContent(
                         val hasMetabolites = selectedProfile.metaboliteSeries.isNotEmpty()
                         val eqHint = selectedProfile.currentActiveEquivalentMg?.let { " · ≈ ${formatEquivalentDoseMg(it)}" } ?: ""
                         if (hasMetabolites) {
+                            val nowSuffix = selectedProfile.currentRelativeActiveLevel?.let {
+                                stringResource(R.string.pk_live_legend_now_pct, (it * 100).roundToInt())
+                            } ?: ""
                             PkLegendChip(
                                 color = baseColor,
                                 isDashed = false,
-                                text = if (isZh) {
-                                    "总活性暴露${selectedProfile.currentRelativeActiveLevel?.let { " · 现在 ${(it * 100).roundToInt()}%" } ?: ""}$eqHint"
-                                } else {
-                                    "Total Active${selectedProfile.currentRelativeActiveLevel?.let { " · Now ${(it * 100).roundToInt()}%" } ?: ""}$eqHint"
-                                }
+                                text = stringResource(R.string.pk_live_legend_total_active, nowSuffix, eqHint)
                             )
                         }
                         val pColor = if (hasMetabolites) secondaryColor else baseColor
@@ -618,11 +613,12 @@ fun ExperiencePkTimelineContent(
                         PkLegendChip(
                             color = pColor,
                             isDashed = selectedProfile.pk.pkRole == "PRODRUG",
-                            text = if (isZh) {
-                                "${selectedProfile.displayName}(母体)$parentNowHint$parentEqHint"
-                            } else {
-                                "${selectedProfile.displayName} (Parent)$parentNowHint$parentEqHint"
-                            }
+                            text = stringResource(
+                                R.string.pk_live_legend_parent,
+                                selectedProfile.displayName,
+                                parentNowHint,
+                                parentEqHint
+                            )
                         )
                         selectedProfile.metaboliteSeries.forEachIndexed { idx, met ->
                             val metColor = metPalette[idx % metPalette.size]
@@ -667,7 +663,7 @@ fun ExperiencePkTimelineContent(
                         PkLegendChip(
                             color = nowLineColor,
                             isDashed = true,
-                            text = if (isZh) "此刻" else "Now"
+                            text = stringResource(R.string.pk_live_legend_now)
                         )
                     }
                 }
@@ -675,24 +671,12 @@ fun ExperiencePkTimelineContent(
         }
 
         val hasDdiBaseline = profiles.any { it.unadjustedTotalActivePoints.size >= 2 }
+        val baselineNote = if (hasDdiBaseline) stringResource(R.string.pk_live_footnote_baseline_suffix) else ""
         Text(
-            text = when {
-                includeCarryover && isZh -> {
-                    val baselineNote = if (hasDdiBaseline) "，灰细虚线=未受联用影响标准曲线" else ""
-                    "注：按各药实际洗脱期自动追溯历史未排空剂量卷积推算（实线=总活性，虚线=活性代谢物$baselineNote）；仅供参考，个体代谢存在差异。"
-                }
-                includeCarryover -> {
-                    val baselineNote = if (hasDdiBaseline) ", fine dashed = unadjusted DDI baseline" else ""
-                    "Note: Multi-dose Bateman convolution across unwashed prior doses by each drug's washout window (solid = total active, dashed = active metabolites$baselineNote). Individual clearance varies."
-                }
-                isZh -> {
-                    val baselineNote = if (hasDdiBaseline) "，灰细虚线=未受联用影响标准曲线" else ""
-                    "注：当前仅基于本次体验给药记录推算（已排除跨日历史残留；实线=总活性，虚线=活性代谢物$baselineNote），仅供参考。"
-                }
-                else -> {
-                    val baselineNote = if (hasDdiBaseline) ", fine dashed = unadjusted DDI baseline" else ""
-                    "Note: Simulated from doses in this experience only (prior carryover excluded; solid = total active, dashed = active metabolites$baselineNote)."
-                }
+            text = if (includeCarryover) {
+                stringResource(R.string.pk_live_footnote_carryover, baselineNote)
+            } else {
+                stringResource(R.string.pk_live_footnote_current, baselineNote)
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -747,16 +731,18 @@ private fun ProfileCarryoverBanner(
         ) {
             if (profile.carryoverIngestionCount > 0) {
                 val prefix = if (profile.currentIngestionCount == 0) {
-                    if (isZh) "跨日体内驻留 · " else "Carryover in body · "
+                    stringResource(R.string.pk_live_banner_carryover_prefix)
                 } else {
                     ""
                 }
                 Text(
-                    text = if (isZh) {
-                        "${prefix}已叠加前 ${profile.lookbackDaysMax} 天 ${profile.carryoverIngestionCount} 次历史给药（窗口起点残余底数 $startPct%）"
-                    } else {
-                        "${prefix}Stacked ${profile.carryoverIngestionCount} prior doses over ${profile.lookbackDaysMax}d (start baseline $startPct%)"
-                    },
+                    text = stringResource(
+                        R.string.pk_live_banner_stacked_prior,
+                        prefix,
+                        profile.carryoverIngestionCount,
+                        profile.lookbackDaysMax,
+                        startPct
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -765,7 +751,7 @@ private fun ProfileCarryoverBanner(
             if (showSteadyGain) {
                 val factorStr = String.format(Locale.ROOT, "%.1f", profile.windowPeakRelativeToSingleDose)
                 Text(
-                    text = if (isZh) "蓄积倍率 ≈ ${factorStr}× 单次峰" else "Accumulation ≈ ${factorStr}× single dose",
+                    text = stringResource(R.string.pk_live_banner_accumulation, factorStr),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -773,7 +759,7 @@ private fun ProfileCarryoverBanner(
             }
             if (nowPct != null) {
                 Text(
-                    text = if (isZh) "此刻活性水平: $nowPct%" else "Current active level: $nowPct%",
+                    text = stringResource(R.string.pk_live_banner_current_active, nowPct),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.tertiary
@@ -879,8 +865,10 @@ internal fun EnzymaticDdiFindingsBanner(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         val effectLabel = when (finding.effectType) {
-                            CypInteractionEffectType.INHIBITION -> if (isZh) "${finding.enzyme} 抑制" else "${finding.enzyme} inhibition"
-                            CypInteractionEffectType.INDUCTION -> if (isZh) "${finding.enzyme} 诱导" else "${finding.enzyme} induction"
+                            CypInteractionEffectType.INHIBITION ->
+                                stringResource(R.string.cyp_effect_inhibition, finding.enzyme)
+                            CypInteractionEffectType.INDUCTION ->
+                                stringResource(R.string.cyp_effect_induction, finding.enzyme)
                         }
                         Text(
                             text = effectLabel,
@@ -1018,12 +1006,13 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPkSeriesPath(
     )
 }
 
+@Composable
 internal fun formatWindowTimeLabel(
     epochSecond: Long,
     firstIngestionTime: Instant,
     timeDisplayOption: TimeDisplayOption,
     nowEpochSecond: Long?,
-    isZh: Boolean,
+    @Suppress("UNUSED_PARAMETER") isZh: Boolean = false,
 ): String {
     val instant = Instant.ofEpochSecond(epochSecond)
     return when (timeDisplayOption) {
@@ -1037,7 +1026,7 @@ internal fun formatWindowTimeLabel(
             val nowSec = nowEpochSecond ?: Instant.now().epochSecond
             val diffH = (epochSecond - nowSec) / 3600.0
             when {
-                abs(diffH) < 0.15 -> if (isZh) "现在" else "Now"
+                abs(diffH) < 0.15 -> stringResource(R.string.pk_time_now)
                 diffH > 0 -> String.format(Locale.ROOT, "+%.1fh", diffH)
                 else -> String.format(Locale.ROOT, "%.1fh", diffH)
             }
@@ -1054,10 +1043,11 @@ internal fun formatWindowTimeLabel(
     }
 }
 
-internal fun formatCompactHours(hours: Double, isZh: Boolean): String {
+@Composable
+internal fun formatCompactHours(hours: Double, @Suppress("UNUSED_PARAMETER") isZh: Boolean = false): String {
     return if (hours >= 48.0) {
-        val days = hours / 24.0
-        if (isZh) String.format(Locale.ROOT, "%.1f天", days) else String.format(Locale.ROOT, "%.1fd", days)
+        val days = String.format(Locale.ROOT, "%.1f", hours / 24.0)
+        stringResource(R.string.pk_time_days_short, days)
     } else {
         String.format(Locale.ROOT, "%.1fh", hours)
     }

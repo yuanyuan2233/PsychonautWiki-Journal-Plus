@@ -57,10 +57,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.substances.classes.ActiveMetabolite
 import com.isaakhanimann.journal.data.substances.classes.Pharmacokinetics
 import com.isaakhanimann.journal.data.substances.classes.ReceptorTarget
@@ -103,7 +105,7 @@ fun PharmacokineticsView(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isZh) "原研参考: ${pk.brandName}" else "Reference Brand: ${pk.brandName}",
+                        text = stringResource(R.string.pk_view_ref_brand, pk.brandName),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -124,7 +126,7 @@ fun PharmacokineticsView(
             pk.washoutNote != null
 
         if (hasAdmeMetrics) {
-            SectionWithTitle(title = if (isZh) "药代动力学 (PK / ADME)" else "Pharmacokinetics (PK / ADME)") {
+            SectionWithTitle(title = stringResource(R.string.pk_view_section_pk)) {
                 Column(
                     modifier = Modifier
                         .padding(horizontal = horizontalPadding, vertical = 6.dp)
@@ -169,7 +171,7 @@ fun PharmacokineticsView(
                     if (pk.cypEnzymes.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = if (isZh) "主要代谢途径 (CYP450 酶谱)" else "Primary Metabolic Pathways (CYP450)",
+                            text = stringResource(R.string.pk_view_section_cyp),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -203,7 +205,7 @@ fun PharmacokineticsView(
                     if (pk.clearance != null) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (isZh) "排泄途径: ${pk.clearance}" else "Clearance: ${pk.clearance}",
+                            text = stringResource(R.string.pk_view_clearance, pk.clearance),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -216,14 +218,14 @@ fun PharmacokineticsView(
 
         // 3. 药效学机制与受体靶点谱 (PD)
         if (pk.mechanismSummary != null || pk.receptorTargets.isNotEmpty()) {
-            SectionWithTitle(title = if (isZh) "药效学机制与受体靶点谱 (PD)" else "Pharmacodynamics & Receptor Targets (PD)") {
+            SectionWithTitle(title = stringResource(R.string.pk_view_section_pd)) {
                 ReceptorTargetSection(pk = pk, isZh = isZh)
             }
         }
 
         // 4. 临床适应症
         if (pk.indications.isNotEmpty()) {
-            SectionWithTitle(title = if (isZh) "临床适应症" else "Clinical Indications") {
+            SectionWithTitle(title = stringResource(R.string.pk_view_section_indications)) {
                 Column(
                     modifier = Modifier
                         .padding(horizontal = horizontalPadding, vertical = 6.dp)
@@ -278,7 +280,7 @@ fun PharmacokineticsView(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isZh) "禁忌症与用药安全警示" else "Contraindications & Safety Warnings",
+                            text = stringResource(R.string.pk_view_section_contraindications),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.error
@@ -320,40 +322,40 @@ private data class PkMetricSpec(
 )
 
 @Composable
-private fun PkRoleBadge(pkRole: String, isZh: Boolean) {
+private fun PkRoleBadge(pkRole: String, @Suppress("UNUSED_PARAMETER") isZh: Boolean) {
     val (label, containerColor, contentColor) = when (pkRole) {
         "ACTIVE_METABOLITE" -> Triple(
-            if (isZh) "动力学特征：活性代谢物接力主导" else "Kinetic Profile: Active Metabolite Relay",
+            stringResource(R.string.pk_view_role_active_metabolite),
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer
         )
         "PRODRUG" -> Triple(
-            if (isZh) "动力学特征：前药经酶活化发挥药效 (Prodrug)" else "Kinetic Profile: Prodrug Bioactivation",
+            stringResource(R.string.pk_view_role_prodrug),
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer
         )
         "IRREVERSIBLE_PD" -> Triple(
-            if (isZh) "动力学特征：不可逆靶点灭活（生物洗脱期远超血浆 t½）" else "Kinetic Profile: Irreversible Target Inactivation (PD > PK)",
+            stringResource(R.string.pk_view_role_irreversible_pd),
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
             MaterialTheme.colorScheme.onErrorContainer
         )
         "DEPOT_FLIP_FLOP" -> Triple(
-            if (isZh) "动力学特征：长效储库缓释（翻转动力学 Flip-Flop）" else "Kinetic Profile: Long-Acting Depot (Flip-Flop Kinetics)",
+            stringResource(R.string.pk_view_role_depot),
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer
         )
         "EXTENDED_RELEASE" -> Triple(
-            if (isZh) "动力学特征：双相缓释平顶（速释启动 + 持续平顶释放）" else "Kinetic Profile: Biphasic Extended-Release (Plateau)",
+            stringResource(R.string.pk_view_role_extended),
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer
         )
         "ZERO_ORDER" -> Triple(
-            if (isZh) "动力学特征：零级饱和消除（高浓度呈近似线性下降）" else "Kinetic Profile: Zero-Order / Saturable Elimination",
+            stringResource(R.string.pk_view_role_zero_order),
             MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
             MaterialTheme.colorScheme.onErrorContainer
         )
         else -> Triple(
-            if (isZh) "动力学特征：原型药物直接主导" else "Kinetic Profile: Parent-Dominant",
+            stringResource(R.string.pk_view_role_parent),
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
             MaterialTheme.colorScheme.onPrimaryContainer
         )
@@ -385,26 +387,29 @@ private fun PkRoleBadge(pkRole: String, isZh: Boolean) {
 }
 
 @Composable
-private fun PkMetricGrid(pk: Pharmacokinetics, isZh: Boolean) {
+private fun PkMetricGrid(pk: Pharmacokinetics, @Suppress("UNUSED_PARAMETER") isZh: Boolean) {
     val parentHl = pk.halfLifeHours?.takeIf { it > 0.0 }
     val effHl = pk.resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 }
     val showDualHalfLife = parentHl != null && effHl != null && effHl > parentHl * 1.15
+
+    val parentHlTitle = stringResource(if (showDualHalfLife) R.string.pk_view_metric_parent_hl else R.string.pk_view_metric_hl)
+    val parentHlSub = stringResource(if (showDualHalfLife) R.string.pk_view_metric_parent_hl_sub else R.string.pk_view_metric_hl_sub)
+    val parentHlValue = parentHl?.let { formatHours(it) } ?: compactMetricText(pk.halfLife.orEmpty())
+    val effHlTitle = stringResource(R.string.pk_view_metric_effective_hl)
+    val effHlSub = stringResource(R.string.pk_view_metric_effective_hl_sub)
+    val effHlValue = effHl?.let { formatHours(it) } ?: ""
+    val tmaxTitle = stringResource(R.string.pk_view_metric_tmax)
+    val tmaxSub = stringResource(R.string.pk_view_metric_tmax_sub)
+    val bioTitle = stringResource(R.string.pk_view_metric_bioavailability)
+    val bioSub = stringResource(R.string.pk_view_metric_bioavailability_sub)
 
     val cards = buildList {
         if (pk.halfLife != null || parentHl != null) {
             add(
                 PkMetricSpec(
-                    title = if (showDualHalfLife) {
-                        if (isZh) "母体 t½" else "Parent t½"
-                    } else {
-                        if (isZh) "消除半衰期 (t½)" else "Half-life (t½)"
-                    },
-                    value = parentHl?.let { formatHours(it, isZh) } ?: compactMetricText(pk.halfLife.orEmpty()),
-                    subtitle = if (showDualHalfLife) {
-                        if (isZh) "原型血浆消除" else "Parent clearance"
-                    } else {
-                        if (isZh) "血药浓度减半" else "Plasma halving"
-                    },
+                    title = parentHlTitle,
+                    value = parentHlValue,
+                    subtitle = parentHlSub,
                     icon = Icons.Default.Timer,
                 )
             )
@@ -412,9 +417,9 @@ private fun PkMetricGrid(pk: Pharmacokinetics, isZh: Boolean) {
         if (showDualHalfLife) {
             add(
                 PkMetricSpec(
-                    title = if (isZh) "总活性终末 t½" else "Active Moiety t½",
-                    value = formatHours(effHl!!, isZh),
-                    subtitle = if (isZh) "含活性代谢物" else "Incl. metabolites",
+                    title = effHlTitle,
+                    value = effHlValue,
+                    subtitle = effHlSub,
                     icon = Icons.Default.Timer,
                     highlightTertiary = true,
                 )
@@ -423,9 +428,9 @@ private fun PkMetricGrid(pk: Pharmacokinetics, isZh: Boolean) {
         if (pk.tMax != null || pk.tMaxHours != null) {
             add(
                 PkMetricSpec(
-                    title = if (isZh) "达峰时间 (Tmax)" else "Tmax",
+                    title = tmaxTitle,
                     value = pk.tMaxHours?.let { "${formatShortNumber(it)}h" } ?: compactMetricText(pk.tMax.orEmpty()),
-                    subtitle = if (isZh) "峰值血药浓度" else "Peak level",
+                    subtitle = tmaxSub,
                     icon = Icons.Default.Speed,
                 )
             )
@@ -433,9 +438,9 @@ private fun PkMetricGrid(pk: Pharmacokinetics, isZh: Boolean) {
         if (pk.bioavailability != null) {
             add(
                 PkMetricSpec(
-                    title = if (isZh) "生物利用度 (F)" else "Bioavailability",
+                    title = bioTitle,
                     value = compactMetricText(pk.bioavailability),
-                    subtitle = if (isZh) "系统循环吸收" else "Systemic fraction",
+                    subtitle = bioSub,
                     icon = Icons.Default.Science,
                 )
             )
@@ -517,27 +522,25 @@ private fun PkMetricCard(
 }
 
 @Composable
-private fun PkTextNotesBox(pk: Pharmacokinetics, isZh: Boolean) {
-    val notes = buildList {
-        val hlText = pk.halfLife?.trim().orEmpty()
-        if (hlText.isNotEmpty()) {
-            val formattedNumeric = pk.halfLifeHours?.let { formatHours(it, isZh) }
-            if (hlText != formattedNumeric) {
-                add((if (isZh) "半衰期详情：" else "Half-life detail: ") + hlText)
-            }
-        }
-        val tMaxText = pk.tMax?.trim().orEmpty()
-        if (tMaxText.isNotEmpty()) {
-            val compactTMax = pk.tMaxHours?.let { "${formatShortNumber(it)}h" }
-            if (tMaxText != compactTMax) {
-                add((if (isZh) "达峰时间详情：" else "Tmax detail: ") + tMaxText)
-            }
-        }
-        val bioText = pk.bioavailability?.trim().orEmpty()
-        if (bioText.isNotEmpty() && bioText != compactMetricText(bioText)) {
-            add((if (isZh) "生物利用度说明：" else "Bioavailability detail: ") + bioText)
-        }
-    }
+private fun PkTextNotesBox(pk: Pharmacokinetics, @Suppress("UNUSED_PARAMETER") isZh: Boolean) {
+    val hlText = pk.halfLife?.trim().orEmpty()
+    val formattedNumeric = pk.halfLifeHours?.let { formatHours(it) }
+    val hlNote = if (hlText.isNotEmpty() && hlText != formattedNumeric) {
+        stringResource(R.string.pk_view_note_hl, hlText)
+    } else null
+
+    val tMaxText = pk.tMax?.trim().orEmpty()
+    val compactTMax = pk.tMaxHours?.let { "${formatShortNumber(it)}h" }
+    val tMaxNote = if (tMaxText.isNotEmpty() && tMaxText != compactTMax) {
+        stringResource(R.string.pk_view_note_tmax, tMaxText)
+    } else null
+
+    val bioText = pk.bioavailability?.trim().orEmpty()
+    val bioNote = if (bioText.isNotEmpty() && bioText != compactMetricText(bioText)) {
+        stringResource(R.string.pk_view_note_bioavailability, bioText)
+    } else null
+
+    val notes = listOfNotNull(hlNote, tMaxNote, bioNote)
 
     if (notes.isEmpty()) return
 
@@ -569,7 +572,7 @@ private fun ActiveMetaboliteChainSection(
     isZh: Boolean,
 ) {
     Text(
-        text = if (isZh) "母体 → 活性代谢物转化链" else "Parent → Active Metabolite Cascade",
+        text = stringResource(R.string.pk_view_chain_title),
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold
     )
@@ -588,17 +591,17 @@ private fun ActiveMetaboliteChainSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = substanceName ?: if (isZh) "母体化合物" else "Parent Drug",
+                    text = substanceName ?: stringResource(R.string.pk_view_parent_fallback),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = when (pk.pkRole) {
-                        "PRODRUG" -> if (isZh) "前药原型（需经体内代谢转化为活性分子）" else "Prodrug (requires metabolic bioactivation)"
-                        "EXTENDED_RELEASE" -> if (isZh) "双相缓释母体（30% 速释相 + 70% 持续缓释相）" else "Extended-release parent (30% IR + 70% ER)"
-                        "ZERO_ORDER" -> if (isZh) "零级饱和消除母体（酶饱和时呈线性恒速清除）" else "Saturable-clearance parent (zero-order at high levels)"
-                        else -> if (isZh) "母体活性原型" else "Parent active compound"
+                        "PRODRUG" -> stringResource(R.string.pk_view_chain_parent_prodrug)
+                        "EXTENDED_RELEASE" -> stringResource(R.string.pk_view_chain_parent_er)
+                        "ZERO_ORDER" -> stringResource(R.string.pk_view_chain_parent_zero)
+                        else -> stringResource(R.string.pk_view_chain_parent_default)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -610,7 +613,7 @@ private fun ActiveMetaboliteChainSection(
                     color = MaterialTheme.colorScheme.primary
                 ) {
                     Text(
-                        text = "t½ ${formatHours(hl, isZh)}",
+                        text = "t½ ${formatHours(hl)}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimary,
@@ -640,7 +643,7 @@ private fun MetaboliteStepCard(metabolite: ActiveMetabolite, isZh: Boolean) {
             tint = MaterialTheme.colorScheme.tertiary
         )
         Spacer(modifier = Modifier.width(6.dp))
-        val pathwayText = metabolite.pathway ?: if (isZh) "体内代谢转化" else "Metabolic conversion"
+        val pathwayText = metabolite.pathway ?: stringResource(R.string.pk_view_met_pathway_fallback)
         Surface(
             shape = RoundedCornerShape(8.dp),
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
@@ -672,7 +675,7 @@ private fun MetaboliteStepCard(metabolite: ActiveMetabolite, isZh: Boolean) {
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                val hlBadge = metabolite.halfLifeHours?.takeIf { it > 0 }?.let { "t½ ${formatHours(it, isZh)}" }
+                val hlBadge = metabolite.halfLifeHours?.takeIf { it > 0 }?.let { "t½ ${formatHours(it)}" }
                     ?: metabolite.halfLife
                 if (hlBadge != null) {
                     Surface(
@@ -690,7 +693,7 @@ private fun MetaboliteStepCard(metabolite: ActiveMetabolite, isZh: Boolean) {
                 }
                 val expBadge = metabolite.relativeExposure
                     ?: metabolite.exposureRatio?.let { r ->
-                        if (isZh) "稳态暴露 ≈ 母体 ${formatShortNumber(r)}×" else "SS exposure ≈ ${formatShortNumber(r)}× parent"
+                        stringResource(R.string.pk_view_met_exposure_ratio, formatShortNumber(r))
                     }
                 if (expBadge != null) {
                     Surface(
@@ -710,7 +713,7 @@ private fun MetaboliteStepCard(metabolite: ActiveMetabolite, isZh: Boolean) {
             if (!metabolite.halfLife.isNullOrBlank() && metabolite.halfLifeHours != null) {
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = (if (isZh) "消除半衰期：" else "Half-life: ") + metabolite.halfLife,
+                    text = stringResource(R.string.pk_view_met_hl_label, metabolite.halfLife),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -739,12 +742,13 @@ private fun DualTrackPkChartSection(
         mutableStateOf(if (defaultSteady) PkChartMode.STEADY_STATE else PkChartMode.SINGLE_DOSE)
     }
 
+    val baseParentName = substanceName ?: stringResource(R.string.pk_view_chart_parent_short)
     val parentLabel = if (pk.pkRole == "PRODRUG") {
-        if (isZh) "${substanceName ?: "母体"} (前药原型)" else "${substanceName ?: "Parent"} (Prodrug)"
+        stringResource(R.string.pk_view_chart_parent_prodrug, baseParentName)
     } else {
-        if (isZh) "${substanceName ?: "母体"} (原型)" else "${substanceName ?: "Parent"}"
+        stringResource(R.string.pk_view_chart_parent_default, baseParentName)
     }
-    val totalLabel = if (isZh) "总活性组分暴露" else "Total Active Moiety"
+    val totalLabel = stringResource(R.string.pk_view_chart_total_label)
 
     val sim = remember(pk, mode, parentLabel, totalLabel) {
         PkCurveCalculator.simulate(
@@ -756,7 +760,7 @@ private fun DualTrackPkChartSection(
     } ?: return
 
     Text(
-        text = if (isZh) "血药暴露动力学模拟曲线" else "Simulated Concentration-Time Profile",
+        text = stringResource(R.string.pk_view_chart_title),
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold
     )
@@ -766,12 +770,12 @@ private fun DualTrackPkChartSection(
         FilterChip(
             selected = mode == PkChartMode.SINGLE_DOSE,
             onClick = { mode = PkChartMode.SINGLE_DOSE },
-            label = { Text(if (isZh) "单次给药轨迹" else "Single Dose") }
+            label = { Text(stringResource(R.string.pk_view_chart_single)) }
         )
         FilterChip(
             selected = mode == PkChartMode.STEADY_STATE,
             onClick = { mode = PkChartMode.STEADY_STATE },
-            label = { Text(if (isZh) "连续稳态蓄积" else "Steady-State") }
+            label = { Text(stringResource(R.string.pk_view_chart_steady)) }
         )
     }
 
@@ -921,12 +925,12 @@ private fun DualTrackPkChartSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = formatHours(sim.totalHorizonHours * 0.5, isZh),
+                    text = formatHours(sim.totalHorizonHours * 0.5),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = formatHours(sim.totalHorizonHours, isZh),
+                    text = formatHours(sim.totalHorizonHours),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -969,30 +973,14 @@ private fun DualTrackPkChartSection(
             // 动力学说明脚注
             val caption = when (mode) {
                 PkChartMode.SINGLE_DOSE -> when (pk.pkRole) {
-                    "ZERO_ORDER" -> if (isZh) {
-                        "单次给药米氏饱和消除模拟（高浓度近似直线下降，低浓度平滑过渡为一级尾段）"
-                    } else {
-                        "Single-dose Michaelis-Menten trajectory (quasi-linear high-level clearance with 1st-order tail)"
-                    }
-                    "EXTENDED_RELEASE" -> if (isZh) {
-                        "单次给药双相缓释平顶模拟（30% 速释启动 + 70% 持续释放维持平稳血药平台）"
-                    } else {
-                        "Single-dose biphasic extended-release trajectory (30% IR + 70% sustained-release plateau)"
-                    }
-                    else -> if (isZh) {
-                        "单次给药相对 AUC 暴露模拟（覆盖 5× 终末半衰期，完整体现代谢物接力与长尾效应）"
-                    } else {
-                        "Single-dose relative AUC trajectory over 5× terminal t½"
-                    }
+                    "ZERO_ORDER" -> stringResource(R.string.pk_view_chart_caption_zero_order)
+                    "EXTENDED_RELEASE" -> stringResource(R.string.pk_view_chart_caption_er)
+                    else -> stringResource(R.string.pk_view_chart_caption_single)
                 }
                 PkChartMode.STEADY_STATE -> {
-                    val tauStr = sim.dosingIntervalHours?.let { formatHours(it, isZh) } ?: "24h"
-                    val ssStr = sim.steadyStateHoursEstimate?.let { formatHours(it, isZh) } ?: ""
-                    if (isZh) {
-                        "按每 $tauStr 重复给药蓄积模拟；红色虚线为预计稳态平台（约 $ssStr）"
-                    } else {
-                        "Repeated dosing every $tauStr; red dashed line marks ~steady state ($ssStr)"
-                    }
+                    val tauStr = sim.dosingIntervalHours?.let { formatHours(it) } ?: "24h"
+                    val ssStr = sim.steadyStateHoursEstimate?.let { formatHours(it) } ?: ""
+                    stringResource(R.string.pk_view_chart_caption_steady, tauStr, ssStr)
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
@@ -1014,10 +1002,10 @@ private fun DualTrackPkChartSection(
 private fun PkEliminationSection(
     pk: Pharmacokinetics,
     effectiveHalfLifeHours: Double?,
-    isZh: Boolean,
+    @Suppress("UNUSED_PARAMETER") isZh: Boolean,
 ) {
     Text(
-        text = if (isZh) "体内代谢消除与安全洗脱期" else "Elimination & Clinical Washout",
+        text = stringResource(R.string.pk_view_elim_title),
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.SemiBold
     )
@@ -1034,11 +1022,7 @@ private fun PkEliminationSection(
                 val drivenByMetabolite = parentHl != null && effectiveHalfLifeHours > parentHl * 1.15
                 if (drivenByMetabolite) {
                     Text(
-                        text = if (isZh) {
-                            "按最长活性组分终末半衰期 (${formatHours(effectiveHalfLifeHours, isZh)}) 推算："
-                        } else {
-                            "Calculated from longest active moiety (t½ ≈ ${formatHours(effectiveHalfLifeHours, isZh)}):"
-                        },
+                        text = stringResource(R.string.pk_view_elim_driven_by_met, formatHours(effectiveHalfLifeHours)),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.tertiary
@@ -1051,29 +1035,28 @@ private fun PkEliminationSection(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (pk.pkRole == "ZERO_ORDER") {
-                            if (isZh) "消除参考阶段 (米氏饱和→一级尾段)" else "Elimination Reference (Zero→1st-Order)"
-                        } else {
-                            if (isZh) "消除阶段 (一级动力学)" else "Elimination Stage (1st-Order)"
-                        },
+                        text = stringResource(
+                            if (pk.pkRole == "ZERO_ORDER") R.string.pk_view_elim_stage_zero
+                            else R.string.pk_view_elim_stage_first
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = if (isZh) "剩余活性浓度" else "Remaining Active",
+                        text = stringResource(R.string.pk_view_elim_remaining_col),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
 
-                EliminationStepRow(step = "1× t½ (${formatHours(effectiveHalfLifeHours * 1, isZh)})", percent = 50f, remaining = "50%")
-                EliminationStepRow(step = "2× t½ (${formatHours(effectiveHalfLifeHours * 2, isZh)})", percent = 25f, remaining = "25%")
-                EliminationStepRow(step = "3× t½ (${formatHours(effectiveHalfLifeHours * 3, isZh)})", percent = 12.5f, remaining = "12.5%")
+                EliminationStepRow(step = "1× t½ (${formatHours(effectiveHalfLifeHours * 1)})", percent = 50f, remaining = "50%")
+                EliminationStepRow(step = "2× t½ (${formatHours(effectiveHalfLifeHours * 2)})", percent = 25f, remaining = "25%")
+                EliminationStepRow(step = "3× t½ (${formatHours(effectiveHalfLifeHours * 3)})", percent = 12.5f, remaining = "12.5%")
                 EliminationStepRow(
-                    step = "5× t½ (${formatHours(effectiveHalfLifeHours * 5, isZh)})",
+                    step = "5× t½ (${formatHours(effectiveHalfLifeHours * 5)})",
                     percent = 3.1f,
-                    remaining = if (isZh) "< 3.2% (药代清除)" else "< 3.2% (PK Cleared)"
+                    remaining = stringResource(R.string.pk_view_elim_cleared)
                 )
 
                 val totalClearHours = effectiveHalfLifeHours * 5.0
@@ -1089,11 +1072,7 @@ private fun PkEliminationSection(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (isZh) {
-                            "活性组分完全药代清除 (~5×t½)：约 ${formatHoursLong(totalClearHours, isZh)}"
-                        } else {
-                            "Estimated active-moiety clearance (~5× t½): ${formatHoursLong(totalClearHours, isZh)}"
-                        },
+                        text = stringResource(R.string.pk_view_elim_full_clear, formatHoursLong(totalClearHours)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -1118,11 +1097,11 @@ private fun PkEliminationSection(
                                 tint = MaterialTheme.colorScheme.error
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            val titleText = buildString {
-                                append(if (isZh) "临床安全洗脱 / 生物效应期" else "Clinical Washout / Biological Recovery")
-                                pk.washoutHours?.takeIf { it > 0.0 }?.let { h ->
-                                    append("：${formatHoursLong(h, isZh)}")
-                                }
+                            val washoutPos = pk.washoutHours?.takeIf { it > 0.0 }
+                            val titleText = if (washoutPos != null) {
+                                stringResource(R.string.pk_view_elim_washout_with_time, formatHoursLong(washoutPos))
+                            } else {
+                                stringResource(R.string.pk_view_elim_washout_title)
                             }
                             Text(
                                 text = titleText,
@@ -1284,17 +1263,13 @@ private fun ReceptorTargetRow(target: ReceptorTarget, isZh: Boolean) {
                     trackColor = MaterialTheme.colorScheme.outlineVariant
                 )
                 if (!target.affinityTier.isNullOrBlank()) {
-                    val localizedTier = if (isZh) {
-                        when (target.affinityTier.trim().lowercase(Locale.ROOT)) {
-                            "very high" -> "极高"
-                            "high" -> "高"
-                            "moderate", "medium" -> "中"
-                            "low" -> "低"
-                            "weak" -> "弱"
-                            else -> target.affinityTier
-                        }
-                    } else {
-                        target.affinityTier
+                    val localizedTier = when (target.affinityTier.trim().lowercase(Locale.ROOT)) {
+                        "very high" -> stringResource(R.string.pk_view_affinity_very_high)
+                        "high" -> stringResource(R.string.pk_view_affinity_high)
+                        "moderate", "medium" -> stringResource(R.string.pk_view_affinity_moderate)
+                        "low" -> stringResource(R.string.pk_view_affinity_low)
+                        "weak" -> stringResource(R.string.pk_view_affinity_weak)
+                        else -> target.affinityTier
                     }
                     Text(
                         text = localizedTier,
@@ -1303,7 +1278,7 @@ private fun ReceptorTargetRow(target: ReceptorTarget, isZh: Boolean) {
                     )
                 } else {
                     Text(
-                        text = if (isZh) "相对强度 ${(target.affinityWeight * 100).toInt()}%" else "${(target.affinityWeight * 100).toInt()}%",
+                        text = stringResource(R.string.pk_view_affinity_relative, (target.affinityWeight * 100).toInt()),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1328,27 +1303,28 @@ private fun formatShortNumber(value: Double): String {
     }
 }
 
-private fun formatHours(hours: Double, isZh: Boolean): String {
+@Composable
+private fun formatHours(hours: Double): String {
     return if (hours >= 48.0) {
-        val days = hours / 24.0
-        if (isZh) String.format(Locale.ROOT, "%.1f天", days) else String.format(Locale.ROOT, "%.1fd", days)
+        val days = String.format(Locale.ROOT, "%.1f", hours / 24.0)
+        stringResource(R.string.pk_time_days_short, days)
     } else {
         String.format(Locale.ROOT, "%.1fh", hours)
     }
 }
 
-private fun formatHoursLong(hours: Double, isZh: Boolean): String {
+@Composable
+private fun formatHoursLong(hours: Double): String {
     return if (hours >= 48.0) {
-        if (isZh) {
-            String.format(Locale.ROOT, "%.1f 天 (%.0f 小时)", hours / 24.0, hours)
-        } else {
-            String.format(Locale.ROOT, "%.1f d (%.0f h)", hours / 24.0, hours)
-        }
+        stringResource(
+            R.string.pk_view_hours_long_days,
+            String.format(Locale.ROOT, "%.1f", hours / 24.0),
+            String.format(Locale.ROOT, "%.0f", hours)
+        )
     } else {
-        if (isZh) {
-            String.format(Locale.ROOT, "%.1f 小时", hours)
-        } else {
-            String.format(Locale.ROOT, "%.1f h", hours)
-        }
+        stringResource(
+            R.string.pk_view_hours_long_hours,
+            String.format(Locale.ROOT, "%.1f", hours)
+        )
     }
 }

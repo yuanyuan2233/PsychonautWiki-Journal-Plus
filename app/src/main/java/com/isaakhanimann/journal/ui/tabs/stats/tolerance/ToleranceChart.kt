@@ -97,20 +97,20 @@ fun ToleranceChart(
     }
 
     val zoneId = remember { ZoneId.systemDefault() }
-    val isZh = SubstanceLocalizationHelper.isChinese()
     val spansMultipleYears = remember(rangeStart, rangeEnd, zoneId) {
         rangeStart.atZone(zoneId).year != rangeEnd.atZone(zoneId).year
     }
     val beyondViewText = stringResource(R.string.tolerance_chart_beyond_view)
-    val dateFormatter = remember(isZh, zoneId, spansMultipleYears) {
-        val pattern = when {
-            isZh && spansMultipleYears -> "yy/M/d"
-            isZh -> "M月d日"
-            spansMultipleYears -> "yy/MM/dd"
-            else -> "MMM d"
-        }
-        val locale = if (isZh) java.util.Locale.CHINA else java.util.Locale.US
-        DateTimeFormatter.ofPattern(pattern, locale).withZone(zoneId)
+    val missingFullText = stringResource(R.string.tolerance_chart_missing_full)
+    val missingDataText = stringResource(R.string.tolerance_chart_missing_data)
+    val resetFormat = stringResource(R.string.tolerance_chart_reset_suffix, "%1\$s")
+    val datePattern = stringResource(
+        if (spansMultipleYears) R.string.tolerance_date_pattern_multi_year
+        else R.string.tolerance_date_pattern_same_year
+    )
+    val activeLocale = java.util.Locale.getDefault()
+    val dateFormatter = remember(datePattern, activeLocale, zoneId) {
+        DateTimeFormatter.ofPattern(datePattern, activeLocale).withZone(zoneId)
     }
 
     Canvas(
@@ -192,10 +192,10 @@ fun ToleranceChart(
                 )
             )
 
-            // 若完全耐受缺失，在第二行（或英文名旁边）醒目标注 [完全耐受缺失]
+            // 若完全耐受缺失，在第二行（或英文名旁边）醒目标注
             val badgeText = when {
-                isFullMissing -> if (isZh) "[完全耐受缺失]" else "[No Full Tolerance]"
-                windowsForSubstance.isEmpty() -> if (isZh) "[耐受数据缺失]" else "[No Data]"
+                isFullMissing -> missingFullText
+                windowsForSubstance.isEmpty() -> missingDataText
                 else -> null
             }
 
@@ -316,8 +316,8 @@ fun ToleranceChart(
                         center = Offset(endX, barY - 2.dp.toPx())
                     )
 
-                    // 3. 归零日期文字（如 "11月4日 归零"）
-                    val dateText = dateFormatter.format(maxEndInstant) + (if (isZh) " 归零" else " Reset")
+                    // 3. 归零日期文字
+                    val dateText = String.format(activeLocale, resetFormat, dateFormatter.format(maxEndInstant))
                     val textLayout = textMeasurer.measure(
                         text = dateText,
                         style = TextStyle(

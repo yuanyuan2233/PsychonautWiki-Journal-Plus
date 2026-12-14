@@ -118,7 +118,7 @@ fun TimelineScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isZh) "血药浓度" else "Plasma PK")
+                            Text(stringResource(R.string.timeline_action_plasma_pk))
                         }
                     }
                 }

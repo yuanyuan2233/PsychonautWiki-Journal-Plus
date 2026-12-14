@@ -1023,11 +1023,11 @@ fun SubstanceExpandedDetailChart(
                 PkLegendChip(
                     color = baseColor,
                     isDashed = false,
-                    text = if (isZh) {
-                        "总活性 ${(sampleAtCursor.normalizedTotal * 100f).roundToInt()}%$eqHint"
-                    } else {
-                        "Total Active ${(sampleAtCursor.normalizedTotal * 100f).roundToInt()}%$eqHint"
-                    }
+                    text = stringResource(
+                        R.string.pk_panorama_legend_total_active,
+                        (sampleAtCursor.normalizedTotal * 100f).roundToInt(),
+                        eqHint
+                    )
                 )
             }
             val parentColor = if (hasMetabolites) secondaryColor else baseColor
@@ -1036,11 +1036,12 @@ fun SubstanceExpandedDetailChart(
             PkLegendChip(
                 color = parentColor,
                 isDashed = profile.pk.pkRole == "PRODRUG",
-                text = if (isZh) {
-                    "${profile.displayName}(母体) $parentPct$parentEq"
-                } else {
-                    "${profile.displayName} (Parent) $parentPct$parentEq"
-                }
+                text = stringResource(
+                    R.string.pk_panorama_legend_parent,
+                    profile.displayName,
+                    parentPct,
+                    parentEq
+                )
             )
             profile.metaboliteSeries.forEachIndexed { idx, met ->
                 val metColor = metPalette[idx % metPalette.size]
@@ -1522,22 +1523,21 @@ internal fun computeNiceTimeTicks(
     return ticks
 }
 
+@Composable
 internal fun formatRelativeToNow(
     targetEpochSecond: Long,
     nowEpochSecond: Long,
-    isZh: Boolean,
+    @Suppress("UNUSED_PARAMETER") isZh: Boolean = false,
 ): String {
     val diffHours = (targetEpochSecond - nowEpochSecond) / 3600.0
     return when {
-        abs(diffHours) < 0.08 -> if (isZh) "此刻" else "Now"
+        abs(diffHours) < 0.08 -> stringResource(R.string.pk_time_now)
         abs(diffHours) >= 48.0 -> {
             val days = diffHours / 24.0
             if (days > 0) {
-                if (isZh) String.format(Locale.ROOT, "+%.1f天", days)
-                else String.format(Locale.ROOT, "+%.1fd", days)
+                stringResource(R.string.pk_time_days_signed_pos, String.format(Locale.ROOT, "%.1f", days))
             } else {
-                if (isZh) String.format(Locale.ROOT, "%.1f天", days)
-                else String.format(Locale.ROOT, "%.1fd", days)
+                stringResource(R.string.pk_time_days_signed_neg, String.format(Locale.ROOT, "%.1f", days))
             }
         }
         diffHours > 0 -> String.format(Locale.ROOT, "+%.1fh", diffHours)

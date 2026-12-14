@@ -844,7 +844,7 @@ private fun PrescriptionDraftItemCard(
                             stringResource(R.string.prescription_total_qty_only, qtyPreview, item.qtyUnitInput)
                         }
                         Text(
-                            text = item.drugNameInput.ifBlank { "未命名药品" },
+                            text = item.drugNameInput.ifBlank { stringResource(R.string.prescription_unnamed_drug) },
                             style = MaterialTheme.typography.titleSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

@@ -718,9 +718,14 @@ fun SettingsScreen(
                     )
                 }
                 HorizontalDivider()
+                val shareAppText = stringResource(
+                    R.string.settings_share_app_text,
+                    VERSION_NAME,
+                    GITHUB_RELEASES_LATEST_URL
+                )
                 val sendIntent: Intent = Intent().apply {
                     action = Intent.ACTION_SEND
-                    putExtra(Intent.EXTRA_TEXT, SHARE_APP_URL)
+                    putExtra(Intent.EXTRA_TEXT, shareAppText)
                     type = "text/plain"
                 }
                 val shareIntent = Intent.createChooser(sendIntent, null)
@@ -789,9 +794,6 @@ fun SettingsScreen(
         }
     }
 }
-
-val SHARE_APP_URL: String
-    get() = "PsychonautWiki Journal+ 中文版 (v$VERSION_NAME)：\n$GITHUB_RELEASES_LATEST_URL"
 
 @Composable
 private fun UpdateStatusDialog(

@@ -32,10 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.pharma.engine.PkModelMethodology
-import com.isaakhanimann.journal.data.pharma.engine.PkModelMethodologyInfo
 
 /**
  * 药代动力学计算口径标注条（药典详情页与体验实时曲线共用）：
@@ -60,11 +61,11 @@ fun PkModelMethodologyNotice(
         PkModelMethodology.LEGACY_EQUIVALENT_V1 in methodologies -> PkModelMethodology.LEGACY_EQUIVALENT_V1
         else -> PkModelMethodology.LEGACY_DURATION_FALLBACK
     }
-    val copy = PkModelMethodologyInfo.copyFor(primaryMethodology)
-
     val badgeText = when {
-        isMixed -> if (isZh) "混合口径：旧版等效 + 临床房室模型" else "Mixed: Legacy + Clinical Compartment"
-        else -> if (isZh) copy.badgeZh else copy.badgeEn
+        isMixed -> stringResource(R.string.pk_method_mixed_badge)
+        primaryMethodology == PkModelMethodology.CLINICAL_COMPARTMENT_V2 -> stringResource(R.string.pk_method_clinical_badge)
+        primaryMethodology == PkModelMethodology.LEGACY_EQUIVALENT_V1 -> stringResource(R.string.pk_method_legacy_badge)
+        else -> stringResource(R.string.pk_method_fallback_badge)
     }
     val containerColor = when {
         hasClinical && !hasLegacy -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -103,7 +104,7 @@ fun PkModelMethodologyNotice(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (isZh) "计算口径：$badgeText" else "Model: $badgeText",
+                        text = stringResource(R.string.pk_method_model_prefix, badgeText),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -111,11 +112,7 @@ fun PkModelMethodologyNotice(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (expanded) {
-                            if (isZh) "收起说明" else "Hide"
-                        } else {
-                            if (isZh) "差异说明" else "Details"
-                        },
+                        text = stringResource(if (expanded) R.string.pk_method_hide else R.string.pk_method_details),
                         style = MaterialTheme.typography.labelSmall,
                         color = accentColor
                     )
@@ -133,32 +130,40 @@ fun PkModelMethodologyNotice(
                 Column(modifier = Modifier.padding(top = 6.dp)) {
                     if (isMixed) {
                         Text(
-                            text = PkModelMethodologyInfo.mixedLegendNote(isZh),
+                            text = stringResource(R.string.pk_method_mixed_note),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(5.dp))
-                        val legacyCopy = PkModelMethodologyInfo.copyFor(PkModelMethodology.LEGACY_EQUIVALENT_V1)
-                        val clinicalCopy = PkModelMethodologyInfo.copyFor(PkModelMethodology.CLINICAL_COMPARTMENT_V2)
                         Text(
-                            text = if (isZh) {
-                                "1) ${legacyCopy.badgeZh}：${legacyCopy.summaryZh}\n2) ${clinicalCopy.badgeZh}：${clinicalCopy.summaryZh}"
-                            } else {
-                                "1) ${legacyCopy.badgeEn}: ${legacyCopy.summaryEn}\n2) ${clinicalCopy.badgeEn}: ${clinicalCopy.summaryEn}"
-                            },
+                            text = stringResource(
+                                R.string.pk_method_mixed_pair_format,
+                                stringResource(R.string.pk_method_legacy_badge),
+                                stringResource(R.string.pk_method_legacy_summary),
+                                stringResource(R.string.pk_method_clinical_badge),
+                                stringResource(R.string.pk_method_clinical_summary)
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
+                        val (summaryRes, detailRes) = when (primaryMethodology) {
+                            PkModelMethodology.CLINICAL_COMPARTMENT_V2 ->
+                                R.string.pk_method_clinical_summary to R.string.pk_method_clinical_detail
+                            PkModelMethodology.LEGACY_EQUIVALENT_V1 ->
+                                R.string.pk_method_legacy_summary to R.string.pk_method_legacy_detail
+                            PkModelMethodology.LEGACY_DURATION_FALLBACK ->
+                                R.string.pk_method_fallback_summary to R.string.pk_method_fallback_detail
+                        }
                         Text(
-                            text = if (isZh) copy.summaryZh else copy.summaryEn,
+                            text = stringResource(summaryRes),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (isZh) copy.detailZh else copy.detailEn,
+                            text = stringResource(detailRes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

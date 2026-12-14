@@ -1,7 +1,169 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Step 2: Unlocalized UI & enum labels -->
+    <!-- Unlocalized UI & enum labels -->
     <string name="journal_more_than_heavy_doses">超过 %1$d 倍极重剂量</string>
     <string name="settings_outbox_type_pharmacy_stock">药房在售目击记录</string>
     <string name="settings_outbox_type_drug_spec">药品规格纠错</string>
+    <string name="settings_share_app_text">Journal+ (v%1$s)：\n%2$s</string>
+    <string name="prescription_unnamed_drug">未命名药品</string>
+
+    <!-- Experience & Timeline PK modes -->
+    <string name="experience_timeline_mode_dual">主观+血药双视图</string>
+    <string name="experience_timeline_mode_pk_only">仅跨日血药实况</string>
+    <string name="experience_timeline_mode_subjective_only">仅主观药效</string>
+    <string name="timeline_action_plasma_pk">血药浓度</string>
+    <string name="cyp_effect_inhibition">%1$s 抑制</string>
+    <string name="cyp_effect_induction">%1$s 诱导</string>
+
+    <!-- Live PK Timeline Section -->
+    <string name="pk_live_title_carryover">血药与活性代谢物实况（跨日蓄积）</string>
+    <string name="pk_live_title_current">血药与活性代谢物实况（仅本次体验）</string>
+    <string name="pk_live_header_carryover">跨日血药与活性代谢物实况（历史残留卷积）</string>
+    <string name="pk_live_header_current">本次体验实时血药与代谢物实况</string>
+    <string name="pk_live_cd_expand">展开全部血药浓度</string>
+    <string name="pk_live_overlay_chip">全部叠加 (%1$d)</string>
+    <string name="pk_live_badge_carryover"> · 跨日驻留</string>
+    <string name="pk_live_badge_prior"> · 含历史蓄积</string>
+    <string name="pk_live_overlay_carryover_summary">已叠加前 %2$d 天内共 %1$d 次尚未排空的历史给药及其活性代谢物（点击上方药名查看母体与代谢物分层明细）</string>
+    <string name="pk_live_legend_total_active">总活性暴露%1$s%2$s</string>
+    <string name="pk_live_legend_now_pct"> · 现在 %1$d%%</string>
+    <string name="pk_live_legend_parent">%1$s（母体）%2$s%3$s</string>
+    <string name="pk_live_legend_now">此刻</string>
+    <string name="pk_live_footnote_baseline_suffix">，灰细虚线=未受联用影响标准曲线</string>
+    <string name="pk_live_footnote_carryover">注：按各药实际洗脱期自动追溯历史未排空剂量卷积推算（实线=总活性，虚线=活性代谢物%1$s）；仅供参考，个体代谢存在差异。</string>
+    <string name="pk_live_footnote_current">注：当前仅基于本次体验给药记录推算（已排除跨日历史残留；实线=总活性，虚线=活性代谢物%1$s），仅供参考。</string>
+    <string name="pk_live_banner_carryover_prefix">跨日体内驻留 · </string>
+    <string name="pk_live_banner_stacked_prior">%1$s已叠加前 %3$d 天 %2$d 次历史给药（窗口起点残余底数 %4$d%%）</string>
+    <string name="pk_live_banner_accumulation">蓄积倍率 ≈ %1$s× 单次峰</string>
+    <string name="pk_live_banner_current_active">此刻活性水平：%1$d%%</string>
+    <string name="pk_time_now">此刻</string>
+    <string name="pk_time_days_short">%1$s天</string>
+    <string name="pk_time_days_signed_pos">+%1$s天</string>
+    <string name="pk_time_days_signed_neg">%1$s天</string>
+
+    <!-- PK Panorama -->
+    <string name="pk_panorama_legend_total_active">总活性 %1$d%%%2$s</string>
+    <string name="pk_panorama_legend_parent">%1$s（母体）%2$s%3$s</string>
+    <string name="pk_panorama_cursor_reading">游标：%1$d%%%2$s</string>
+    <string name="pk_panorama_dose_unspecified">未填剂量</string>
+    <string name="pk_panorama_pending_suffix"> · 待确认日程</string>
+
+    <!-- Tolerance Chart -->
+    <string name="tolerance_chart_missing_full">[完全耐受缺失]</string>
+    <string name="tolerance_chart_missing_data">[耐受数据缺失]</string>
+    <string name="tolerance_chart_reset_suffix">%1$s 归零</string>
+    <string name="tolerance_date_pattern_same_year">M月d日</string>
+    <string name="tolerance_date_pattern_multi_year">yy/M/d</string>
+    <string name="tolerance_date_pattern_sheet_full">yyyy年M月d日</string>
+    <string name="tolerance_adaptive_note">用户体感自适应</string>
+
+    <!-- Custom Substance PK Form -->
+    <string name="custom_pk_section_title">药代动力学与时程参数（可选）</string>
+    <string name="custom_pk_section_subtitle">配置半衰期、剂型角色、常用剂量或时程后将自动参与血药曲线与相互作用分析</string>
+    <string name="custom_pk_expand">展开</string>
+    <string name="custom_pk_collapse">收起</string>
+    <string name="custom_pk_field_half_life">半衰期 t½（小时）</string>
+    <string name="custom_pk_field_tmax">达峰时间（小时）</string>
+    <string name="custom_pk_field_washout">洗脱期（小时）</string>
+    <string name="custom_pk_field_bioavailability">生物利用度 (%)</string>
+    <string name="custom_pk_error_positive">请输入大于 0 的数字</string>
+    <string name="custom_pk_error_percent_range">请输入 0~100 之间的数值</string>
+    <string name="custom_pk_role_title">剂型动力学角色</string>
+    <string name="custom_pk_role_standard">标准</string>
+    <string name="custom_pk_role_extended">缓释</string>
+    <string name="custom_pk_role_prodrug">前药</string>
+    <string name="custom_pk_role_depot">储库</string>
+    <string name="custom_pk_role_zero_order">零级</string>
+    <string name="custom_pk_field_common_dose">常用单次剂量</string>
+    <string name="custom_pk_field_common_dose_with_unit">常用单次剂量 (%1$s)</string>
+    <string name="custom_pk_metabolite_section">活性代谢物（可选）</string>
+    <string name="custom_pk_field_metabolite_name">代谢物名称</string>
+    <string name="custom_pk_field_metabolite_half_life">代谢物半衰期（小时）</string>
+    <string name="custom_pk_duration_section">主观时程参考（可选，留空时可由半衰期自动推导）</string>
+    <string name="custom_pk_field_onset">起效（小时）</string>
+    <string name="custom_pk_field_peak">峰值（小时）</string>
+    <string name="custom_pk_field_total">总时长（小时）</string>
+
+    <!-- Pharmacokinetics Detail View -->
+    <string name="pk_view_ref_brand">原研参考：%1$s</string>
+    <string name="pk_view_section_pk">药代动力学</string>
+    <string name="pk_view_section_cyp">主要代谢途径（CYP450 酶谱）</string>
+    <string name="pk_view_clearance">排泄途径：%1$s</string>
+    <string name="pk_view_section_pd">药效学机制与受体靶点谱</string>
+    <string name="pk_view_section_indications">临床适应症</string>
+    <string name="pk_view_section_contraindications">禁忌症与用药安全警示</string>
+    <string name="pk_view_role_active_metabolite">动力学特征：活性代谢物接力主导</string>
+    <string name="pk_view_role_prodrug">动力学特征：前药经酶活化发挥药效</string>
+    <string name="pk_view_role_irreversible_pd">动力学特征：不可逆靶点灭活（生物洗脱期远超血浆 t½）</string>
+    <string name="pk_view_role_depot">动力学特征：长效储库缓释（吸收限速型）</string>
+    <string name="pk_view_role_extended">动力学特征：双相缓释平顶（速释启动 + 持续平顶释放）</string>
+    <string name="pk_view_role_zero_order">动力学特征：零级饱和消除（高浓度呈近似线性下降）</string>
+    <string name="pk_view_role_parent">动力学特征：原型药物直接主导</string>
+    <string name="pk_view_metric_parent_hl">母体半衰期</string>
+    <string name="pk_view_metric_hl">消除半衰期 (t½)</string>
+    <string name="pk_view_metric_parent_hl_sub">原型血浆消除</string>
+    <string name="pk_view_metric_hl_sub">血药浓度减半</string>
+    <string name="pk_view_metric_effective_hl">总活性终末 t½</string>
+    <string name="pk_view_metric_effective_hl_sub">含活性代谢物</string>
+    <string name="pk_view_metric_tmax">达峰时间</string>
+    <string name="pk_view_metric_tmax_sub">峰值血药浓度</string>
+    <string name="pk_view_metric_bioavailability">生物利用度</string>
+    <string name="pk_view_metric_bioavailability_sub">系统循环吸收</string>
+    <string name="pk_view_note_hl">半衰期详情：%1$s</string>
+    <string name="pk_view_note_tmax">达峰时间详情：%1$s</string>
+    <string name="pk_view_note_bioavailability">生物利用度说明：%1$s</string>
+    <string name="pk_view_chain_title">母体 → 活性代谢物转化链</string>
+    <string name="pk_view_parent_fallback">母体化合物</string>
+    <string name="pk_view_chain_parent_prodrug">前药原型（需经体内代谢转化为活性分子）</string>
+    <string name="pk_view_chain_parent_er">双相缓释母体（30% 速释相 + 70% 持续缓释相）</string>
+    <string name="pk_view_chain_parent_zero">零级饱和消除母体（酶饱和时呈线性恒速清除）</string>
+    <string name="pk_view_chain_parent_default">母体活性原型</string>
+    <string name="pk_view_met_pathway_fallback">体内代谢转化</string>
+    <string name="pk_view_met_exposure_ratio">稳态暴露 ≈ 母体 %1$s×</string>
+    <string name="pk_view_met_hl_label">消除半衰期：%1$s</string>
+    <string name="pk_view_chart_title">血药暴露动力学模拟曲线</string>
+    <string name="pk_view_chart_single">单次给药轨迹</string>
+    <string name="pk_view_chart_steady">连续稳态蓄积</string>
+    <string name="pk_view_chart_parent_prodrug">%1$s（前药原型）</string>
+    <string name="pk_view_chart_parent_default">%1$s（原型）</string>
+    <string name="pk_view_chart_parent_short">母体</string>
+    <string name="pk_view_chart_total_label">总活性组分暴露</string>
+    <string name="pk_view_chart_caption_zero_order">单次给药米氏饱和消除模拟（高浓度近似直线下降，低浓度平滑过渡为一级尾段）</string>
+    <string name="pk_view_chart_caption_er">单次给药双相缓释平顶模拟（30% 速释启动 + 70% 持续释放维持平稳血药平台）</string>
+    <string name="pk_view_chart_caption_single">单次给药相对暴露模拟（覆盖 5× 终末半衰期，完整体现代谢物接力与长尾效应）</string>
+    <string name="pk_view_chart_caption_steady">按每 %1$s 重复给药蓄积模拟；红色虚线为预计稳态平台（约 %2$s）</string>
+    <string name="pk_view_elim_title">体内代谢消除与安全洗脱期</string>
+    <string name="pk_view_elim_driven_by_met">按最长活性组分终末半衰期（%1$s）推算：</string>
+    <string name="pk_view_elim_stage_zero">消除参考阶段（米氏饱和→一级尾段）</string>
+    <string name="pk_view_elim_stage_first">消除阶段（一级动力学）</string>
+    <string name="pk_view_elim_remaining_col">剩余活性浓度</string>
+    <string name="pk_view_elim_cleared">&lt; 3.2%（药代清除）</string>
+    <string name="pk_view_elim_full_clear">活性组分完全药代清除（~5×t½）：约 %1$s</string>
+    <string name="pk_view_elim_washout_title">临床安全洗脱 / 生物效应期</string>
+    <string name="pk_view_elim_washout_with_time">临床安全洗脱 / 生物效应期：%1$s</string>
+    <string name="pk_view_hours_long_days">%1$s 天（%2$s 小时）</string>
+    <string name="pk_view_hours_long_hours">%1$s 小时</string>
+    <string name="pk_view_affinity_very_high">极高</string>
+    <string name="pk_view_affinity_high">高</string>
+    <string name="pk_view_affinity_moderate">中</string>
+    <string name="pk_view_affinity_low">低</string>
+    <string name="pk_view_affinity_weak">弱</string>
+    <string name="pk_view_affinity_relative">相对强度 %1$d%%</string>
+
+    <!-- PK Model Methodology Notice -->
+    <string name="pk_method_mixed_badge">混合口径：旧版等效 + 临床房室模型</string>
+    <string name="pk_method_model_prefix">计算口径：%1$s</string>
+    <string name="pk_method_hide">收起说明</string>
+    <string name="pk_method_details">差异说明</string>
+    <string name="pk_method_mixed_note">口径说明：存量旧药典物质采用「旧版等效模型」以维持历史曲线连续性；后续新增临床药物统一采用「临床房室模型」，按真实代谢转化分数与独立效价权重串联计算。</string>
+    <string name="pk_method_mixed_pair_format">1) %1$s：%2$s\n2) %3$s：%4$s</string>
+    <string name="pk_method_clinical_badge">临床房室模型（新药标准）</string>
+    <string name="pk_method_clinical_summary">采用多房室串联动力学求解，严格分离代谢转化分数与药理效价权重。</string>
+    <string name="pk_method_clinical_detail">· 适用范围：后续新增临床药物均统一采用此模型。\n· 计算口径：母体经多室与滞后/缓释动力学求解，活性代谢物按真实转化分数从母体消除流串联生成，再以独立药理效价权重汇总总活性暴露（纯毒性代谢物单列不计入总活性）。\n· 与存量旧药典的区别：存量老物质为保持历史曲线连续性仍沿用「旧版等效模型」；两者仅代表数据颗粒度与代谢物加权口径不同，均仅供非指令性药理参考。</string>
+    <string name="pk_method_legacy_badge">旧版等效模型（存量老物质）</string>
+    <string name="pk_method_legacy_summary">存量老物质保留旧版等效暴露口径，确保多代谢物与跨日曲线与历史视图一致。</string>
+    <string name="pk_method_legacy_detail">· 适用范围：存量旧药典已收录物质统一保留本口径。\n· 计算口径：母体由药理内核求解（含零级饱和消除与酶促相互作用修正），活性代谢物按旧版「达峰时间 + 单次等效暴露比」独立卷积叠加，避免因缺乏实测转化分数而造成代谢物权重失真。\n· 与后续新增药物的区别：后续新增临床药物将统一采用「临床房室模型（新药标准）」，以真实串联转化分数与独立效价权重建模；两套口径并存并在卡片中明确标注。</string>
+    <string name="pk_method_fallback_badge">时程反推兜底（缺实测参数）</string>
+    <string name="pk_method_fallback_summary">该存量物质缺少权威人体半衰期与达峰实测，曲线由旧版药效时长反推仅供粗略参考。</string>
+    <string name="pk_method_fallback_detail">· 适用范围：仅用于未收录权威半衰期与达峰时间的旧药典物质。\n· 计算口径：按旧版起效/爬坡/总时长估算近似达峰时间与半衰期并交由一室模型推演。\n· 与新药标准的区别：后续新增药物均要求具备权威临床血药参数并采用「临床房室模型」，不再依赖主观五段式时长反推。</string>
 </resources>

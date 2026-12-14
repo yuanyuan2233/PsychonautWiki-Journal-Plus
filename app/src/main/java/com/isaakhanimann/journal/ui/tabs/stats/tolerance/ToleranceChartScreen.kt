@@ -271,18 +271,15 @@ fun ToleranceChartScreen(
                                         // 恢复进度与预计归零精确倒计时
                                         if (maxEndInstant != null) {
                                             Spacer(modifier = Modifier.height(2.dp))
-                                            val isZh = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.isChinese()
                                             val zoneId = remember { ZoneId.systemDefault() }
-                                            val dateFormatter = remember(isZh, zoneId, maxEndInstant) {
+                                            val sameYearPattern = stringResource(R.string.tolerance_date_pattern_same_year)
+                                            val fullPattern = stringResource(R.string.tolerance_date_pattern_sheet_full)
+                                            val activeLocale = java.util.Locale.getDefault()
+                                            val dateFormatter = remember(sameYearPattern, fullPattern, activeLocale, zoneId, maxEndInstant) {
                                                 val nowYear = Instant.now().atZone(zoneId).year
                                                 val endYear = maxEndInstant.atZone(zoneId).year
-                                                val pattern = when {
-                                                    isZh && endYear != nowYear -> "yyyy年M月d日"
-                                                    isZh -> "M月d日"
-                                                    endYear != nowYear -> "MMM d, yyyy"
-                                                    else -> "MMM d"
-                                                }
-                                                DateTimeFormatter.ofPattern(pattern, if (isZh) java.util.Locale.CHINA else java.util.Locale.US).withZone(zoneId)
+                                                val pattern = if (endYear != nowYear) fullPattern else sameYearPattern
+                                                DateTimeFormatter.ofPattern(pattern, activeLocale).withZone(zoneId)
                                             }
                                             val formattedDate = dateFormatter.format(maxEndInstant)
                                             val now = Instant.now()

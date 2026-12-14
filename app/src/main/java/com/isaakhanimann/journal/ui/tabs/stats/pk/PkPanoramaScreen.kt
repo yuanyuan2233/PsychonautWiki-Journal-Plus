@@ -675,7 +675,7 @@ private fun PkSubstanceDetailCard(
                     )
                     val eqCursor = sampleAtCursor.activeEquivalentMg?.let { " · ≈ ${formatEquivalentDoseMg(it)}" } ?: ""
                     Text(
-                        text = "${if (isZh) "游标" else "At cursor"}: $cursorPct%$eqCursor",
+                        text = stringResource(R.string.pk_panorama_cursor_reading, cursorPct, eqCursor),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = subColor
@@ -791,6 +791,8 @@ private fun PkSubstanceDetailCard(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            val doseUnspecifiedText = stringResource(R.string.pk_panorama_dose_unspecified)
+                            val pendingTagText = stringResource(R.string.pk_panorama_pending_suffix)
                             doseEventsInViewport.forEach { ev ->
                                 val timeStr = Instant.ofEpochSecond(ev.timeEpochSecond)
                                     .getStringOfPattern("MM/dd HH:mm")
@@ -798,12 +800,8 @@ private fun PkSubstanceDetailCard(
                                     val dFormatted = if (d % 1.0 == 0.0) d.toInt().toString() else String.format(Locale.ROOT, "%.2f", d)
                                     val u = ev.units.orEmpty()
                                     "$dFormatted $u".trim()
-                                } ?: (if (isZh) "未填剂量" else "Dose unspecified")
-                                val pendingSuffix = if (!ev.isConfirmed) {
-                                    if (isZh) " · 待确认日程" else " · Pending"
-                                } else {
-                                    ""
-                                }
+                                } ?: doseUnspecifiedText
+                                val pendingSuffix = if (!ev.isConfirmed) pendingTagText else ""
                                 Text(
                                     text = "• $timeStr · $doseStr$pendingSuffix",
                                     style = MaterialTheme.typography.bodySmall,

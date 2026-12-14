@@ -1,7 +1,169 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Step 2: Unlocalized UI & enum labels -->
+    <!-- Unlocalized UI & enum labels -->
     <string name="journal_more_than_heavy_doses">More than %1$d heavy doses</string>
     <string name="settings_outbox_type_pharmacy_stock">Pharmacy Stock Sighting</string>
     <string name="settings_outbox_type_drug_spec">Drug Spec Correction</string>
+    <string name="settings_share_app_text">PsychonautWiki Journal+ (v%1$s):\n%2$s</string>
+    <string name="prescription_unnamed_drug">Unnamed Medication</string>
+
+    <!-- Experience & Timeline PK modes -->
+    <string name="experience_timeline_mode_dual">Dual View</string>
+    <string name="experience_timeline_mode_pk_only">Live PK Only</string>
+    <string name="experience_timeline_mode_subjective_only">Subjective Only</string>
+    <string name="timeline_action_plasma_pk">Plasma PK</string>
+    <string name="cyp_effect_inhibition">%1$s inhibition</string>
+    <string name="cyp_effect_induction">%1$s induction</string>
+
+    <!-- Live PK Timeline Section -->
+    <string name="pk_live_title_carryover">Live Plasma &amp; Active Metabolites (Cross-Day)</string>
+    <string name="pk_live_title_current">Live Plasma &amp; Active Metabolites (Current)</string>
+    <string name="pk_live_header_carryover">Cross-Day Plasma &amp; Active Metabolites</string>
+    <string name="pk_live_header_current">Current Experience Plasma &amp; Metabolites</string>
+    <string name="pk_live_cd_expand">Expand all blood concentrations</string>
+    <string name="pk_live_overlay_chip">Overlay (%1$d)</string>
+    <string name="pk_live_badge_carryover"> · Carryover</string>
+    <string name="pk_live_badge_prior"> · +Prior</string>
+    <string name="pk_live_overlay_carryover_summary">Includes %1$d unwashed prior doses from the past %2$dd (tap a substance chip for parent/metabolite breakdown)</string>
+    <string name="pk_live_legend_total_active">Total Active%1$s%2$s</string>
+    <string name="pk_live_legend_now_pct"> · Now %1$d%%</string>
+    <string name="pk_live_legend_parent">%1$s (Parent)%2$s%3$s</string>
+    <string name="pk_live_legend_now">Now</string>
+    <string name="pk_live_footnote_baseline_suffix">, fine dashed = unadjusted DDI baseline</string>
+    <string name="pk_live_footnote_carryover">Note: Multi-dose Bateman convolution across unwashed prior doses by each drug\'s washout window (solid = total active, dashed = active metabolites%1$s). Individual clearance varies.</string>
+    <string name="pk_live_footnote_current">Note: Simulated from doses in this experience only (prior carryover excluded; solid = total active, dashed = active metabolites%1$s).</string>
+    <string name="pk_live_banner_carryover_prefix">Carryover in body · </string>
+    <string name="pk_live_banner_stacked_prior">%1$sStacked %2$d prior doses over %3$dd (start baseline %4$d%%)</string>
+    <string name="pk_live_banner_accumulation">Accumulation ≈ %1$s× single dose</string>
+    <string name="pk_live_banner_current_active">Current active level: %1$d%%</string>
+    <string name="pk_time_now">Now</string>
+    <string name="pk_time_days_short">%1$sd</string>
+    <string name="pk_time_days_signed_pos">+%1$sd</string>
+    <string name="pk_time_days_signed_neg">%1$sd</string>
+
+    <!-- PK Panorama -->
+    <string name="pk_panorama_legend_total_active">Total Active %1$d%%%2$s</string>
+    <string name="pk_panorama_legend_parent">%1$s (Parent) %2$s%3$s</string>
+    <string name="pk_panorama_cursor_reading">At cursor: %1$d%%%2$s</string>
+    <string name="pk_panorama_dose_unspecified">Dose unspecified</string>
+    <string name="pk_panorama_pending_suffix"> · Pending</string>
+
+    <!-- Tolerance Chart -->
+    <string name="tolerance_chart_missing_full">[No Full Tolerance]</string>
+    <string name="tolerance_chart_missing_data">[No Data]</string>
+    <string name="tolerance_chart_reset_suffix">%1$s Reset</string>
+    <string name="tolerance_date_pattern_same_year">MMM d</string>
+    <string name="tolerance_date_pattern_multi_year">yy/MM/dd</string>
+    <string name="tolerance_date_pattern_sheet_full">MMM d, yyyy</string>
+    <string name="tolerance_adaptive_note">Subjective adaptation</string>
+
+    <!-- Custom Substance PK Form -->
+    <string name="custom_pk_section_title">Pharmacokinetics &amp; Duration (Optional)</string>
+    <string name="custom_pk_section_subtitle">Used for PK concentration curves, DDI engine &amp; dose thresholds</string>
+    <string name="custom_pk_expand">Expand</string>
+    <string name="custom_pk_collapse">Collapse</string>
+    <string name="custom_pk_field_half_life">Half-life t½ (h)</string>
+    <string name="custom_pk_field_tmax">Tmax (h)</string>
+    <string name="custom_pk_field_washout">Washout (h)</string>
+    <string name="custom_pk_field_bioavailability">Bioavailability (%)</string>
+    <string name="custom_pk_error_positive">Enter number &gt; 0</string>
+    <string name="custom_pk_error_percent_range">Enter 0 &lt; value &lt;= 100</string>
+    <string name="custom_pk_role_title">Formulation / PK Role</string>
+    <string name="custom_pk_role_standard">Standard</string>
+    <string name="custom_pk_role_extended">Extended</string>
+    <string name="custom_pk_role_prodrug">Prodrug</string>
+    <string name="custom_pk_role_depot">Depot</string>
+    <string name="custom_pk_role_zero_order">Zero-Order</string>
+    <string name="custom_pk_field_common_dose">Common Dose</string>
+    <string name="custom_pk_field_common_dose_with_unit">Common Dose (%1$s)</string>
+    <string name="custom_pk_metabolite_section">Active Metabolite (Optional)</string>
+    <string name="custom_pk_field_metabolite_name">Metabolite Name</string>
+    <string name="custom_pk_field_metabolite_half_life">Metabolite t½ (h)</string>
+    <string name="custom_pk_duration_section">Duration Timeline (Optional, auto-derived from t½ if empty)</string>
+    <string name="custom_pk_field_onset">Onset (h)</string>
+    <string name="custom_pk_field_peak">Peak (h)</string>
+    <string name="custom_pk_field_total">Total (h)</string>
+
+    <!-- Pharmacokinetics Detail View -->
+    <string name="pk_view_ref_brand">Reference Brand: %1$s</string>
+    <string name="pk_view_section_pk">Pharmacokinetics (PK / ADME)</string>
+    <string name="pk_view_section_cyp">Primary Metabolic Pathways (CYP450)</string>
+    <string name="pk_view_clearance">Clearance: %1$s</string>
+    <string name="pk_view_section_pd">Pharmacodynamics &amp; Receptor Targets (PD)</string>
+    <string name="pk_view_section_indications">Clinical Indications</string>
+    <string name="pk_view_section_contraindications">Contraindications &amp; Safety Warnings</string>
+    <string name="pk_view_role_active_metabolite">Kinetic Profile: Active Metabolite Relay</string>
+    <string name="pk_view_role_prodrug">Kinetic Profile: Prodrug Bioactivation</string>
+    <string name="pk_view_role_irreversible_pd">Kinetic Profile: Irreversible Target Inactivation (PD &gt; PK)</string>
+    <string name="pk_view_role_depot">Kinetic Profile: Long-Acting Depot (Flip-Flop Kinetics)</string>
+    <string name="pk_view_role_extended">Kinetic Profile: Biphasic Extended-Release (Plateau)</string>
+    <string name="pk_view_role_zero_order">Kinetic Profile: Zero-Order / Saturable Elimination</string>
+    <string name="pk_view_role_parent">Kinetic Profile: Parent-Dominant</string>
+    <string name="pk_view_metric_parent_hl">Parent t½</string>
+    <string name="pk_view_metric_hl">Half-life (t½)</string>
+    <string name="pk_view_metric_parent_hl_sub">Parent clearance</string>
+    <string name="pk_view_metric_hl_sub">Plasma halving</string>
+    <string name="pk_view_metric_effective_hl">Active Moiety t½</string>
+    <string name="pk_view_metric_effective_hl_sub">Incl. metabolites</string>
+    <string name="pk_view_metric_tmax">Tmax</string>
+    <string name="pk_view_metric_tmax_sub">Peak level</string>
+    <string name="pk_view_metric_bioavailability">Bioavailability</string>
+    <string name="pk_view_metric_bioavailability_sub">Systemic fraction</string>
+    <string name="pk_view_note_hl">Half-life detail: %1$s</string>
+    <string name="pk_view_note_tmax">Tmax detail: %1$s</string>
+    <string name="pk_view_note_bioavailability">Bioavailability detail: %1$s</string>
+    <string name="pk_view_chain_title">Parent → Active Metabolite Cascade</string>
+    <string name="pk_view_parent_fallback">Parent Drug</string>
+    <string name="pk_view_chain_parent_prodrug">Prodrug (requires metabolic bioactivation)</string>
+    <string name="pk_view_chain_parent_er">Extended-release parent (30% IR + 70% ER)</string>
+    <string name="pk_view_chain_parent_zero">Saturable-clearance parent (zero-order at high levels)</string>
+    <string name="pk_view_chain_parent_default">Parent active compound</string>
+    <string name="pk_view_met_pathway_fallback">Metabolic conversion</string>
+    <string name="pk_view_met_exposure_ratio">SS exposure ≈ %1$s× parent</string>
+    <string name="pk_view_met_hl_label">Half-life: %1$s</string>
+    <string name="pk_view_chart_title">Simulated Concentration-Time Profile</string>
+    <string name="pk_view_chart_single">Single Dose</string>
+    <string name="pk_view_chart_steady">Steady-State</string>
+    <string name="pk_view_chart_parent_prodrug">%1$s (Prodrug)</string>
+    <string name="pk_view_chart_parent_default">%1$s</string>
+    <string name="pk_view_chart_parent_short">Parent</string>
+    <string name="pk_view_chart_total_label">Total Active Moiety</string>
+    <string name="pk_view_chart_caption_zero_order">Single-dose Michaelis-Menten trajectory (quasi-linear high-level clearance with 1st-order tail)</string>
+    <string name="pk_view_chart_caption_er">Single-dose biphasic extended-release trajectory (30% IR + 70% sustained-release plateau)</string>
+    <string name="pk_view_chart_caption_single">Single-dose relative AUC trajectory over 5× terminal t½</string>
+    <string name="pk_view_chart_caption_steady">Repeated dosing every %1$s; red dashed line marks ~steady state (%2$s)</string>
+    <string name="pk_view_elim_title">Elimination &amp; Clinical Washout</string>
+    <string name="pk_view_elim_driven_by_met">Calculated from longest active moiety (t½ ≈ %1$s):</string>
+    <string name="pk_view_elim_stage_zero">Elimination Reference (Zero→1st-Order)</string>
+    <string name="pk_view_elim_stage_first">Elimination Stage (1st-Order)</string>
+    <string name="pk_view_elim_remaining_col">Remaining Active</string>
+    <string name="pk_view_elim_cleared">&lt; 3.2% (PK Cleared)</string>
+    <string name="pk_view_elim_full_clear">Estimated active-moiety clearance (~5× t½): %1$s</string>
+    <string name="pk_view_elim_washout_title">Clinical Washout / Biological Recovery</string>
+    <string name="pk_view_elim_washout_with_time">Clinical Washout / Biological Recovery: %1$s</string>
+    <string name="pk_view_hours_long_days">%1$s d (%2$s h)</string>
+    <string name="pk_view_hours_long_hours">%1$s h</string>
+    <string name="pk_view_affinity_very_high">Very High</string>
+    <string name="pk_view_affinity_high">High</string>
+    <string name="pk_view_affinity_moderate">Moderate</string>
+    <string name="pk_view_affinity_low">Low</string>
+    <string name="pk_view_affinity_weak">Weak</string>
+    <string name="pk_view_affinity_relative">%1$d%%</string>
+
+    <!-- PK Model Methodology Notice -->
+    <string name="pk_method_mixed_badge">Mixed: Legacy + Clinical Compartment</string>
+    <string name="pk_method_model_prefix">Model: %1$s</string>
+    <string name="pk_method_hide">Hide</string>
+    <string name="pk_method_details">Details</string>
+    <string name="pk_method_mixed_note">Methodology: Existing substances keep the Legacy Equivalent Model for historical continuity; newly added clinical drugs use the Clinical Compartment Model with explicit formation fraction and potency weights.</string>
+    <string name="pk_method_mixed_pair_format">1) %1$s: %2$s\n2) %3$s: %4$s</string>
+    <string name="pk_method_clinical_badge">Clinical Compartment Model (New Standard)</string>
+    <string name="pk_method_clinical_summary">Uses the compartment/ODE cascade solver with separated formation fraction (fm) and potency weight.</string>
+    <string name="pk_method_clinical_detail">• Scope: Standard model for all newly added clinical drugs.\n• Method: 1/2/3-compartment analytical/ODE cascade where active metabolites form from parent elimination via formation fraction (fm) and aggregate via independent potency weights (toxic metabolites excluded from active total).\n• Difference vs Legacy: Existing catalog entries retain the legacy equivalent-exposure convention to preserve historical curve continuity.</string>
+    <string name="pk_method_legacy_badge">Legacy Equivalent Model (Existing Catalog)</string>
+    <string name="pk_method_legacy_summary">Existing catalog substances keep the legacy equivalent-exposure convention for continuity with prior curves.</string>
+    <string name="pk_method_legacy_detail">• Scope: Preserved for existing catalog entries.\n• Method: Parent runs on the PK kernel (including zero-order saturation &amp; CYP DDI), while active metabolites convolve using legacy Tmax and single exposure-ratio weighting without double-scaling.\n• Difference vs New Drugs: Newly added clinical drugs exclusively use the Clinical Compartment Model with explicit formation fraction (fm) and potency weight.</string>
+    <string name="pk_method_fallback_badge">Duration-Derived Fallback (No PK Data)</string>
+    <string name="pk_method_fallback_summary">No measured human PK parameters available; curve is approximated from subjective duration ranges.</string>
+    <string name="pk_method_fallback_detail">• Scope: Legacy entries lacking measured human half-life/Tmax.\n• Method: Approximates Tmax and half-life from legacy subjective duration windows.\n• Difference vs New Drugs: Newly added clinical drugs require authoritative PK parameters and always use the Clinical Compartment Model.</string>
 </resources>

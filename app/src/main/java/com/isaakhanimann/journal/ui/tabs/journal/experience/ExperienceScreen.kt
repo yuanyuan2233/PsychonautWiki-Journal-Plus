@@ -424,8 +424,10 @@ private fun ExperienceInteractionsSection(
                 )
                 ddiFindings.forEach { finding ->
                     val effectLabel = when (finding.effectType) {
-                        CypInteractionEffectType.INHIBITION -> if (isZh) "${finding.enzyme} 抑制" else "${finding.enzyme} inhibition"
-                        CypInteractionEffectType.INDUCTION -> if (isZh) "${finding.enzyme} 诱导" else "${finding.enzyme} induction"
+                        CypInteractionEffectType.INHIBITION ->
+                            stringResource(R.string.cyp_effect_inhibition, finding.enzyme)
+                        CypInteractionEffectType.INDUCTION ->
+                            stringResource(R.string.cyp_effect_induction, finding.enzyme)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
@@ -870,21 +872,21 @@ private fun MyTimelineSection(
                                 selected = timelineMode == ExperienceTimelineMode.DUAL,
                                 onClick = { timelineMode = ExperienceTimelineMode.DUAL },
                                 label = {
-                                    Text(if (isZh) "主观+血药双视图" else "Dual View")
+                                    Text(stringResource(R.string.experience_timeline_mode_dual))
                                 }
                             )
                             FilterChip(
                                 selected = timelineMode == ExperienceTimelineMode.PK_ONLY,
                                 onClick = { timelineMode = ExperienceTimelineMode.PK_ONLY },
                                 label = {
-                                    Text(if (isZh) "仅跨日血药实况" else "Live PK Only")
+                                    Text(stringResource(R.string.experience_timeline_mode_pk_only))
                                 }
                             )
                             FilterChip(
                                 selected = timelineMode == ExperienceTimelineMode.SUBJECTIVE_ONLY,
                                 onClick = { timelineMode = ExperienceTimelineMode.SUBJECTIVE_ONLY },
                                 label = {
-                                    Text(if (isZh) "仅主观药效" else "Subjective Only")
+                                    Text(stringResource(R.string.experience_timeline_mode_subjective_only))
                                 }
                             )
                         }
