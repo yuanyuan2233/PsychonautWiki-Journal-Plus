@@ -207,4 +207,42 @@
     <!-- Routine discreet notification -->
     <string name="routine_discreet_title">日程提醒</string>
     <string name="routine_discreet_body">您有一项待确认的个人日程，请打开应用查看详情。</string>
+
+    <!-- DomainMessageCode base messages -->
+    <string name="domain_datapack_no_remote_manifest">未配置远端数据包清单，请改用本地导入。</string>
+    <string name="domain_datapack_pack_not_found">未找到指定的数据包。</string>
+    <string name="domain_datapack_local_file_missing">本地数据包文件不存在或无法读取。</string>
+    <string name="domain_datapack_invalid_path">数据包文件路径无效。</string>
+    <string name="domain_manifest_parse_failed">数据包清单解析失败。</string>
+    <string name="domain_manifest_unsupported_envelope">不支持的清单信封版本。</string>
+    <string name="domain_manifest_key_id_empty">清单签名密钥标识为空。</string>
+    <string name="domain_manifest_unknown_key">清单使用了未受信任的签名公钥。</string>
+    <string name="domain_manifest_invalid_signature_format">清单签名编码或长度不合法。</string>
+    <string name="domain_manifest_version_rollback">不允许回滚到更低版本的数据包。</string>
+    <string name="domain_manifest_schema_incompatible">数据包数据结构版本与当前应用不兼容。</string>
+    <string name="domain_manifest_app_version_out_of_range">当前应用版本不在该数据包支持范围内。</string>
+    <string name="domain_manifest_time_window_invalid">数据包清单已过期或尚未生效。</string>
+    <string name="domain_manifest_revoked">该数据包已被吊销，无法导入。</string>
+    <string name="domain_golden_file_missing">SQLite 数据包文件不存在。</string>
+    <string name="domain_golden_not_sqlite">所选文件不是有效的 SQLite 数据库。</string>
+    <string name="domain_golden_user_version_mismatch">SQLite 结构版本与清单声明不一致。</string>
+    <string name="domain_golden_integrity_check_failed">SQLite 数据库完整性校验未通过。</string>
+    <string name="domain_golden_row_count_below_threshold">SQLite 数据表记录数低于最低阈值。</string>
+    <string name="domain_golden_probe_missing">数据包缺少必选基准校准记录。</string>
+    <string name="domain_golden_probe_invalid_identifier">基准校准探针包含非法的表名或列名。</string>
+    <string name="domain_crypto_passphrase_empty">备份加密口令不能为空。</string>
+    <string name="domain_crypto_invalid_payload">加密备份文件格式无效或已损坏。</string>
+    <string name="domain_crypto_decrypt_failed">解密失败，请核对口令后重试。</string>
+    <string name="domain_vault_empty_image">所选处方图片为空。</string>
+    <string name="domain_vault_save_failed">处方照片加密保存失败。</string>
+    <string name="domain_vault_read_failed">处方加密照片读取失败。</string>
+    <string name="domain_coordinator_inbound_success">药品已入库。</string>
+    <string name="domain_coordinator_deduct_success">已完成库存扣减。</string>
+    <string name="domain_coordinator_late_take_success">已记录补服。</string>
+    <string name="domain_coordinator_batch_success">批量操作已完成。</string>
+    <string name="domain_coordinator_validation_failed">用药操作参数校验未通过。</string>
+    <string name="domain_memory_grace_period_expired">已超过准点宽限窗口。</string>
+    <string name="domain_memory_late_take_reference_hint">仅供非指令性参考：补服前请核对与下一次计划用药的时间间隔。</string>
+    <string name="domain_memory_replenishment_alert">余量偏低，建议提前规划补货。</string>
+    <string name="domain_memory_reminder_channel_title">用药记忆提醒</string>
 </resources>

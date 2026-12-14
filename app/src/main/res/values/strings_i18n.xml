@@ -207,4 +207,42 @@
     <!-- Routine discreet notification -->
     <string name="routine_discreet_title">Schedule Reminder</string>
     <string name="routine_discreet_body">You have a pending personal schedule check. Open the app to view details.</string>
+
+    <!-- DomainMessageCode base messages -->
+    <string name="domain_datapack_no_remote_manifest">Remote data pack manifest is not configured. Please import a local pack instead.</string>
+    <string name="domain_datapack_pack_not_found">Requested data pack was not found.</string>
+    <string name="domain_datapack_local_file_missing">Local data pack file does not exist or is unreadable.</string>
+    <string name="domain_datapack_invalid_path">Invalid data pack file path.</string>
+    <string name="domain_manifest_parse_failed">Failed to parse data pack manifest.</string>
+    <string name="domain_manifest_unsupported_envelope">Unsupported manifest envelope version.</string>
+    <string name="domain_manifest_key_id_empty">Manifest signing key ID is missing.</string>
+    <string name="domain_manifest_unknown_key">Manifest was signed with an unrecognized public key.</string>
+    <string name="domain_manifest_invalid_signature_format">Manifest signature encoding or length is invalid.</string>
+    <string name="domain_manifest_version_rollback">Data pack version downgrade is not allowed.</string>
+    <string name="domain_manifest_schema_incompatible">Data pack schema version is incompatible with this app.</string>
+    <string name="domain_manifest_app_version_out_of_range">Data pack is outside the supported app version range.</string>
+    <string name="domain_manifest_time_window_invalid">Data pack manifest is expired or not yet valid.</string>
+    <string name="domain_manifest_revoked">This data pack has been revoked and cannot be imported.</string>
+    <string name="domain_golden_file_missing">SQLite data pack file does not exist.</string>
+    <string name="domain_golden_not_sqlite">Selected file is not a valid SQLite database.</string>
+    <string name="domain_golden_user_version_mismatch">SQLite schema version does not match the manifest.</string>
+    <string name="domain_golden_integrity_check_failed">SQLite integrity check failed.</string>
+    <string name="domain_golden_row_count_below_threshold">SQLite table row count is below the required minimum.</string>
+    <string name="domain_golden_probe_missing">Required reference record is missing from the data pack.</string>
+    <string name="domain_golden_probe_invalid_identifier">Invalid table or column identifier in validation probe.</string>
+    <string name="domain_crypto_passphrase_empty">Backup passphrase cannot be empty.</string>
+    <string name="domain_crypto_invalid_payload">Encrypted backup format is invalid or corrupted.</string>
+    <string name="domain_crypto_decrypt_failed">Decryption failed. Please check your passphrase and retry.</string>
+    <string name="domain_vault_empty_image">Selected prescription image is empty.</string>
+    <string name="domain_vault_save_failed">Failed to save prescription photo securely.</string>
+    <string name="domain_vault_read_failed">Failed to read encrypted prescription photo.</string>
+    <string name="domain_coordinator_inbound_success">Medication added to inventory.</string>
+    <string name="domain_coordinator_deduct_success">Inventory deducted.</string>
+    <string name="domain_coordinator_late_take_success">Late dose recorded.</string>
+    <string name="domain_coordinator_batch_success">Batch action completed.</string>
+    <string name="domain_coordinator_validation_failed">Invalid medication action parameters.</string>
+    <string name="domain_memory_grace_period_expired">The on-time grace window has passed.</string>
+    <string name="domain_memory_late_take_reference_hint">For non-prescriptive reference only: review your schedule interval before taking a missed dose.</string>
+    <string name="domain_memory_replenishment_alert">Low inventory alert: consider planning a refill soon.</string>
+    <string name="domain_memory_reminder_channel_title">Medication Memory Reminders</string>
 </resources>
