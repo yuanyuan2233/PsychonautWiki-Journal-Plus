@@ -38,6 +38,7 @@ data class EnzymaticDdiFinding(
 object EnzymaticDdiModifier {
 
     val GRAPEFRUIT_COMMON_NAMES: List<String> = listOf("葡萄柚", "西柚", "Grapefruit juice")
+    private val POTENT_WORD_REGEX = Regex("\\bpotent\\b")
 
     private enum class Strength(
         val rank: Int,
@@ -657,10 +658,9 @@ object EnzymaticDdiModifier {
                 val strength = if (
                     lower.contains("强") ||
                     lower.contains("strong") ||
-                    lower.contains("potent") ||
+                    POTENT_WORD_REGEX.containsMatchIn(lower) ||
                     lower.contains("不可逆") ||
                     lower.contains("irreversible") ||
-                    lower.contains("mechanism-based") ||
                     lower.contains("自杀") ||
                     lower.contains("suicide")
                 ) {
@@ -686,7 +686,7 @@ object EnzymaticDdiModifier {
                 val strength = if (
                     lower.contains("强") ||
                     lower.contains("strong") ||
-                    lower.contains("potent")
+                    POTENT_WORD_REGEX.containsMatchIn(lower)
                 ) {
                     Strength.STRONG
                 } else {
@@ -721,13 +721,12 @@ object EnzymaticDdiModifier {
             lowerClause.contains("底物") ||
             lowerClause.contains("substrate") ||
             lowerClause.contains("代谢酶") ||
+            lowerClause.contains("metabolic enzyme") ||
             lowerClause.contains("主代谢") ||
             lowerClause.contains("消除") ||
             lowerClause.contains("自体") ||
             lowerClause.contains("自身") ||
             lowerClause.contains("metabolized by") ||
-            lowerClause.contains("clearance") ||
-            lowerClause.contains("auto-") ||
             lowerClause.contains("self-")
     }
 
