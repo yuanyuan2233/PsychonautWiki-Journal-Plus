@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Schedule
@@ -118,7 +119,7 @@ fun PkPanoramaMainChartCard(
     onScrubChange: (Long) -> Unit,
     onJumpToNow: () -> Unit,
     onJumpToLatestDose: () -> Unit,
-    onEnableUnconfirmedRoutineDoses: () -> Unit,
+    onToggleUnconfirmedRoutineDoses: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isDarkTheme = isSystemInDarkTheme()
@@ -832,33 +833,64 @@ fun PkPanoramaMainChartCard(
                 }
             }
 
-            // 仅在包含未来区间且存在未纳入的待确认日程时，给出轻量一键提示
-            if (!includeUnconfirmedRoutineDoses && hasPendingFutureRoutineDoses && safeVpEnd > nowEpochSecond) {
+            // 包含未来区间且存在待确认日程（或已手动开启）时，支持一键纳入 / 一键取消未来预测
+            if (safeVpEnd > nowEpochSecond && (hasPendingFutureRoutineDoses || includeUnconfirmedRoutineDoses)) {
+                val isIncluded = includeUnconfirmedRoutineDoses
                 Surface(
-                    onClick = onEnableUnconfirmedRoutineDoses,
+                    onClick = { onToggleUnconfirmedRoutineDoses(!isIncluded) },
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.60f),
+                    color = if (isIncluded) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.60f)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.pk_panorama_chart_pending_prompt),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint = if (isIncluded) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (isIncluded) R.string.pk_panorama_chart_pending_cancel
+                                    else R.string.pk_panorama_chart_pending_prompt
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isIncluded) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isIncluded) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }

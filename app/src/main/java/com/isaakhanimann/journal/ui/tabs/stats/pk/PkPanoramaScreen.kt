@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.Info
@@ -420,17 +421,19 @@ fun PkPanoramaScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             if (!uiState.includeCarryover) {
-                                StatusPill(
+                                DismissibleStatusPill(
                                     text = stringResource(R.string.pk_panorama_card_current_only_badge),
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    onDismiss = { onToggleCarryover(true) },
                                 )
                             }
                             if (uiState.includeUnconfirmedRoutineDoses) {
-                                StatusPill(
+                                DismissibleStatusPill(
                                     text = stringResource(R.string.pk_panorama_toggle_unconfirmed),
                                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    onDismiss = { onToggleUnconfirmed(false) },
                                 )
                             }
                         }
@@ -519,7 +522,7 @@ fun PkPanoramaScreen(
                     onScrubChange = onScrubChange,
                     onJumpToNow = onJumpToNow,
                     onJumpToLatestDose = onJumpToLatestDose,
-                    onEnableUnconfirmedRoutineDoses = { onToggleUnconfirmed(true) },
+                    onToggleUnconfirmedRoutineDoses = onToggleUnconfirmed,
                 )
             }
 
@@ -886,6 +889,38 @@ private fun PkSubstanceDetailCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DismissibleStatusPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+            )
+            Icon(
+                imageVector = Icons.Default.Close,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(13.dp)
+            )
         }
     }
 }

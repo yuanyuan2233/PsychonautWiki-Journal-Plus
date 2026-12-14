@@ -32,6 +32,7 @@
     <string name="pk_panorama_chart_empty_viewport">No active plasma levels in this range — drag left or right to browse</string>
     <string name="pk_panorama_chart_jump_latest_dose">Jump to latest dose (%1$s)</string>
     <string name="pk_panorama_chart_pending_prompt">Pending schedule found · Tap to include in forecast</string>
+    <string name="pk_panorama_chart_pending_cancel">Pending schedule included · Tap to cancel</string>
     <string name="pk_panorama_legend_primary_metabolite">Dashed = primary active metabolite</string>
     <string name="pk_panorama_legend_pending_dose">Hollow dot = pending schedule</string>
     <string name="pk_panorama_methodology_header">Model methodology &amp; disclaimer</string>

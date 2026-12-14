@@ -32,6 +32,7 @@
     <string name="pk_panorama_chart_empty_viewport">该时段暂无有效血药残留，可左右拖动查看其他时间</string>
     <string name="pk_panorama_chart_jump_latest_dose">跳到最近一次服药 (%1$s)</string>
     <string name="pk_panorama_chart_pending_prompt">有待确认日程 · 点此纳入未来预测</string>
+    <string name="pk_panorama_chart_pending_cancel">已纳入待确认日程预测 · 点此取消</string>
     <string name="pk_panorama_legend_primary_metabolite">虚线为主活性代谢物</string>
     <string name="pk_panorama_legend_pending_dose">空心点为待确认日程</string>
     <string name="pk_panorama_methodology_header">模型口径与免责声明</string>
