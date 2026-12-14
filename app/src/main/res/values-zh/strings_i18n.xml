@@ -245,4 +245,17 @@
     <string name="domain_memory_late_take_reference_hint">仅供非指令性参考：补服前请核对与下一次计划用药的时间间隔。</string>
     <string name="domain_memory_replenishment_alert">余量偏低，建议提前规划补货。</string>
     <string name="domain_memory_reminder_channel_title">用药记忆提醒</string>
+
+    <!-- Clinical interaction & safety guard templates -->
+    <string name="clinical_cyp_strong_inhibitor">%1$s强抑制 %2$s，可能影响%3$s代谢清除（非指令性参考）</string>
+    <string name="clinical_cyp_moderate_inhibitor">%1$s中度抑制 %2$s，可能影响%3$s代谢清除（非指令性参考）</string>
+    <string name="clinical_cyp_strong_inducer">%1$s强诱导 %2$s，可能影响%3$s代谢清除（非指令性参考）</string>
+    <string name="clinical_cyp_moderate_inducer">%1$s中度诱导 %2$s，可能影响%3$s代谢清除（非指令性参考）</string>
+    <string name="clinical_safety_invalid_time">%1$s给药时间数值异常，无法完成安全窗口核算（非指令性参考）</string>
+    <string name="clinical_safety_invalid_dose">%1$s剂量输入无效，请核对后再记录（非指令性参考）</string>
+    <string name="clinical_safety_unconvertible_unit">%1$s组分单位「%2$s」无法自动等价换算为 mg，未纳入毫克极量累计（非指令性参考）</string>
+    <string name="clinical_safety_min_interval">%1$s距相邻含相同成分用药仅 %2$s 小时，低于参考最短间隔 %3$s 小时（非指令性参考）</string>
+    <string name="clinical_safety_single_dose_exceeded">%1$s本次剂量 %2$s mg 高于常规单次参考上限 %3$s mg（非指令性参考）</string>
+    <string name="clinical_safety_duplicate_moiety">24 小时内多个不同制剂均含活性成分「%1$s」，请注意核对重复叠加剂量（非指令性参考）</string>
+    <string name="clinical_safety_daily_cumulative_exceeded">活性成分「%1$s」24 小时累计 %2$s mg，已超过常规日参考上限 %3$s mg（非指令性参考）</string>
 </resources>

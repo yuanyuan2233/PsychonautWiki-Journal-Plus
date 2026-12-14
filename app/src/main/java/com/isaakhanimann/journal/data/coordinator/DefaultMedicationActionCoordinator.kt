@@ -689,7 +689,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             handledAt = request.actionTime
                         )
                         if (updatedRows == 0) {
-                            throw OptimisticLockConflictException("记录状态已变更，请刷新后重试")
+                            throw OptimisticLockConflictException("Record state changed; please refresh and retry")
                         }
 
                         memoryTransitionDao.insert(

@@ -2,6 +2,7 @@ package com.isaakhanimann.journal.data.room.v2
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.prescription.PrescriptionPhotoVault
 import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
@@ -428,7 +429,7 @@ class JournalBackupCoordinator @Inject constructor(
             userProfileDao.insertIgnore(
                 UserProfile(
                     id = UserProfile.DEFAULT_ID,
-                    displayName = "本人",
+                    displayName = UnitAndProfileLocalization.DEFAULT_PROFILE_STORAGE_NAME,
                     isDefault = true
                 )
             )
@@ -461,7 +462,7 @@ class JournalBackupCoordinator @Inject constructor(
                         traceSyncState = parseEnumOrDefault(b.traceSyncState, TraceSyncState.NOT_NEEDED),
                         initialQty = b.initialQty.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         currentQty = b.currentQty.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-                        qtyUnit = b.qtyUnit.ifBlank { "片" },
+                        qtyUnit = b.qtyUnit.ifBlank { UnitAndProfileLocalization.localizeUnit("tablet", isZh = true) },
                         strengthPerUnit = b.strengthPerUnit?.takeIf { it.isFinite() && it > 0.0 },
                         strengthUnit = b.strengthUnit,
                         pharmacyId = b.pharmacyId,
@@ -647,7 +648,7 @@ class JournalBackupCoordinator @Inject constructor(
                         id = 0L,
                         uid = rx.uid,
                         profileId = resolveValidProfileId(rx.profileId, validProfileIds),
-                        title = rx.title.ifBlank { "门诊处方" },
+                        title = rx.title.ifBlank { "Prescription" },
                         hospitalName = rx.hospitalName,
                         prescriptionDateEpochDay = rx.prescriptionDateEpochDay,
                         isFavorite = rx.isFavorite,
@@ -682,7 +683,7 @@ class JournalBackupCoordinator @Inject constructor(
             userProfileDao.insertIgnore(
                 UserProfile(
                     id = UserProfile.DEFAULT_ID,
-                    displayName = "本人",
+                    displayName = UnitAndProfileLocalization.DEFAULT_PROFILE_STORAGE_NAME,
                     isDefault = true
                 )
             )

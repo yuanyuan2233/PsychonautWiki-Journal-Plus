@@ -322,10 +322,10 @@ class LegacyPharmaParityAndEdgeCaseTest {
         val metConc = pt12.metaboliteConcentrations["met:active_1"]!!
         assertEquals(pt12.parentConcentration + metConc * 1.5, pt12.totalActiveExposure, 1e-9)
 
-        // 校验全部模型口径均有完整中英文差异说明文案
+        // 校验全部模型口径均有完整资源绑定与英文兜底文案
         for (m in PkModelMethodology.entries) {
             val copy = PkModelMethodologyInfo.copyFor(m)
-            assertTrue(copy.badgeZh.isNotBlank() && copy.detailZh.isNotBlank())
+            assertTrue(copy.badgeRes != 0 && copy.summaryRes != 0 && copy.detailRes != 0)
             assertTrue(copy.badgeEn.isNotBlank() && copy.detailEn.isNotBlank())
         }
     }

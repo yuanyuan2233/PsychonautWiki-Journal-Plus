@@ -1,11 +1,15 @@
 package com.isaakhanimann.journal.data.pharma.engine
 
+import android.content.Context
+import androidx.annotation.StringRes
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.DrugInteractionRuleDto
 import com.isaakhanimann.journal.data.catalog.InteractionMechanismType
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.catalog.InteractionTargetType
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -40,10 +44,23 @@ data class InteractionEvaluationFinding(
     val summaryZh: String,
     val summaryEn: String = summaryZh,
     val detailZh: String? = null,
-    val detailEn: String? = detailZh
+    val detailEn: String? = detailZh,
+    @StringRes val summaryResId: Int? = null,
+    val summaryArgsZh: List<Any> = emptyList(),
+    val summaryArgsEn: List<Any> = emptyList()
 ) {
     fun localizedSummary(isZh: Boolean): String =
         if (isZh) summaryZh else summaryEn.takeIf { it.isNotBlank() } ?: summaryZh
+
+    fun resolveSummary(context: Context, isZh: Boolean): String {
+        val resId = summaryResId ?: return localizedSummary(isZh)
+        val args = if (isZh) summaryArgsZh else summaryArgsEn
+        return if (args.isEmpty()) {
+            context.getString(resId)
+        } else {
+            context.getString(resId, *args.toTypedArray())
+        }
+    }
 
     fun localizedDetail(isZh: Boolean): String? =
         if (isZh) detailZh else detailEn?.takeIf { it.isNotBlank() } ?: detailZh
@@ -83,10 +100,23 @@ data class SafetyGuardAlert(
     val messageZh: String,
     val actualValue: Double,
     val referenceLimit: Double,
-    val messageEn: String = messageZh
+    val messageEn: String = messageZh,
+    @StringRes val messageResId: Int? = null,
+    val messageArgsZh: List<Any> = emptyList(),
+    val messageArgsEn: List<Any> = emptyList()
 ) {
     fun localizedMessage(isZh: Boolean): String =
         if (isZh) messageZh else messageEn.takeIf { it.isNotBlank() } ?: messageZh
+
+    fun resolveMessage(context: Context, isZh: Boolean): String {
+        val resId = messageResId ?: return localizedMessage(isZh)
+        val args = if (isZh) messageArgsZh else messageArgsEn
+        return if (args.isEmpty()) {
+            context.getString(resId)
+        } else {
+            context.getString(resId, *args.toTypedArray())
+        }
+    }
 }
 
 data class ClinicalSafetyGuardReport(
@@ -121,9 +151,9 @@ object ClinicalInteractionAndSafetyEngine {
                 .toSet()
             parsed to null
         } catch (e: SerializationException) {
-            emptySet<String>() to "活性成分 ${moiety.moietyId} 的 pharmaClassCodesJson 解析失败：${e.message}"
+            emptySet<String>() to "Failed to parse pharmaClassCodesJson for active moiety ${moiety.moietyId}: ${e.message}"
         } catch (e: IllegalArgumentException) {
-            emptySet<String>() to "活性成分 ${moiety.moietyId} 的 pharmaClassCodesJson 非法：${e.message}"
+            emptySet<String>() to "Invalid pharmaClassCodesJson for active moiety ${moiety.moietyId}: ${e.message}"
         }
     }
 
@@ -132,9 +162,9 @@ object ClinicalInteractionAndSafetyEngine {
         return try {
             json.decodeFromString<Cyp450Profile>(moiety.cyp450ProfileJson) to null
         } catch (e: SerializationException) {
-            Cyp450Profile() to "活性成分 ${moiety.moietyId} 的 cyp450ProfileJson 解析失败：${e.message}"
+            Cyp450Profile() to "Failed to parse cyp450ProfileJson for active moiety ${moiety.moietyId}: ${e.message}"
         } catch (e: IllegalArgumentException) {
-            Cyp450Profile() to "活性成分 ${moiety.moietyId} 的 cyp450ProfileJson 非法：${e.message}"
+            Cyp450Profile() to "Invalid cyp450ProfileJson for active moiety ${moiety.moietyId}: ${e.message}"
         }
     }
 
@@ -270,7 +300,7 @@ object ClinicalInteractionAndSafetyEngine {
                     hlMult: Double,
                     metMult: Double,
                     prodrugBlocked: Boolean,
-                    descZh: String,
+                    @StringRes summaryResId: Int,
                     descEn: String
                 ) {
                     val normEnz = enzyme.trim().uppercase(Locale.ROOT)
@@ -293,8 +323,11 @@ object ClinicalInteractionAndSafetyEngine {
                             halfLifeMultiplier = hlMult,
                             activeMetaboliteMultiplier = metMult,
                             isProdrugBlocked = prodrugBlocked,
-                            summaryZh = "${perpetrator.canonicalNameZh}$descZh $normEnz，可能影响${victim.canonicalNameZh}代谢清除（非指令性参考）",
-                            summaryEn = "$perpEn $descEn $normEnz; may affect $victimEn clearance (non-prescriptive reference)"
+                            summaryZh = "${perpetrator.canonicalNameZh} ($normEnz) -> ${victim.canonicalNameZh}",
+                            summaryEn = "$perpEn $descEn $normEnz; may affect $victimEn clearance (non-prescriptive reference)",
+                            summaryResId = summaryResId,
+                            summaryArgsZh = listOf(perpetrator.canonicalNameZh, normEnz, victim.canonicalNameZh),
+                            summaryArgsEn = listOf(perpEn, normEnz, victimEn)
                         )
                     }
                 }
@@ -311,7 +344,7 @@ object ClinicalInteractionAndSafetyEngine {
                         hlMult = if (victimIsProdrug) 1.0 else 2.5,
                         metMult = if (victimIsProdrug) 0.3 else 0.7,
                         prodrugBlocked = victimIsProdrug,
-                        descZh = "强抑制",
+                        summaryResId = R.string.clinical_cyp_strong_inhibitor,
                         descEn = "strongly inhibits"
                     )
                 }
@@ -323,15 +356,33 @@ object ClinicalInteractionAndSafetyEngine {
                         hlMult = 1.6,
                         metMult = if (victimIsProdrug) 0.5 else 0.85,
                         prodrugBlocked = false,
-                        descZh = "中度抑制",
+                        summaryResId = R.string.clinical_cyp_moderate_inhibitor,
                         descEn = "moderately inhibits"
                     )
                 }
                 perpCyp.strongInducers.forEach {
-                    emitCyp(it, InteractionMechanismType.PK_CYP_INDUCTION, InteractionSeverityLevel.UNSAFE, 0.5, 1.3, false, "强诱导", "strongly induces")
+                    emitCyp(
+                        it,
+                        InteractionMechanismType.PK_CYP_INDUCTION,
+                        InteractionSeverityLevel.UNSAFE,
+                        0.5,
+                        1.3,
+                        false,
+                        R.string.clinical_cyp_strong_inducer,
+                        "strongly induces"
+                    )
                 }
                 perpCyp.moderateInducers.forEach {
-                    emitCyp(it, InteractionMechanismType.PK_CYP_INDUCTION, InteractionSeverityLevel.CAUTION, 0.65, 1.15, false, "中度诱导", "moderately induces")
+                    emitCyp(
+                        it,
+                        InteractionMechanismType.PK_CYP_INDUCTION,
+                        InteractionSeverityLevel.CAUTION,
+                        0.65,
+                        1.15,
+                        false,
+                        R.string.clinical_cyp_moderate_inducer,
+                        "moderately induces"
+                    )
                 }
             }
         }
@@ -421,13 +472,17 @@ object ClinicalInteractionAndSafetyEngine {
 
         val candNameEn = candForm.localizedGenericName(isZh = false)
         if (!candidate.timeHours.isFinite()) {
+            val msgEn = "$candNameEn has an invalid dosing timestamp; safety window calculation skipped (non-prescriptive reference)"
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
                 moietyId = resolvePrimaryMoietyId(candidate),
-                messageZh = "${candForm.genericNameZh}给药时间数值异常，无法完成安全窗口核算（非指令性参考）",
+                messageZh = msgEn,
                 actualValue = 0.0,
                 referenceLimit = 0.0,
-                messageEn = "$candNameEn has an invalid dosing timestamp; safety window calculation skipped (non-prescriptive reference)"
+                messageEn = msgEn,
+                messageResId = R.string.clinical_safety_invalid_time,
+                messageArgsZh = listOf(candForm.genericNameZh),
+                messageArgsEn = listOf(candNameEn)
             )
             return ClinicalSafetyGuardReport(
                 alerts = alerts,
@@ -438,23 +493,32 @@ object ClinicalInteractionAndSafetyEngine {
 
         val candidateExtraction = extractMoietyExposure(candidate)
         if (candidateExtraction.invalidReasons.isNotEmpty()) {
+            val msgEn = "$candNameEn has an invalid dose input (${candidateExtraction.invalidReasons.joinToString("; ")}); please verify before logging (non-prescriptive reference)"
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
                 moietyId = resolvePrimaryMoietyId(candidate),
-                messageZh = "${candForm.genericNameZh}剂量输入无效（${candidateExtraction.invalidReasons.joinToString("；")}），请核对后再记录（非指令性参考）",
+                messageZh = msgEn,
                 actualValue = Double.NaN,
                 referenceLimit = candForm.maxSingleDoseMg ?: 0.0,
-                messageEn = "$candNameEn has an invalid dose input; please verify before logging (non-prescriptive reference)"
+                messageEn = msgEn,
+                messageResId = R.string.clinical_safety_invalid_dose,
+                messageArgsZh = listOf(candForm.genericNameZh),
+                messageArgsEn = listOf(candNameEn)
             )
         }
         for (unconv in candidateExtraction.unconvertibleComponents) {
+            val unitText = unconv.rawUnit ?: "unknown"
+            val msgEn = "$candNameEn component unit '$unitText' cannot be auto-converted to mg and was excluded from mg ceiling totals (non-prescriptive reference)"
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.UNCONVERTIBLE_UNIT_WARNING,
                 moietyId = unconv.moietyId,
-                messageZh = "${candForm.genericNameZh}组分单位「${unconv.rawUnit ?: "未知"}」无法自动等价换算为 mg，未纳入毫克极量累计（非指令性参考）",
+                messageZh = msgEn,
                 actualValue = unconv.rawValue,
                 referenceLimit = 0.0,
-                messageEn = "$candNameEn component unit '${unconv.rawUnit ?: "unknown"}' cannot be auto-converted to mg and was excluded from mg ceiling totals (non-prescriptive reference)"
+                messageEn = msgEn,
+                messageResId = R.string.clinical_safety_unconvertible_unit,
+                messageArgsZh = listOf(candForm.genericNameZh, unitText),
+                messageArgsEn = listOf(candNameEn, unitText)
             )
         }
 
@@ -540,13 +604,19 @@ object ClinicalInteractionAndSafetyEngine {
         // 检查 1：最短给药间隔（精准归因到触发最小间隔的活性成分）
         candForm.minIntervalHours?.takeIf { it.isFinite() && it > 0.0 }?.let { minInterval ->
             if (minElapsedSameMoiety != null && minElapsedSameMoiety < minInterval) {
+                val actualStr = "%.1f".format(Locale.US, minElapsedSameMoiety)
+                val limitStr = "%.1f".format(Locale.US, minInterval)
+                val msgEn = "$candNameEn is only $actualStr h from an adjacent dose with the same active moiety, below the $limitStr h reference minimum interval (non-prescriptive reference)"
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.MIN_INTERVAL_VIOLATION,
                     moietyId = minElapsedMoietyId ?: resolvePrimaryMoietyId(candidate),
-                    messageZh = "${candForm.genericNameZh}距相邻含相同成分用药仅 ${"%.1f".format(Locale.US, minElapsedSameMoiety)} 小时，低于参考最短间隔 ${"%.1f".format(Locale.US, minInterval)} 小时（非指令性参考）",
+                    messageZh = msgEn,
                     actualValue = minElapsedSameMoiety,
                     referenceLimit = minInterval,
-                    messageEn = "$candNameEn is only ${"%.1f".format(Locale.US, minElapsedSameMoiety)} h from an adjacent dose with the same active moiety, below the ${"%.1f".format(Locale.US, minInterval)} h reference minimum interval (non-prescriptive reference)"
+                    messageEn = msgEn,
+                    messageResId = R.string.clinical_safety_min_interval,
+                    messageArgsZh = listOf(candForm.genericNameZh, actualStr, limitStr),
+                    messageArgsEn = listOf(candNameEn, actualStr, limitStr)
                 )
             }
         }
@@ -560,13 +630,19 @@ object ClinicalInteractionAndSafetyEngine {
                 candidateMoietyMg.values.takeIf { it.isNotEmpty() }?.sum()
             }
             if (singleMg != null && singleMg.isFinite() && singleMg > maxSingle + 1e-6) {
+                val actualStr = "%.1f".format(Locale.US, singleMg)
+                val limitStr = "%.1f".format(Locale.US, maxSingle)
+                val msgEn = "$candNameEn single dose ($actualStr mg) exceeds the $limitStr mg reference limit (non-prescriptive reference)"
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.SINGLE_DOSE_EXCEEDED,
                     moietyId = primaryMoietyId,
-                    messageZh = "${candForm.genericNameZh}本次剂量 ${"%.1f".format(Locale.US, singleMg)} mg 高于常规单次参考上限 ${"%.1f".format(Locale.US, maxSingle)} mg（非指令性参考）",
+                    messageZh = msgEn,
                     actualValue = singleMg,
                     referenceLimit = maxSingle,
-                    messageEn = "$candNameEn single dose (${"%.1f".format(Locale.US, singleMg)} mg) exceeds the ${"%.1f".format(Locale.US, maxSingle)} mg reference limit (non-prescriptive reference)"
+                    messageEn = msgEn,
+                    messageResId = R.string.clinical_safety_single_dose_exceeded,
+                    messageArgsZh = listOf(candForm.genericNameZh, actualStr, limitStr),
+                    messageArgsEn = listOf(candNameEn, actualStr, limitStr)
                 )
             }
         }
@@ -591,26 +667,36 @@ object ClinicalInteractionAndSafetyEngine {
             }
 
             if (otherFormulations.isNotEmpty()) {
+                val msgEn = "Multiple formulations taken within 24h share active moiety '$moietyNameEn'; check for duplicate dosing (non-prescriptive reference)"
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.DUPLICATE_ACTIVE_MOIETY,
                     moietyId = moietyId,
-                    messageZh = "24 小时内多个不同制剂均含活性成分「$moietyNameZh」，请注意核对重复叠加剂量（非指令性参考）",
+                    messageZh = msgEn,
                     actualValue = cumulative24h[moietyId] ?: 0.0,
                     referenceLimit = effectiveDailyLimit ?: 0.0,
-                    messageEn = "Multiple formulations taken within 24h share active moiety '$moietyNameEn'; check for duplicate dosing (non-prescriptive reference)"
+                    messageEn = msgEn,
+                    messageResId = R.string.clinical_safety_duplicate_moiety,
+                    messageArgsZh = listOf(moietyNameZh),
+                    messageArgsEn = listOf(moietyNameEn)
                 )
             }
 
             effectiveDailyLimit?.let { maxDaily ->
                 val total24h = cumulative24h[moietyId] ?: 0.0
                 if (total24h.isFinite() && total24h > maxDaily + 1e-6) {
+                    val actualStr = "%.1f".format(Locale.US, total24h)
+                    val limitStr = "%.1f".format(Locale.US, maxDaily)
+                    val msgEn = "24h cumulative '$moietyNameEn' ($actualStr mg) exceeds the $limitStr mg daily reference ceiling (non-prescriptive reference)"
                     alerts += SafetyGuardAlert(
                         flagType = SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED,
                         moietyId = moietyId,
-                        messageZh = "活性成分「$moietyNameZh」24 小时累计 ${"%.1f".format(Locale.US, total24h)} mg，已超过常规日参考上限 ${"%.1f".format(Locale.US, maxDaily)} mg（非指令性参考）",
+                        messageZh = msgEn,
                         actualValue = total24h,
                         referenceLimit = maxDaily,
-                        messageEn = "24h cumulative '$moietyNameEn' (${"%.1f".format(Locale.US, total24h)} mg) exceeds the ${"%.1f".format(Locale.US, maxDaily)} mg daily reference ceiling (non-prescriptive reference)"
+                        messageEn = msgEn,
+                        messageResId = R.string.clinical_safety_daily_cumulative_exceeded,
+                        messageArgsZh = listOf(moietyNameZh, actualStr, limitStr),
+                        messageArgsEn = listOf(moietyNameEn, actualStr, limitStr)
                     )
                 }
             }
@@ -647,7 +733,7 @@ object ClinicalInteractionAndSafetyEngine {
             val multiplier = record.doseMultiplier
             val multiplierValid = multiplier.isFinite() && multiplier >= 0.0
             if (!multiplierValid) {
-                invalidReasons += "给药份数非有效非负数（$multiplier）"
+                invalidReasons += "Dose multiplier must be a finite non-negative number ($multiplier)"
             }
             for (comp in components.sortedBy { it.sortOrder }) {
                 present += comp.moietyId
@@ -662,13 +748,13 @@ object ClinicalInteractionAndSafetyEngine {
                     is MgConversionResult.Valid -> {
                         val product = baseMg.mg * multiplier
                         if (!product.isFinite() || product < 0.0) {
-                            invalidReasons += "组分 ${comp.moietyId} 剂量计算溢出"
+                            invalidReasons += "Dose calculation overflow for component ${comp.moietyId}"
                         } else {
                             mgMap[comp.moietyId] = (mgMap[comp.moietyId] ?: 0.0) + max(0.0, product)
                         }
                     }
                     is MgConversionResult.InvalidNumeric -> {
-                        invalidReasons += "组分 ${comp.moietyId} 含量数值非法（${baseMg.rawValue}）"
+                        invalidReasons += "Invalid strength value (${baseMg.rawValue}) for component ${comp.moietyId}"
                     }
                     is MgConversionResult.UnconvertibleUnit -> {
                         unconvertible += UnconvertibleComponentInfo(
@@ -693,7 +779,7 @@ object ClinicalInteractionAndSafetyEngine {
 
         val fallback = record.fallbackDoseMg
         if (!fallback.isFinite() || fallback < 0.0) {
-            invalidReasons += "回退剂量数值非法（$fallback）"
+            invalidReasons += "Invalid fallback dose value ($fallback)"
         } else if (present.size == 1) {
             mgMap[present.first()] = fallback
         } else if (fallback > 0.0) {
@@ -726,11 +812,11 @@ object ClinicalInteractionAndSafetyEngine {
         if (!strengthValue.isFinite() || strengthValue < 0.0) {
             return MgConversionResult.InvalidNumeric(strengthValue)
         }
-        val normUnit = strengthUnit?.trim()?.lowercase(Locale.ROOT)
+        val normUnit = UnitAndProfileLocalization.normalizeUnitCode(strengthUnit.orEmpty())
         return when (normUnit) {
-            "mg", "毫克" -> MgConversionResult.Valid(strengthValue)
-            "g", "克" -> MgConversionResult.Valid(strengthValue * 1000.0)
-            "mcg", "ug", "µg", "μg", "微克" -> MgConversionResult.Valid(strengthValue / 1000.0)
+            "mg" -> MgConversionResult.Valid(strengthValue)
+            "g" -> MgConversionResult.Valid(strengthValue * 1000.0)
+            "mcg" -> MgConversionResult.Valid(strengthValue / 1000.0)
             else -> MgConversionResult.UnconvertibleUnit(strengthValue, strengthUnit)
         }
     }

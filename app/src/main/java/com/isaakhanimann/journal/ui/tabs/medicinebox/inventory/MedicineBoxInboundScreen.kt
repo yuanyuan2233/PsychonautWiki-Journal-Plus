@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.catalog.ProductOriginType
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 
@@ -383,7 +384,9 @@ fun MedicineBoxInboundScreen(
                     }
 
                     val quickQtyUnits = if (uiState.isCnRegion) {
-                        listOf("片", "粒", "袋", "支", "mL", "贴")
+                        listOf("tablet", "capsule", "sachet", "ampoule")
+                            .map { UnitAndProfileLocalization.localizeUnit(it, isZh = true) } +
+                            listOf("mL", UnitAndProfileLocalization.localizeUnit("patch", isZh = true))
                     } else {
                         listOf("tablets", "capsules", "mL", "patches", "vials")
                     }

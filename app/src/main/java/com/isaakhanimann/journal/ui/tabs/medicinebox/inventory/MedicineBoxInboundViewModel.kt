@@ -12,6 +12,8 @@ import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.datapack.RegionProfile
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.inventory.TraceCodeResolver
 import com.isaakhanimann.journal.data.ocr.DrugBoxCaptureSession
 import com.isaakhanimann.journal.data.ocr.DrugBoxFaceRole
@@ -75,7 +77,7 @@ data class MedicineBoxInboundUiState(
     val originType: ProductOriginType = ProductOriginType.UNKNOWN,
     val releaseMechanism: ReleaseMechanism? = null,
     val quantityInput: String = "",
-    val qtyUnitInput: String = "片",
+    val qtyUnitInput: String = UnitAndProfileLocalization.localizeUnit("tablet", isZh = true),
     val strengthPerUnitInput: String = "",
     val strengthUnitInput: String = "mg",
     val expiryEpochDay: Long? = null,
@@ -120,8 +122,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
             userPreferences.regionProfileFlow.collect { profile ->
                 val isCn = MedicineBoxGroupKeyResolver.isEffectiveCnRegion(profile)
                 _uiState.update { state ->
-                    val defaultUnit = if (state.qtyUnitInput == "片" || state.qtyUnitInput == "tablets") {
-                        if (isCn) "片" else "tablets"
+                    val defaultUnit = if (UnitAndProfileLocalization.normalizeUnitCode(state.qtyUnitInput) == "tablet") {
+                        if (isCn) UnitAndProfileLocalization.localizeUnit("tablet", isZh = true) else "tablets"
                     } else {
                         state.qtyUnitInput
                     }
@@ -853,7 +855,10 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         }
                     }
                     is CoordinatorActionResult.Rejected -> {
-                        val errRes = if (result.reason.contains("追溯码")) {
+                        val errRes = if (
+                            result.code == DomainMessageCode.COORDINATOR_DUPLICATE_TRACE_CODE ||
+                            result.reason.contains("trace code", ignoreCase = true)
+                        ) {
                             R.string.medicine_box_err_duplicate_trace
                         } else {
                             R.string.medicine_box_err_save_failed
@@ -974,14 +979,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
         return approvalOrNdcNumber ?: approvalOrNdcNormalized
     }
 
-    private fun guessOriginType(approvalText: String?): ProductOriginType {
-        val raw = approvalText?.trim() ?: return ProductOriginType.UNKNOWN
-        return when {
-            raw.contains("国药准字") -> ProductOriginType.DOMESTIC
-            raw.contains("进口") || raw.contains("注册证号") -> ProductOriginType.IMPORTED
-            else -> ProductOriginType.UNKNOWN
-        }
-    }
+    private fun guessOriginType(approvalText: String?): ProductOriginType =
+        DrugBoxTextParser.guessOriginType(approvalText)
 
     private companion object {
         const val L2_SEARCH_DEBOUNCE_MS = 250L

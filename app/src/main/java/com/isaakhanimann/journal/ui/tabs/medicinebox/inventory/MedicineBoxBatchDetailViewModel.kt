@@ -11,6 +11,7 @@ import com.isaakhanimann.journal.data.coordinator.AdjustBatchRequest
 import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
 import com.isaakhanimann.journal.data.coordinator.DiscardBatchRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
@@ -93,7 +94,7 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isWorking = false,
-                            actionErrorRes = mapBatchErrorRes(result.reason, R.string.medicine_box_err_adjust_failed)
+                            actionErrorRes = mapBatchErrorRes(result, R.string.medicine_box_err_adjust_failed)
                         )
                     }
                 }
@@ -127,7 +128,7 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             isWorking = false,
-                            actionErrorRes = mapBatchErrorRes(result.reason, R.string.medicine_box_err_discard_failed)
+                            actionErrorRes = mapBatchErrorRes(result, R.string.medicine_box_err_discard_failed)
                         )
                     }
                 }
@@ -140,10 +141,12 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
     }
 
     @StringRes
-    private fun mapBatchErrorRes(reason: String, fallbackRes: Int): Int {
+    private fun mapBatchErrorRes(result: CoordinatorActionResult.Rejected, fallbackRes: Int): Int {
         return when {
-            reason.contains("未找到") -> R.string.medicine_box_err_batch_not_found
-            reason.contains("不能小于 0") -> R.string.medicine_box_err_negative_qty
+            result.code == DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND ||
+                result.reason.contains("not found", ignoreCase = true) -> R.string.medicine_box_err_batch_not_found
+            result.code == DomainMessageCode.COORDINATOR_NEGATIVE_QTY ||
+                result.reason.contains("negative", ignoreCase = true) -> R.string.medicine_box_err_negative_qty
             else -> fallbackRes
         }
     }

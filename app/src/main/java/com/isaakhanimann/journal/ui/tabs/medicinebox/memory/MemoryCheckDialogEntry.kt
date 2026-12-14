@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -465,6 +466,7 @@ private fun ClinicalSafetyReferenceCard(
             }
 
             if (safety != null) {
+                val context = LocalContext.current
                 val isZh = SubstanceLocalizationHelper.isChinese()
                 for (summary in safety.moietySummaries) {
                     val moietyLabel = if (isSensitiveMasked) maskedToken else summary.localizedMoietyName(isZh)
@@ -502,14 +504,14 @@ private fun ClinicalSafetyReferenceCard(
                 if (!isSensitiveMasked) {
                     for (alert in safety.safetyReport.alerts) {
                         Text(
-                            text = "• ${alert.localizedMessage(isZh)}",
+                            text = "• ${alert.resolveMessage(context, isZh)}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
 
                     for (finding in safety.interactionReport.findings.take(3)) {
                         Text(
-                            text = "• ${finding.localizedSummary(isZh)}",
+                            text = "• ${finding.resolveSummary(context, isZh)}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

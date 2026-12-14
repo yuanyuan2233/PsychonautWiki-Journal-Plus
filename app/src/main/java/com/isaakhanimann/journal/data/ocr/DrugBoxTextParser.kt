@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.ocr
 
+import com.isaakhanimann.journal.data.catalog.ProductOriginType
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 import java.time.LocalDate
 import java.time.YearMonth
@@ -647,6 +648,15 @@ object DrugBoxTextParser {
         if (year == null || month == null) return null
         if (year !in 2000..2100 || month !in 1..12) return null
         return runCatching { YearMonth.of(year, month).atEndOfMonth() }.getOrNull()
+    }
+
+    fun guessOriginType(approvalText: String?): ProductOriginType {
+        val raw = approvalText?.trim() ?: return ProductOriginType.UNKNOWN
+        return when {
+            raw.contains("国药准字") -> ProductOriginType.DOMESTIC
+            raw.contains("进口") || raw.contains("注册证号") -> ProductOriginType.IMPORTED
+            else -> ProductOriginType.UNKNOWN
+        }
     }
 
     private fun normalizeFullWidth(input: String): String {

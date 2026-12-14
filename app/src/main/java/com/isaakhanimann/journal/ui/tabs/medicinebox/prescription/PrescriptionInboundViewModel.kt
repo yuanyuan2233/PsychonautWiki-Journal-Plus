@@ -17,6 +17,7 @@ import com.isaakhanimann.journal.data.coordinator.InboundBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionItemRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.ocr.DrugBoxTextBlock
 import com.isaakhanimann.journal.data.ocr.OfflineOcrEngine
@@ -94,7 +95,7 @@ data class PrescriptionDraftItemUi(
     val strengthPerUnitInput: String = "",
     val strengthUnitInput: String = "mg",
     val quantityInput: String = "",
-    val qtyUnitInput: String = "片",
+    val qtyUnitInput: String = UnitAndProfileLocalization.localizeUnit("tablet", isZh = true),
     val packSizePerBox: Double? = null,
     val packCount: Double? = null,
     val packConversionHint: PackConversionHint? = null,
@@ -220,7 +221,9 @@ class PrescriptionInboundViewModel @Inject constructor(
                         .orEmpty(),
                     strengthUnitInput = saved.strengthUnit ?: "mg",
                     quantityInput = MedicineBoxMassFormatter.formatQuantity(saved.totalQty),
-                    qtyUnitInput = saved.qtyUnit.ifBlank { if (_uiState.value.isCnRegion) "片" else "tablets" },
+                    qtyUnitInput = saved.qtyUnit.ifBlank {
+                        if (_uiState.value.isCnRegion) UnitAndProfileLocalization.localizeUnit("tablet", isZh = true) else "tablets"
+                    },
                     packSizePerBox = saved.packSizePerBox,
                     packCount = saved.packCount,
                     needsReview = false,
@@ -544,7 +547,8 @@ class PrescriptionInboundViewModel @Inject constructor(
         val matched = batches
             .sortedByDescending { it.updatedAt }
             .firstOrNull { batch ->
-                val isBaseUnit = batch.qtyUnit.isNotBlank() && batch.qtyUnit !in BOX_UNITS
+                val isBaseUnit = batch.qtyUnit.isNotBlank() &&
+                    UnitAndProfileLocalization.normalizeUnitCode(batch.qtyUnit) !in BOX_UNIT_CODES
                 val qty = batch.initialQty
                 val plausibleSingleBox = qty.isFinite() && qty in 4.0..120.0
                 val sameDrug = (!formulationId.isNullOrBlank() && batch.formulationId == formulationId) ||
@@ -598,7 +602,11 @@ class PrescriptionInboundViewModel @Inject constructor(
     fun toggleFavorite() = _uiState.update { it.copy(isFavorite = !it.isFavorite) }
 
     fun addManualItem() {
-        val defaultUnit = if (_uiState.value.isCnRegion) "片" else "tablets"
+        val defaultUnit = if (_uiState.value.isCnRegion) {
+            UnitAndProfileLocalization.localizeUnit("tablet", isZh = true)
+        } else {
+            "tablets"
+        }
         _uiState.update { state ->
             state.copy(
                 items = state.items + PrescriptionDraftItemUi(
@@ -872,7 +880,10 @@ class PrescriptionInboundViewModel @Inject constructor(
                         if (savedPhotoFiles.isNotEmpty()) {
                             photoVault.deletePhotoFiles(savedPhotoFiles)
                         }
-                        val errRes = if (result.reason.contains("追溯码")) {
+                        val errRes = if (
+                            result.code == DomainMessageCode.COORDINATOR_DUPLICATE_TRACE_CODE ||
+                            result.reason.contains("trace code", ignoreCase = true)
+                        ) {
                             R.string.medicine_box_err_duplicate_trace
                         } else {
                             R.string.prescription_err_batch_save_failed
@@ -917,7 +928,9 @@ class PrescriptionInboundViewModel @Inject constructor(
         } else {
             1.0
         }
-        val unit = item.qtyUnitInput.trim().ifEmpty { "片" }
+        val unit = item.qtyUnitInput.trim().ifEmpty {
+            if (_uiState.value.isCnRegion) UnitAndProfileLocalization.localizeUnit("tablet", isZh = true) else "tablets"
+        }
         return hints.mapIndexed { idx, hint ->
             ScheduleTimeSlot(
                 id = "rx_slot_${idx}_${hint.hour}_${hint.minute}",
@@ -945,6 +958,6 @@ class PrescriptionInboundViewModel @Inject constructor(
     }
 
     private companion object {
-        val BOX_UNITS = setOf("盒", "瓶", "板", "box", "boxes", "bottle", "bottles", "pack", "packs")
+        val BOX_UNIT_CODES = setOf("box", "bottle", "blister", "pack")
     }
 }
