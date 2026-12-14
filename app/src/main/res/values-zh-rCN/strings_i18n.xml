@@ -166,4 +166,45 @@
     <string name="pk_method_fallback_badge">时程反推兜底（缺实测参数）</string>
     <string name="pk_method_fallback_summary">该存量物质缺少权威人体半衰期与达峰实测，曲线由旧版药效时长反推仅供粗略参考。</string>
     <string name="pk_method_fallback_detail">· 适用范围：仅用于未收录权威半衰期与达峰时间的旧药典物质。\n· 计算口径：按旧版起效/爬坡/总时长估算近似达峰时间与半衰期并交由一室模型推演。\n· 与新药标准的区别：后续新增药物均要求具备权威临床血药参数并采用「临床房室模型」，不再依赖主观五段式时长反推。</string>
+
+    <!-- DataPack display names & errors -->
+    <string name="datapack_name_core_pharma">核心临床药理库 (%1$s)</string>
+    <string name="datapack_name_pharma_overlay">药理增量补丁 (%1$s)</string>
+    <string name="datapack_name_pharma_extension">临床药理扩展包 (%1$s)</string>
+    <string name="datapack_name_region_pharmacy">城市药房包 (%1$s)</string>
+    <string name="datapack_name_ocr_model">离线文字识别模型 (%1$s)</string>
+    <string name="datapack_err_import_failed">本地导入失败，请核对数据包格式与签名</string>
+    <string name="datapack_err_remove_failed">移除数据包失败</string>
+    <string name="datapack_err_signature_invalid">数据包签名校验未通过，已拒绝导入</string>
+    <string name="datapack_err_unsigned_rejected">拒绝导入未签名数据包：请提供包含有效签名清单的数据包</string>
+    <string name="datapack_err_integrity_failed">数据包完整性或校验和未通过</string>
+    <string name="datapack_err_file_empty">所选数据包文件为空或无法读取</string>
+    <string name="datapack_err_format_unsupported">无法识别该数据包格式或结构不受支持</string>
+
+    <!-- Medicine Box & Batch errors -->
+    <string name="medicine_box_err_ocr_failed">药盒文字识别失败，请重试或手动输入</string>
+    <string name="medicine_box_err_barcode_failed">条码解析失败，请核对或手动输入</string>
+    <string name="medicine_box_err_save_failed">入库保存失败，请检查输入后重试</string>
+    <string name="medicine_box_err_duplicate_trace">该 20 位药品追溯码已在药箱活跃库存中，请勿重复扫码入库</string>
+    <string name="medicine_box_err_adjust_failed">盘点校准失败，请稍后重试</string>
+    <string name="medicine_box_err_discard_failed">报废操作失败，请稍后重试</string>
+    <string name="medicine_box_err_batch_not_found">未找到指定药盒批次</string>
+    <string name="medicine_box_err_negative_qty">校准后的余量不能小于 0</string>
+
+    <!-- Prescription inbound errors & hints -->
+    <string name="prescription_err_recognize_failed">处方识别失败，请重试或手动添加</string>
+    <string name="prescription_err_select_one">请至少勾选 1 种要入库的药品</string>
+    <string name="prescription_err_invalid_date">开方日期格式需为 YYYY-MM-DD</string>
+    <string name="prescription_err_item_incomplete">「%1$s」信息不完整，请核对药名与数量</string>
+    <string name="prescription_err_batch_save_failed">批量入库失败，请核对后重试</string>
+    <string name="prescription_pack_hint_exact">%1$s%2$s/盒 × %3$s盒</string>
+    <string name="prescription_pack_hint_inferred">%1$s盒 × %2$s%3$s/盒（按常规或历史包装推算，请核对）</string>
+    <string name="prescription_default_title">门诊处方</string>
+    <string name="prescription_default_title_multi">%1$s 等 %2$d 种</string>
+    <string name="prescription_note_hospital_prefix">处方：%1$s</string>
+    <string name="prescription_note_sig_prefix">用法：%1$s</string>
+
+    <!-- Routine discreet notification -->
+    <string name="routine_discreet_title">日程提醒</string>
+    <string name="routine_discreet_body">您有一项待确认的个人日程，请打开应用查看详情。</string>
 </resources>

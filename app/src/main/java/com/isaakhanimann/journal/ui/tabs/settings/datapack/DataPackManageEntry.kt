@@ -51,6 +51,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.isaakhanimann.journal.BuildConfig
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.datapack.DataPackType
 import com.isaakhanimann.journal.data.datapack.InstalledDataPackState
 import com.isaakhanimann.journal.data.datapack.RegionProfile
 import java.util.Locale
@@ -350,8 +351,15 @@ private fun InstalledPackRowCard(
                 tint = MaterialTheme.colorScheme.primary
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val localizedPackName = when (pack.packType) {
+                    DataPackType.CORE_PHARMA -> stringResource(R.string.datapack_name_core_pharma, pack.packId)
+                    DataPackType.PHARMA_OVERLAY -> stringResource(R.string.datapack_name_pharma_overlay, pack.packId)
+                    DataPackType.PHARMA_EXTENSION -> stringResource(R.string.datapack_name_pharma_extension, pack.packId)
+                    DataPackType.REGION_PHARMACY -> stringResource(R.string.datapack_name_region_pharmacy, pack.cityCode ?: pack.packId)
+                    DataPackType.OCR_MODEL -> stringResource(R.string.datapack_name_ocr_model, pack.packId)
+                }
                 Text(
-                    text = pack.displayName,
+                    text = localizedPackName,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 val sizeText = if (pack.localSizeBytes >= 1024 * 1024) {

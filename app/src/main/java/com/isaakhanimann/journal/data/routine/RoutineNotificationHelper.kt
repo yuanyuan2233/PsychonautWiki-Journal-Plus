@@ -97,13 +97,8 @@ class RoutineNotificationHelper @Inject constructor(
             Log.w(TAG, "Failed to read discreet mode pref; failing closed to discreet notification", e)
             true
         }
-        val isZh = localizedContext.resources.configuration.locales[0]?.language?.startsWith("zh", ignoreCase = true) == true
-        val discreetTitle = if (isZh) "日程提醒" else "Schedule Reminder"
-        val discreetBody = if (isZh) {
-            "您有一项待确认的个人日程，请打开应用查看详情。"
-        } else {
-            "You have a pending personal schedule check. Open the app to view details."
-        }
+        val discreetTitle = localizedContext.getString(R.string.routine_discreet_title)
+        val discreetBody = localizedContext.getString(R.string.routine_discreet_body)
         val contentTitle: String
         val fullBody: String
         if (isDiscreet) {

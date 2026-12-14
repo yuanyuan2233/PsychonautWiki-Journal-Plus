@@ -1,7 +1,9 @@
 package com.isaakhanimann.journal.ui.tabs.medicinebox.inventory
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
@@ -35,7 +37,7 @@ data class MedicineBoxBatchDetailUiState(
     val snapshot: BatchOcrSnapshot? = null,
     val transactions: List<InventoryTransaction> = emptyList(),
     val isWorking: Boolean = false,
-    val actionError: String? = null
+    @StringRes val actionErrorRes: Int? = null
 )
 
 @HiltViewModel
@@ -67,7 +69,7 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
         val batch = _uiState.value.batch ?: return
         val parsed = InventoryFormValidators.validateBatchAdjustment(newQtyText) ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isWorking = true, actionError = null) }
+            _uiState.update { it.copy(isWorking = true, actionErrorRes = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     coordinator.adjustBatchQuantity(
@@ -78,8 +80,8 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                             reason = reason?.trim()?.takeIf { it.isNotEmpty() }
                         )
                     )
-                }.getOrElse { err ->
-                    CoordinatorActionResult.Rejected(err.localizedMessage ?: "Adjust failed")
+                }.getOrElse {
+                    CoordinatorActionResult.Rejected("ADJUST_FAILED")
                 }
             }
             when (result) {
@@ -88,7 +90,12 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                     onSuccess()
                 }
                 is CoordinatorActionResult.Rejected -> {
-                    _uiState.update { it.copy(isWorking = false, actionError = result.reason) }
+                    _uiState.update {
+                        it.copy(
+                            isWorking = false,
+                            actionErrorRes = mapBatchErrorRes(result.reason, R.string.medicine_box_err_adjust_failed)
+                        )
+                    }
                 }
             }
         }
@@ -97,7 +104,7 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
     fun discardExpiredBatch(reason: String?, onSuccess: () -> Unit) {
         val batch = _uiState.value.batch ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isWorking = true, actionError = null) }
+            _uiState.update { it.copy(isWorking = true, actionErrorRes = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     coordinator.discardExpiredBatch(
@@ -107,8 +114,8 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                             reason = reason?.trim()?.takeIf { it.isNotEmpty() }
                         )
                     )
-                }.getOrElse { err ->
-                    CoordinatorActionResult.Rejected(err.localizedMessage ?: "Discard failed")
+                }.getOrElse {
+                    CoordinatorActionResult.Rejected("DISCARD_FAILED")
                 }
             }
             when (result) {
@@ -117,14 +124,28 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                     onSuccess()
                 }
                 is CoordinatorActionResult.Rejected -> {
-                    _uiState.update { it.copy(isWorking = false, actionError = result.reason) }
+                    _uiState.update {
+                        it.copy(
+                            isWorking = false,
+                            actionErrorRes = mapBatchErrorRes(result.reason, R.string.medicine_box_err_discard_failed)
+                        )
+                    }
                 }
             }
         }
     }
 
     fun clearActionError() {
-        _uiState.update { it.copy(actionError = null) }
+        _uiState.update { it.copy(actionErrorRes = null) }
+    }
+
+    @StringRes
+    private fun mapBatchErrorRes(reason: String, fallbackRes: Int): Int {
+        return when {
+            reason.contains("未找到") -> R.string.medicine_box_err_batch_not_found
+            reason.contains("不能小于 0") -> R.string.medicine_box_err_negative_qty
+            else -> fallbackRes
+        }
     }
 
     private fun refreshBatchInternal(batchId: Long) {

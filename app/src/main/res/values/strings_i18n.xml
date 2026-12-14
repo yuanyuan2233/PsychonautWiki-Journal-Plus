@@ -166,4 +166,45 @@
     <string name="pk_method_fallback_badge">Duration-Derived Fallback (No PK Data)</string>
     <string name="pk_method_fallback_summary">No measured human PK parameters available; curve is approximated from subjective duration ranges.</string>
     <string name="pk_method_fallback_detail">• Scope: Legacy entries lacking measured human half-life/Tmax.\n• Method: Approximates Tmax and half-life from legacy subjective duration windows.\n• Difference vs New Drugs: Newly added clinical drugs require authoritative PK parameters and always use the Clinical Compartment Model.</string>
+
+    <!-- DataPack display names & errors -->
+    <string name="datapack_name_core_pharma">Core Clinical Pharma (%1$s)</string>
+    <string name="datapack_name_pharma_overlay">Pharma Overlay (%1$s)</string>
+    <string name="datapack_name_pharma_extension">Pharma Extension (%1$s)</string>
+    <string name="datapack_name_region_pharmacy">Regional Pharmacy Pack (%1$s)</string>
+    <string name="datapack_name_ocr_model">Offline OCR Model (%1$s)</string>
+    <string name="datapack_err_import_failed">Local import failed. Please verify the pack format and signature.</string>
+    <string name="datapack_err_remove_failed">Failed to remove data pack.</string>
+    <string name="datapack_err_signature_invalid">Data pack signature verification failed. Import rejected.</string>
+    <string name="datapack_err_unsigned_rejected">Unsigned data pack rejected. Please provide a signed archive with a valid manifest.</string>
+    <string name="datapack_err_integrity_failed">Data pack integrity or checksum verification failed.</string>
+    <string name="datapack_err_file_empty">The selected data pack file is empty or unreadable.</string>
+    <string name="datapack_err_format_unsupported">Unsupported or unrecognized data pack format.</string>
+
+    <!-- Medicine Box & Batch errors -->
+    <string name="medicine_box_err_ocr_failed">Medication box text recognition failed. Please retry or enter manually.</string>
+    <string name="medicine_box_err_barcode_failed">Barcode parsing failed. Please verify or enter manually.</string>
+    <string name="medicine_box_err_save_failed">Failed to save inventory item. Please check your input and retry.</string>
+    <string name="medicine_box_err_duplicate_trace">This 20-digit trace code already exists in active inventory.</string>
+    <string name="medicine_box_err_adjust_failed">Failed to adjust batch quantity. Please try again.</string>
+    <string name="medicine_box_err_discard_failed">Failed to discard batch. Please try again.</string>
+    <string name="medicine_box_err_batch_not_found">Selected medication batch was not found.</string>
+    <string name="medicine_box_err_negative_qty">Adjusted remaining quantity cannot be negative.</string>
+
+    <!-- Prescription inbound errors & hints -->
+    <string name="prescription_err_recognize_failed">Prescription recognition failed. Please retry or add items manually.</string>
+    <string name="prescription_err_select_one">Select at least one medication to add.</string>
+    <string name="prescription_err_invalid_date">Prescription date must be in YYYY-MM-DD format.</string>
+    <string name="prescription_err_item_incomplete">Information for \"%1$s\" is incomplete. Please verify name and quantity.</string>
+    <string name="prescription_err_batch_save_failed">Batch import failed. Please verify and retry.</string>
+    <string name="prescription_pack_hint_exact">%1$s %2$s/box × %3$s boxes</string>
+    <string name="prescription_pack_hint_inferred">%1$s boxes × %2$s %3$s/box (estimated from standard/history, please verify)</string>
+    <string name="prescription_default_title">Prescription</string>
+    <string name="prescription_default_title_multi">%1$s + %2$d items</string>
+    <string name="prescription_note_hospital_prefix">Rx: %1$s</string>
+    <string name="prescription_note_sig_prefix">Directions: %1$s</string>
+
+    <!-- Routine discreet notification -->
+    <string name="routine_discreet_title">Schedule Reminder</string>
+    <string name="routine_discreet_body">You have a pending personal schedule check. Open the app to view details.</string>
 </resources>

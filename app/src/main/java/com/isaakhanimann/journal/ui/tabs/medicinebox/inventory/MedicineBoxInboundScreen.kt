@@ -689,9 +689,9 @@ fun MedicineBoxInboundScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    uiState.submitErrorMessage?.let { reason ->
+                    uiState.submitErrorRes?.let { errorRes ->
                         Text(
-                            text = reason,
+                            text = stringResource(errorRes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )

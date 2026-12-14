@@ -1,7 +1,9 @@
 package com.isaakhanimann.journal.ui.tabs.medicinebox.inventory
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
@@ -84,7 +86,7 @@ data class MedicineBoxInboundUiState(
     val noteInput: String = "",
     val isMoreSectionExpanded: Boolean = false,
     val validationError: InboundValidationError? = null,
-    val submitErrorMessage: String? = null,
+    @StringRes val submitErrorRes: Int? = null,
     val isSubmitting: Boolean = false,
     val submittedSuccessfully: Boolean = false
 )
@@ -160,7 +162,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 resolvedCodeType = nextCodeType,
                 isRecognizingOcr = if (mode == InboundEntryMode.OCR) state.isRecognizingOcr else false,
                 validationError = null,
-                submitErrorMessage = null
+                submitErrorRes = null
             )
         }
     }
@@ -177,7 +179,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                     activeFaceRole = faceRole,
                     isRecognizingOcr = true,
                     ocrBannerStatus = OcrBannerStatus.NONE,
-                    submitErrorMessage = null
+                    submitErrorRes = null
                 )
             }
             try {
@@ -330,7 +332,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         ocrBannerStatus = OcrBannerStatus.NO_TEXT_FOUND,
-                        submitErrorMessage = "药盒文字识别失败，请重试或手动输入"
+                        submitErrorRes = R.string.medicine_box_err_ocr_failed
                     )
                 }
             } finally {
@@ -367,7 +369,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                 manufacturerInput = "",
                 brandNameInput = "",
                 validationError = null,
-                submitErrorMessage = null
+                submitErrorRes = null
             )
         }
     }
@@ -440,7 +442,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
             it.copy(
                 rawCodeInput = trimmed,
                 isBarcodeScannerPaused = true,
-                submitErrorMessage = null
+                submitErrorRes = null
             )
         }
         resolveBarcode(trimmed)
@@ -481,7 +483,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                     manufacturerInput = "",
                     brandNameInput = "",
                     validationError = null,
-                    submitErrorMessage = null
+                    submitErrorRes = null
                 )
             }
             try {
@@ -544,7 +546,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
             } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
-                        submitErrorMessage = "条码解析失败，请核对或手动输入"
+                        submitErrorRes = R.string.medicine_box_err_barcode_failed
                     )
                 }
             }
@@ -805,7 +807,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
         }
 
         _uiState.update {
-            it.copy(isSubmitting = true, validationError = null, submitErrorMessage = null)
+            it.copy(isSubmitting = true, validationError = null, submitErrorRes = null)
         }
         viewModelScope.launch {
             try {
@@ -838,8 +840,8 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         coordinator.inboundBatch(finalRequest)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (err: Exception) {
-                        CoordinatorActionResult.Rejected(err.localizedMessage ?: "入库保存失败")
+                    } catch (_: Exception) {
+                        CoordinatorActionResult.Rejected("SAVE_FAILED")
                     }
                 }
                 when (result) {
@@ -849,8 +851,13 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         }
                     }
                     is CoordinatorActionResult.Rejected -> {
+                        val errRes = if (result.reason.contains("追溯码")) {
+                            R.string.medicine_box_err_duplicate_trace
+                        } else {
+                            R.string.medicine_box_err_save_failed
+                        }
                         _uiState.update {
-                            it.copy(submitErrorMessage = result.reason)
+                            it.copy(submitErrorRes = errRes)
                         }
                     }
                 }

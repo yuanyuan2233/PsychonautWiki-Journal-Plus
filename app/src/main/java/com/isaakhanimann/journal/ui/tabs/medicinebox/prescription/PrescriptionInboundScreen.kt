@@ -172,9 +172,17 @@ fun PrescriptionInboundScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (!uiState.errorMessage.isNullOrBlank()) {
+                    uiState.error?.let { uiError ->
+                        val resolvedErrorText = when {
+                            uiError.useUnnamedArgFallback ->
+                                stringResource(uiError.messageRes, stringResource(R.string.prescription_unnamed_drug))
+                            uiError.arg != null ->
+                                stringResource(uiError.messageRes, uiError.arg)
+                            else ->
+                                stringResource(uiError.messageRes)
+                        }
                         Text(
-                            text = uiState.errorMessage!!,
+                            text = resolvedErrorText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -864,6 +872,13 @@ private fun PrescriptionDraftItemCard(
                 }
             }
 
+            val resolvedPackHint = when (val hint = item.packConversionHint) {
+                is PackConversionHint.Exact ->
+                    stringResource(R.string.prescription_pack_hint_exact, hint.perBox, hint.unit, hint.boxes)
+                is PackConversionHint.Inferred ->
+                    stringResource(R.string.prescription_pack_hint_inferred, hint.boxes, hint.perBox, hint.unit)
+                null -> null
+            }
             if (item.needsReview) {
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -871,16 +886,16 @@ private fun PrescriptionDraftItemCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = item.packConvertedHint
+                        text = resolvedPackHint
                             ?: stringResource(R.string.prescription_needs_review_badge),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
-            } else if (!item.packConvertedHint.isNullOrBlank()) {
+            } else if (!resolvedPackHint.isNullOrBlank()) {
                 Text(
-                    text = item.packConvertedHint,
+                    text = resolvedPackHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

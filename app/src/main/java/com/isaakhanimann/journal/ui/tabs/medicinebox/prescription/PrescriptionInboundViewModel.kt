@@ -1,7 +1,12 @@
 package com.isaakhanimann.journal.ui.tabs.medicinebox.prescription
 
+import android.content.Context
+import android.content.res.Configuration
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.R
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
@@ -63,6 +68,17 @@ data class CapturedPrescriptionPage(
     val blocks: List<DrugBoxTextBlock> = emptyList()
 )
 
+sealed interface PackConversionHint {
+    data class Exact(val perBox: String, val unit: String, val boxes: String) : PackConversionHint
+    data class Inferred(val boxes: String, val perBox: String, val unit: String) : PackConversionHint
+}
+
+data class PrescriptionUiError(
+    @StringRes val messageRes: Int,
+    val arg: String? = null,
+    val useUnnamedArgFallback: Boolean = false
+)
+
 data class PrescriptionDraftItemUi(
     val localId: String = UUID.randomUUID().toString(),
     val isSelected: Boolean = true,
@@ -79,7 +95,7 @@ data class PrescriptionDraftItemUi(
     val qtyUnitInput: String = "片",
     val packSizePerBox: Double? = null,
     val packCount: Double? = null,
-    val packConvertedHint: String? = null,
+    val packConversionHint: PackConversionHint? = null,
     val needsReview: Boolean = false,
     val sigTextInput: String = "",
     val dailyQtyInput: String = "",
@@ -119,7 +135,7 @@ data class PrescriptionInboundUiState(
     val duplicateWarningLabel: String? = null,
     val hasAttemptedRecognize: Boolean = false,
     val items: List<PrescriptionDraftItemUi> = emptyList(),
-    val errorMessage: String? = null,
+    val error: PrescriptionUiError? = null,
     val isSubmitting: Boolean = false,
     val submittedSuccessfully: Boolean = false,
     val submittedSummary: String? = null
@@ -130,6 +146,7 @@ data class PrescriptionInboundUiState(
 
 @HiltViewModel
 class PrescriptionInboundViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val offlineOcrEngine: OfflineOcrEngine,
     private val catalogReader: ClinicalDrugCatalogReader,
     private val inventoryDao: InventoryDao,
@@ -226,7 +243,7 @@ class PrescriptionInboundViewModel @Inject constructor(
                     noteInput = record.note.orEmpty(),
                     isFavorite = record.isFavorite,
                     items = draftItems,
-                    errorMessage = null
+                    error = null
                 )
             }
         }
@@ -236,13 +253,13 @@ class PrescriptionInboundViewModel @Inject constructor(
         if (frame.imageBytes.isEmpty()) return
         val newPage = CapturedPrescriptionPage(frame = frame)
         val updatedPages = _uiState.value.pages + newPage
-        _uiState.update { it.copy(pages = updatedPages, errorMessage = null) }
+        _uiState.update { it.copy(pages = updatedPages, error = null) }
         recognizePages(updatedPages)
     }
 
     fun removePage(pageId: String) {
         val remaining = _uiState.value.pages.filterNot { it.pageId == pageId }
-        _uiState.update { it.copy(pages = remaining, errorMessage = null) }
+        _uiState.update { it.copy(pages = remaining, error = null) }
         if (remaining.isEmpty()) {
             recognizeJob?.cancel()
             _uiState.update {
@@ -275,7 +292,7 @@ class PrescriptionInboundViewModel @Inject constructor(
             _uiState.update {
                 it.copy(
                     isRecognizing = true,
-                    errorMessage = null
+                    error = null
                 )
             }
             try {
@@ -294,12 +311,12 @@ class PrescriptionInboundViewModel @Inject constructor(
                 parseAndEnrichPages(processedPages)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
                         isRecognizing = false,
                         hasAttemptedRecognize = true,
-                        errorMessage = "处方识别失败：${e.localizedMessage ?: "请重试或手动添加"}"
+                        error = PrescriptionUiError(R.string.prescription_err_recognize_failed)
                     )
                 }
             } finally {
@@ -414,11 +431,15 @@ class PrescriptionInboundViewModel @Inject constructor(
         var packSize = parsed.packSizePerBox
         val packCount = parsed.packCount
         var needsReview = parsed.needsPackSizeReview
-        var packConvertedHint: String? = null
+        var packConversionHint: PackConversionHint? = null
 
         // 若处方写明如“15片/盒 × 2盒 = 30片”，展示换算过程提示
         if (packSize != null && packCount != null && totalQty != null && !needsReview) {
-            packConvertedHint = "${MedicineBoxMassFormatter.formatQuantity(packSize)}$qtyUnit/盒 × ${MedicineBoxMassFormatter.formatQuantity(packCount)}盒"
+            packConversionHint = PackConversionHint.Exact(
+                perBox = MedicineBoxMassFormatter.formatQuantity(packSize),
+                unit = qtyUnit,
+                boxes = MedicineBoxMassFormatter.formatQuantity(packCount)
+            )
         }
 
         // 兜底：若处方仅写出盒数但缺每盒片数，尝试匹配变体包装或本机同制剂历史批次规格
@@ -439,7 +460,11 @@ class PrescriptionInboundViewModel @Inject constructor(
                 packSize = fallbackPerBox
                 totalQty = packCount * fallbackPerBox
                 qtyUnit = fallbackUnit
-                packConvertedHint = "${MedicineBoxMassFormatter.formatQuantity(packCount)}盒 × ${MedicineBoxMassFormatter.formatQuantity(fallbackPerBox)}$fallbackUnit/盒（按常规/历史包装推算，请核对）"
+                packConversionHint = PackConversionHint.Inferred(
+                    boxes = MedicineBoxMassFormatter.formatQuantity(packCount),
+                    perBox = MedicineBoxMassFormatter.formatQuantity(fallbackPerBox),
+                    unit = fallbackUnit
+                )
             }
         }
 
@@ -472,7 +497,7 @@ class PrescriptionInboundViewModel @Inject constructor(
             qtyUnitInput = qtyUnit,
             packSizePerBox = packSize,
             packCount = packCount,
-            packConvertedHint = packConvertedHint,
+            packConversionHint = packConversionHint,
             needsReview = needsReview || totalQty == null,
             sigTextInput = parsed.sig?.rawSigText.orEmpty(),
             dailyQtyInput = parsed.sig?.dailyQtyInBaseUnits
@@ -537,23 +562,34 @@ class PrescriptionInboundViewModel @Inject constructor(
         }
     }
 
+    private fun localizedResContext(): Context {
+        val config = Configuration(appContext.resources.configuration).apply {
+            setLocale(Locale.getDefault())
+        }
+        return appContext.createConfigurationContext(config)
+    }
+
     private fun buildDefaultTitle(
         hospital: String?,
         dateEpochDay: Long?,
         items: List<PrescriptionDraftItemUi>
     ): String {
+        val ctx = localizedResContext()
         val datePart = dateEpochDay?.let { LocalDate.ofEpochDay(it).toString() }
         val drugPart = items.firstOrNull()?.drugNameInput?.takeIf { it.isNotBlank() }
         return listOfNotNull(
             hospital?.takeIf { it.isNotBlank() },
             datePart,
-            drugPart?.let { if (items.size > 1) "${it}等${items.size}种" else it }
-        ).joinToString(" · ").ifBlank { "门诊处方" }
+            drugPart?.let {
+                if (items.size > 1) ctx.getString(R.string.prescription_default_title_multi, it, items.size)
+                else it
+            }
+        ).joinToString(" · ").ifBlank { ctx.getString(R.string.prescription_default_title) }
     }
 
     fun updateTitle(value: String) = _uiState.update { it.copy(titleInput = value) }
     fun updateHospitalName(value: String) = _uiState.update { it.copy(hospitalNameInput = value) }
-    fun updateDateInput(value: String) = _uiState.update { it.copy(dateInput = value, errorMessage = null) }
+    fun updateDateInput(value: String) = _uiState.update { it.copy(dateInput = value, error = null) }
     fun updateNoteInput(value: String) = _uiState.update { it.copy(noteInput = value) }
     fun toggleFavorite() = _uiState.update { it.copy(isFavorite = !it.isFavorite) }
 
@@ -656,7 +692,7 @@ class PrescriptionInboundViewModel @Inject constructor(
                 items = state.items.map { item ->
                     if (item.localId == localId) transform(item) else item
                 },
-                errorMessage = null
+                error = null
             )
         }
     }
@@ -688,14 +724,14 @@ class PrescriptionInboundViewModel @Inject constructor(
         val selectedItems = state.items.filter { it.isSelected }
         if (selectedItems.isEmpty()) {
             submitInProgress.set(false)
-            _uiState.update { it.copy(errorMessage = "请至少勾选 1 种要入库的药品") }
+            _uiState.update { it.copy(error = PrescriptionUiError(R.string.prescription_err_select_one)) }
             return
         }
 
         val parsedDateEpochDay = state.dateInput.trim().takeIf { it.isNotEmpty() }?.let { raw ->
             InventoryFormValidators.parseIsoDateToEpochDay(raw) ?: run {
                 submitInProgress.set(false)
-                _uiState.update { it.copy(errorMessage = "开方日期格式需为 YYYY-MM-DD") }
+                _uiState.update { it.copy(error = PrescriptionUiError(R.string.prescription_err_invalid_date)) }
                 return
             }
         }
@@ -730,8 +766,15 @@ class PrescriptionInboundViewModel @Inject constructor(
             )
             if (validated.error != null || validated.request == null) {
                 submitInProgress.set(false)
+                val trimmedDrugName = item.drugNameInput.trim()
                 _uiState.update {
-                    it.copy(errorMessage = "「${item.drugNameInput.ifBlank { "未命名药品" }}」信息不完整，请核对药名与数量")
+                    it.copy(
+                        error = PrescriptionUiError(
+                            messageRes = R.string.prescription_err_item_incomplete,
+                            arg = trimmedDrugName.takeIf { n -> n.isNotEmpty() },
+                            useUnnamedArgFallback = trimmedDrugName.isEmpty()
+                        )
+                    )
                 }
                 return
             }
@@ -775,7 +818,7 @@ class PrescriptionInboundViewModel @Inject constructor(
             )
         }
 
-        _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+        _uiState.update { it.copy(isSubmitting = true, error = null) }
         viewModelScope.launch {
             val savedPhotoFiles = ArrayList<String>()
             try {
@@ -825,7 +868,12 @@ class PrescriptionInboundViewModel @Inject constructor(
                         if (savedPhotoFiles.isNotEmpty()) {
                             photoVault.deletePhotoFiles(savedPhotoFiles)
                         }
-                        _uiState.update { it.copy(errorMessage = result.reason) }
+                        val errRes = if (result.reason.contains("追溯码")) {
+                            R.string.medicine_box_err_duplicate_trace
+                        } else {
+                            R.string.prescription_err_batch_save_failed
+                        }
+                        _uiState.update { it.copy(error = PrescriptionUiError(errRes)) }
                     }
                 }
             } catch (e: CancellationException) {
@@ -833,12 +881,12 @@ class PrescriptionInboundViewModel @Inject constructor(
                     runCatching { photoVault.deletePhotoFiles(savedPhotoFiles) }
                 }
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 if (savedPhotoFiles.isNotEmpty()) {
                     runCatching { photoVault.deletePhotoFiles(savedPhotoFiles) }
                 }
                 _uiState.update {
-                    it.copy(errorMessage = "批量入库失败：${e.localizedMessage ?: e::class.java.simpleName}")
+                    it.copy(error = PrescriptionUiError(R.string.prescription_err_batch_save_failed))
                 }
             } finally {
                 submitInProgress.set(false)
@@ -848,9 +896,10 @@ class PrescriptionInboundViewModel @Inject constructor(
     }
 
     private fun buildBatchNote(hospital: String, sigText: String, rxNote: String): String? {
+        val ctx = localizedResContext()
         val parts = listOfNotNull(
-            hospital.trim().takeIf { it.isNotEmpty() }?.let { "处方：$it" },
-            sigText.trim().takeIf { it.isNotEmpty() }?.let { "用法：$it" },
+            hospital.trim().takeIf { it.isNotEmpty() }?.let { ctx.getString(R.string.prescription_note_hospital_prefix, it) },
+            sigText.trim().takeIf { it.isNotEmpty() }?.let { ctx.getString(R.string.prescription_note_sig_prefix, it) },
             rxNote.trim().takeIf { it.isNotEmpty() }
         )
         return parts.joinToString(" · ").takeIf { it.isNotEmpty() }

@@ -139,7 +139,7 @@ class DataPackManageViewModel @Inject constructor(
                             isError = true
                         )
                         is DataPackSyncResult.Failed -> DataPackStatusFeedback(
-                            rawFallbackText = result.reason,
+                            messageRes = mapDataPackFailureRes(result.reason),
                             isError = true
                         )
                     }
@@ -148,7 +148,7 @@ class DataPackManageViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.w(TAG, "importPackFromUri failed", e)
                     statusFlow.value = DataPackStatusFeedback(
-                        rawFallbackText = "本地导入失败，请核对数据包格式与签名",
+                        messageRes = R.string.datapack_err_import_failed,
                         isError = true
                     )
                 } finally {
@@ -181,13 +181,28 @@ class DataPackManageViewModel @Inject constructor(
                 } catch (e: Exception) {
                     Log.w(TAG, "removePack failed for $packId", e)
                     statusFlow.value = DataPackStatusFeedback(
-                        rawFallbackText = "移除数据包失败",
+                        messageRes = R.string.datapack_err_remove_failed,
                         isError = true
                     )
                 } finally {
                     busyFlow.value = false
                 }
             }
+        }
+    }
+
+    @StringRes
+    private fun mapDataPackFailureRes(reason: String): Int {
+        return when {
+            reason.contains("未签名") -> R.string.datapack_err_unsigned_rejected
+            reason.contains("签名") -> R.string.datapack_err_signature_invalid
+            reason.contains("SHA-256") || reason.contains("完整性") || reason.contains("体积") ->
+                R.string.datapack_err_integrity_failed
+            reason.contains("为空") || reason.contains("不存在") || reason.contains("无法打开") ->
+                R.string.datapack_err_file_empty
+            reason.contains("无法识别") || reason.contains("不受支持") || reason.contains("格式") ->
+                R.string.datapack_err_format_unsupported
+            else -> R.string.datapack_err_import_failed
         }
     }
 

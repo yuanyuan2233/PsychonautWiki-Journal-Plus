@@ -132,7 +132,7 @@ fun MedicineBoxBatchDetailScreen(
                         )
                     }
 
-                    uiState.actionError?.let { errorMsg ->
+                    uiState.actionErrorRes?.let { errorRes ->
                         item(key = "action_error") {
                             Surface(
                                 color = MaterialTheme.colorScheme.errorContainer,
@@ -140,7 +140,7 @@ fun MedicineBoxBatchDetailScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = errorMsg,
+                                    text = stringResource(errorRes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(12.dp)
