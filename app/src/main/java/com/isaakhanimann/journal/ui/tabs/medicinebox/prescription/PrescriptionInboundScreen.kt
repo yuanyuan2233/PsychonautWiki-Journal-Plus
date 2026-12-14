@@ -98,6 +98,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
+import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.localizedFormulationName
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.releaseMechanismLabel
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
@@ -914,7 +915,7 @@ private fun PrescriptionDraftItemCard(
                             } else null,
                             label = {
                                 Text(
-                                    text = "${candidate.formulation.genericNameZh} · ${
+                                    text = "${localizedFormulationName(candidate.formulation)} · ${
                                         releaseMechanismLabel(candidate.formulation.releaseMechanism)
                                     }",
                                     maxLines = 1

@@ -178,8 +178,9 @@ fun CustomUnitSuggestionRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ColorCircle(color = customUnitSuggestion.adaptiveColor)
             val routeName = stringResource(customUnit.administrationRoute.getLocalizedNameRes())
+            val localizedSubstanceName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(customUnit.substanceName)
             Text(
-                text = "${customUnit.substanceName} $routeName, ${customUnit.name}",
+                text = "$localizedSubstanceName $routeName, ${customUnit.name}",
                 style = MaterialTheme.typography.titleMedium
             )
         }

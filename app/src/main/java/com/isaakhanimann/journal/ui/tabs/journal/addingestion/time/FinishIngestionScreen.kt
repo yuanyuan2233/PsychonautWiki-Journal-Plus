@@ -207,10 +207,11 @@ fun FinishIngestionScreen(
 ) {
     BackHandler(onBack = navigateBack)
     val focusManager = LocalFocusManager.current
+    val localizedSubstanceName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(substanceName)
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.journal_substance_ingestion, substanceName)) },
+                title = { Text(stringResource(R.string.journal_substance_ingestion, localizedSubstanceName)) },
                 navigationIcon = {
                     IconButton(onClick = navigateBack) {
                         Icon(
@@ -415,7 +416,7 @@ fun FinishIngestionScreen(
                 }
                 if (isShowingColorPicker) {
                     CardWithTitle(
-                        title = stringResource(R.string.journal_substance_color, substanceName),
+                        title = stringResource(R.string.journal_substance_color, localizedSubstanceName),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         ColorPicker(

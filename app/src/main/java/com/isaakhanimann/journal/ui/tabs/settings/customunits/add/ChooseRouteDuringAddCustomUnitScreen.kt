@@ -55,7 +55,10 @@ fun ChooseRouteDuringAddCustomUnitScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings_choose_route_title, viewModel.substanceName)) },
+                title = {
+                    val localizedName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(viewModel.substanceName)
+                    Text(stringResource(R.string.settings_choose_route_title, localizedName))
+                },
                 navigationIcon = {
                     IconButton(onClick = {
                         if (viewModel.showOtherRoutes && viewModel.pwRoutes.isNotEmpty()) {

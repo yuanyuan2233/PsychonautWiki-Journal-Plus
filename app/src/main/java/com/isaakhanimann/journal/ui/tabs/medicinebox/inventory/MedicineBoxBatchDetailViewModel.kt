@@ -151,7 +151,7 @@ class MedicineBoxBatchDetailViewModel @Inject constructor(
                 expiryEpochDay = batch.expiryEpochDay,
                 todayEpochDay = LocalDate.now().toEpochDay()
             )
-            val displayName = detail?.formulation?.genericNameZh
+            val displayName = detail?.formulation?.let { localizedFormulationName(it) }?.takeIf { it.isNotBlank() }
                 ?: snapshot?.genericName?.takeIf { it.isNotBlank() }
                 ?: batch.legacyName?.takeIf { it.isNotBlank() }
                 ?: batch.groupKey

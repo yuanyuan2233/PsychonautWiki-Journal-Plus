@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Step 2: Unlocalized UI & enum labels -->
+    <string name="journal_more_than_heavy_doses">超过 %1$d 倍极重剂量</string>
+    <string name="settings_outbox_type_pharmacy_stock">药房在售目击记录</string>
+    <string name="settings_outbox_type_drug_spec">药品规格纠错</string>
+</resources>

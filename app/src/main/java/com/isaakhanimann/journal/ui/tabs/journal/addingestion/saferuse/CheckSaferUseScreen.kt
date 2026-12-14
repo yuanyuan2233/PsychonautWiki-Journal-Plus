@@ -55,7 +55,10 @@ fun CheckSaferUseScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.journal_substance_safer_use, viewModel.substanceName)) },
+                title = {
+                    val localizedName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(viewModel.substanceName)
+                    Text(stringResource(R.string.journal_substance_safer_use, localizedName))
+                },
                 navigationIcon = {
                     IconButton(onClick = navigateBack) {
                         Icon(

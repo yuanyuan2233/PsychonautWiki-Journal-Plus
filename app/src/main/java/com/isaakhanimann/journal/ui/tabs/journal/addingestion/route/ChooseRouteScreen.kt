@@ -146,7 +146,10 @@ fun ChooseRouteScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.journal_substance_route, substanceName)) },
+                title = {
+                    val localizedName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(substanceName)
+                    Text(stringResource(R.string.journal_substance_route, localizedName))
+                },
                 navigationIcon = {
                     IconButton(onClick = {
                         if (showOtherRoutes && pwRoutes.isNotEmpty()) {

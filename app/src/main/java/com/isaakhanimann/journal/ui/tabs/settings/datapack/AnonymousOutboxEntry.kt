@@ -44,6 +44,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutbox
+import com.isaakhanimann.journal.data.room.v2.OutboxReportType
 import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,8 +220,14 @@ fun AnonymousOutboxEntry(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val reportTypeLabel = when (item.reportType) {
+                                    OutboxReportType.PHARMACY_STOCK_SIGHTING ->
+                                        stringResource(R.string.settings_outbox_type_pharmacy_stock)
+                                    OutboxReportType.DRUG_SPEC_CORRECTION ->
+                                        stringResource(R.string.settings_outbox_type_drug_spec)
+                                }
                                 Text(
-                                    text = "${item.reportType.name}${item.targetKey?.let { " · $it" }.orEmpty()}",
+                                    text = "$reportTypeLabel${item.targetKey?.let { " · $it" }.orEmpty()}",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                                 Text(

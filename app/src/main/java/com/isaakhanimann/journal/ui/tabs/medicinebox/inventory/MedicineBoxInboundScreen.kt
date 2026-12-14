@@ -258,7 +258,7 @@ fun MedicineBoxInboundScreen(
                             Text(
                                 text = stringResource(
                                     R.string.medicine_box_l2_bound_hint,
-                                    "${bound.genericNameZh} (${bound.releaseMechanism.name})"
+                                    "${localizedFormulationName(bound)} (${releaseMechanismLabel(bound.releaseMechanism)})"
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
@@ -299,7 +299,7 @@ fun MedicineBoxInboundScreen(
                                     },
                                     label = {
                                         Text(
-                                            text = "${candidate.formulation.genericNameZh} · ${candidate.formulation.releaseMechanism.name}"
+                                            text = "${localizedFormulationName(candidate.formulation)} · ${releaseMechanismLabel(candidate.formulation.releaseMechanism)}"
                                         )
                                     }
                                 )
@@ -637,7 +637,7 @@ fun MedicineBoxInboundScreen(
                                                 val next = if (uiState.releaseMechanism == release) null else release
                                                 viewModel.selectReleaseMechanism(next)
                                             },
-                                            label = { Text(release.name) }
+                                            label = { Text(releaseMechanismLabel(release)) }
                                         )
                                     }
                                 }

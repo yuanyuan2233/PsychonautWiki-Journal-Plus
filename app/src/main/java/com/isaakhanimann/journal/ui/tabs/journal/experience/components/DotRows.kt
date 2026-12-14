@@ -27,7 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.isaakhanimann.journal.R
 
 @Composable
 fun DotRows(numDots: Int) {
@@ -43,7 +45,10 @@ fun DotRows(numDots: Int) {
             val numFullRows = numDots/4
             val dotsInLastRow = numDots.rem(4)
             if (numFullRows > 20) {
-                Text(text = "more than $numFullRows heavy doses", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = stringResource(R.string.journal_more_than_heavy_doses, numFullRows),
+                    style = MaterialTheme.typography.titleSmall
+                )
             } else {
                 if (numFullRows > 0) {
                     for (row in 1..numFullRows) {

@@ -48,7 +48,7 @@ fun CumulativeDoseRow(
         modifier = modifier,
     ) {
         Text(
-            text = cumulativeDose.substanceName,
+            text = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(cumulativeDose.substanceName),
             style = MaterialTheme.typography.titleMedium
         )
         cumulativeDose.cumulativeRouteAndDose.forEach { cumulativeRouteAndDose ->

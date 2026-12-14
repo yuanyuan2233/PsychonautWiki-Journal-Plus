@@ -240,7 +240,10 @@ fun ChooseDoseScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.journal_dose_title_format, substanceName, stringResource(administrationRoute.getLocalizedNameRes()))) },
+                title = {
+                    val localizedName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(substanceName)
+                    Text(stringResource(R.string.journal_dose_title_format, localizedName, stringResource(administrationRoute.getLocalizedNameRes())))
+                },
                 navigationIcon = {
                     IconButton(onClick = navigateBack) {
                         Icon(

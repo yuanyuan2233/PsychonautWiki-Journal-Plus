@@ -49,8 +49,9 @@ fun CustomUnitRowAddIngestion(
         horizontalAlignment = Alignment.Start
     ) {
         val routeName = stringResource(customUnit.administrationRoute.getLocalizedNameRes())
+        val localizedSubstanceName = com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(customUnit.substanceName)
         Text(
-            text = "${customUnit.substanceName} $routeName, ${customUnit.name}",
+            text = "$localizedSubstanceName $routeName, ${customUnit.name}",
             style = MaterialTheme.typography.titleMedium
         )
         Text(

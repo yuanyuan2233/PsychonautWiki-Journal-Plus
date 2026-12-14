@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.data.memory.ReplenishmentAlertLevel
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
 import java.time.Instant
@@ -29,6 +31,14 @@ object MedicineBoxDateFormatter {
     fun formatEpochMillisDateTime(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String {
         val zoned = Instant.ofEpochMilli(epochMillis).atZone(zoneId)
         return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).format(zoned)
+    }
+}
+
+fun localizedFormulationName(formulation: ClinicalFormulationDto): String {
+    return if (SubstanceLocalizationHelper.isChinese()) {
+        formulation.genericNameZh.ifBlank { formulation.genericNameEn.orEmpty() }
+    } else {
+        formulation.genericNameEn?.takeIf { it.isNotBlank() } ?: formulation.genericNameZh
     }
 }
 
