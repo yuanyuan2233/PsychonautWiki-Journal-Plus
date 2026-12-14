@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS active_moiety (
     pregnancy_lactation_warning_zh TEXT,
     hepatic_renal_warning_zh TEXT,
     contraindication_summary_zh TEXT,
+    pregnancy_lactation_warning_en TEXT,
+    hepatic_renal_warning_en TEXT,
+    contraindication_summary_en TEXT,
     deprecated_at INTEGER,
     replaced_by_id TEXT
 );
@@ -105,6 +108,7 @@ CREATE TABLE IF NOT EXISTS clinical_formulation (
     min_interval_hours REAL,
 
     risk_banner_zh TEXT,
+    risk_banner_en TEXT,
     deprecated_at INTEGER,
     replaced_by_id TEXT
 );
@@ -146,6 +150,10 @@ CREATE TABLE IF NOT EXISTS manufactured_product_variant (
     units_per_pack REAL,
     strength_per_unit REAL,
     strength_unit TEXT,
+    brand_name_en TEXT,
+    manufacturer_en TEXT,
+    spec_label_en TEXT,
+    quantity_unit_en TEXT,
     deprecated_at INTEGER,
     replaced_by_id TEXT,
     FOREIGN KEY (formulation_id) REFERENCES clinical_formulation(formulation_id) ON DELETE CASCADE
@@ -200,6 +208,8 @@ CREATE TABLE IF NOT EXISTS drug_interaction_rule (
     severity_level TEXT NOT NULL CHECK (severity_level IN ('INFO', 'CAUTION', 'UNSAFE', 'DANGEROUS')),
     summary_zh TEXT NOT NULL,
     detail_zh TEXT,
+    summary_en TEXT,
+    detail_en TEXT,
     source_ref TEXT,
     subject_route TEXT
 );

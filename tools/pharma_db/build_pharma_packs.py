@@ -64,7 +64,7 @@ STAGING_DIR_DEFAULT = REPO_ROOT / "work" / "staging"
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 3
+DATA_VERSION = 4
 DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
 DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
 
@@ -485,6 +485,107 @@ def build_legacy_aliases(
     return len(alias_rows)
 
 
+def apply_i18n_en_overlay(
+    i18n_dir: Path | None,
+    moieties: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
+    variants: list[dict[str, Any]],
+    rules: list[dict[str, Any]],
+) -> bool:
+    """从独立英文覆盖层目录 work/staging/i18n_en/ 幂等填充 10 个 *_en 列。"""
+    if i18n_dir is None or not i18n_dir.is_dir():
+        return False
+
+    moiety_map: dict[str, dict[str, Any]] = {}
+    merged_moiety_path = i18n_dir / "moiety_warnings_en.json"
+    if merged_moiety_path.is_file():
+        moiety_map.update(json.loads(merged_moiety_path.read_text(encoding="utf-8")))
+    else:
+        for part_path in sorted(i18n_dir.glob("moiety_warnings_en_part*.json")):
+            moiety_map.update(json.loads(part_path.read_text(encoding="utf-8")))
+
+    banner_path = i18n_dir / "formulation_risk_banners_en.json"
+    banner_map: dict[str, str] = json.loads(banner_path.read_text(encoding="utf-8")) if banner_path.is_file() else {}
+
+    rule_path = i18n_dir / "interaction_rules_en.json"
+    rule_map: dict[str, dict[str, Any]] = json.loads(rule_path.read_text(encoding="utf-8")) if rule_path.is_file() else {}
+
+    l3_path = i18n_dir / "l3_variants_en_rules.json"
+    l3_rules: dict[str, dict[str, str]] = json.loads(l3_path.read_text(encoding="utf-8")) if l3_path.is_file() else {}
+
+    if not (moiety_map and banner_map and rule_map and l3_rules):
+        return False
+
+    for m in moieties:
+        en_entry = moiety_map.get(m["moiety_id"])
+        if en_entry:
+            m["pregnancy_lactation_warning_en"] = en_entry.get("pregnancy_lactation_warning_en")
+            m["hepatic_renal_warning_en"] = en_entry.get("hepatic_renal_warning_en")
+            m["contraindication_summary_en"] = en_entry.get("contraindication_summary_en")
+
+    for f in formulations:
+        fid = f["formulation_id"]
+        if fid in banner_map:
+            f["risk_banner_en"] = banner_map[fid]
+
+    for r in rules:
+        en_entry = rule_map.get(r["rule_id"])
+        if en_entry:
+            r["summary_en"] = en_entry.get("summary_en")
+            r["detail_en"] = en_entry.get("detail_en")
+
+    brand_map = l3_rules.get("brand_name_map", {})
+    mfr_map = l3_rules.get("manufacturer_map", {})
+    spec_map = l3_rules.get("spec_label_map", {})
+    unit_map = l3_rules.get("quantity_unit_map", {})
+
+    for v in variants:
+        bzh = v.get("brand_name_zh")
+        if bzh and bzh.strip():
+            v["brand_name_en"] = brand_map.get(bzh)
+        mzh = v.get("manufacturer_zh")
+        if mzh and mzh.strip():
+            v["manufacturer_en"] = mfr_map.get(mzh)
+        szh = v.get("spec_label_zh")
+        if szh and szh.strip():
+            v["spec_label_en"] = spec_map.get(szh)
+        uzh = v.get("quantity_unit_zh")
+        if uzh and uzh.strip():
+            v["quantity_unit_en"] = unit_map.get(uzh)
+
+    return True
+
+
+def validate_bilingual_columns(conn: sqlite3.Connection) -> None:
+    """硬校验：全部 10 个临床文本列凡 *_zh 非空行，对应 *_en 必须非空且 0 汉字。"""
+    import re
+
+    cjk_re = re.compile(r"[\u4e00-\u9fff]")
+    checks = [
+        ("active_moiety", "moiety_id", "pregnancy_lactation_warning_zh", "pregnancy_lactation_warning_en"),
+        ("active_moiety", "moiety_id", "hepatic_renal_warning_zh", "hepatic_renal_warning_en"),
+        ("active_moiety", "moiety_id", "contraindication_summary_zh", "contraindication_summary_en"),
+        ("clinical_formulation", "formulation_id", "risk_banner_zh", "risk_banner_en"),
+        ("drug_interaction_rule", "rule_id", "summary_zh", "summary_en"),
+        ("drug_interaction_rule", "rule_id", "detail_zh", "detail_en"),
+        ("manufactured_product_variant", "variant_id", "brand_name_zh", "brand_name_en"),
+        ("manufactured_product_variant", "variant_id", "manufacturer_zh", "manufacturer_en"),
+        ("manufactured_product_variant", "variant_id", "spec_label_zh", "spec_label_en"),
+        ("manufactured_product_variant", "variant_id", "quantity_unit_zh", "quantity_unit_en"),
+    ]
+    errors: list[str] = []
+    for table, id_col, zh_col, en_col in checks:
+        rows = conn.execute(f"SELECT {id_col}, {zh_col}, {en_col} FROM {table}").fetchall()
+        for row_id, zh_val, en_val in rows:
+            if zh_val is not None and str(zh_val).strip():
+                if en_val is None or not str(en_val).strip():
+                    errors.append(f"{table}.{en_col} missing for {row_id}")
+                elif cjk_re.search(str(en_val)):
+                    errors.append(f"{table}.{en_col} contains CJK for {row_id}: {en_val!r}")
+    if errors:
+        raise RuntimeError(f"双语列强校验失败（共 {len(errors)} 处）: {errors[:10]}")
+
+
 def build_core_pharma_db(
     db_path: Path,
     issued_at: str,
@@ -496,6 +597,7 @@ def build_core_pharma_db(
     rules: list[dict[str, Any]],
     extra_aliases: list[tuple[str, str, str, str]],
     pack_id: str = "core-pharma",
+    require_bilingual_en: bool = False,
 ) -> tuple[bytes, dict[str, int]]:
     ddl = CORE_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
@@ -503,21 +605,32 @@ def build_core_pharma_db(
         conn.executescript(ddl)
 
         # 写入 L1 active_moiety
+        normalized_moieties = [
+            {
+                **m,
+                "pregnancy_lactation_warning_en": m.get("pregnancy_lactation_warning_en"),
+                "hepatic_renal_warning_en": m.get("hepatic_renal_warning_en"),
+                "contraindication_summary_en": m.get("contraindication_summary_en"),
+            }
+            for m in moieties
+        ]
         conn.executemany(
             """
             INSERT INTO active_moiety (
                 moiety_id, canonical_name_zh, canonical_name_en, inn_name, atc_code,
                 pharma_class_codes_json, receptor_profile_json, cyp450_profile_json,
                 reference_half_life_hours, default_washout_hours,
-                pregnancy_lactation_warning_zh, hepatic_renal_warning_zh, contraindication_summary_zh
+                pregnancy_lactation_warning_zh, hepatic_renal_warning_zh, contraindication_summary_zh,
+                pregnancy_lactation_warning_en, hepatic_renal_warning_en, contraindication_summary_en
             ) VALUES (
                 :moiety_id, :canonical_name_zh, :canonical_name_en, :inn_name, :atc_code,
                 :pharma_class_codes_json, :receptor_profile_json, :cyp450_profile_json,
                 :reference_half_life_hours, :default_washout_hours,
-                :pregnancy_lactation_warning_zh, :hepatic_renal_warning_zh, :contraindication_summary_zh
+                :pregnancy_lactation_warning_zh, :hepatic_renal_warning_zh, :contraindication_summary_zh,
+                :pregnancy_lactation_warning_en, :hepatic_renal_warning_en, :contraindication_summary_en
             )
             """,
-            moieties,
+            normalized_moieties,
         )
 
         # 写入 L1 子表 active_metabolite
@@ -539,6 +652,7 @@ def build_core_pharma_db(
         # 写入 L2 clinical_formulation 与 formulation_component
         comp_rows = []
         for f in formulations:
+            f_row = {**f, "risk_banner_en": f.get("risk_banner_en")}
             conn.execute(
                 """
                 INSERT INTO clinical_formulation (
@@ -548,7 +662,7 @@ def build_core_pharma_db(
                     ka_hours_inv, ke_hours_inv, kcp_hours_inv, kpc_hours_inv, k13_hours_inv, k31_hours_inv,
                     clearance_l_per_h, vd_central_l, lag_time_hours, release_duration_hours,
                     bioavailability_fraction, food_effect, pk_role,
-                    max_single_dose_mg, max_daily_dose_mg, min_interval_hours, risk_banner_zh
+                    max_single_dose_mg, max_daily_dose_mg, min_interval_hours, risk_banner_zh, risk_banner_en
                 ) VALUES (
                     :formulation_id, :generic_name_zh, :generic_name_en, :dosage_form,
                     :release_mechanism, :route, :is_compound,
@@ -556,10 +670,10 @@ def build_core_pharma_db(
                     :ka_hours_inv, :ke_hours_inv, :kcp_hours_inv, :kpc_hours_inv, :k13_hours_inv, :k31_hours_inv,
                     :clearance_l_per_h, :vd_central_l, :lag_time_hours, :release_duration_hours,
                     :bioavailability_fraction, :food_effect, :pk_role,
-                    :max_single_dose_mg, :max_daily_dose_mg, :min_interval_hours, :risk_banner_zh
+                    :max_single_dose_mg, :max_daily_dose_mg, :min_interval_hours, :risk_banner_zh, :risk_banner_en
                 )
                 """,
-                f,
+                f_row,
             )
             for moiety_id, val, unit, mg_eq, order in f["components"]:
                 comp_rows.append((f["formulation_id"], moiety_id, val, unit, mg_eq, order))
@@ -581,8 +695,9 @@ def build_core_pharma_db(
                 INSERT INTO manufactured_product_variant (
                     variant_id, formulation_id, brand_name_zh, manufacturer_zh, origin_type,
                     approval_number, approval_number_normalized, insurance_code_prefix,
-                    spec_label_zh, quantity_unit_zh, units_per_pack, strength_per_unit, strength_unit
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    spec_label_zh, quantity_unit_zh, units_per_pack, strength_per_unit, strength_unit,
+                    brand_name_en, manufacturer_en, spec_label_en, quantity_unit_en
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     v["variant_id"],
@@ -598,6 +713,10 @@ def build_core_pharma_db(
                     v.get("units_per_pack"),
                     v.get("strength_per_unit"),
                     v.get("strength_unit"),
+                    v.get("brand_name_en"),
+                    v.get("manufacturer_en"),
+                    v.get("spec_label_en"),
+                    v.get("quantity_unit_en"),
                 ),
             )
             for code_type, code_val, qty in v.get("codes") or []:
@@ -613,17 +732,25 @@ def build_core_pharma_db(
         )
 
         # 写入 L4 drug_interaction_rule
-        normalized_rules = [{**r, "subject_route": r.get("subject_route")} for r in rules]
+        normalized_rules = [
+            {
+                **r,
+                "subject_route": r.get("subject_route"),
+                "summary_en": r.get("summary_en"),
+                "detail_en": r.get("detail_en"),
+            }
+            for r in rules
+        ]
         conn.executemany(
             """
             INSERT INTO drug_interaction_rule (
                 rule_id, subject_type, subject_id, object_type, object_id,
                 mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
-                is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref, subject_route
+                is_prodrug_blocked, severity_level, summary_zh, detail_zh, summary_en, detail_en, source_ref, subject_route
             ) VALUES (
                 :rule_id, :subject_type, :subject_id, :object_type, :object_id,
                 :mechanism_type, :enzyme_code, :half_life_multiplier, :active_metabolite_multiplier,
-                :is_prodrug_blocked, :severity_level, :summary_zh, :detail_zh, :source_ref, :subject_route
+                :is_prodrug_blocked, :severity_level, :summary_zh, :detail_zh, :summary_en, :detail_en, :source_ref, :subject_route
             )
             """,
             normalized_rules,
@@ -642,6 +769,9 @@ def build_core_pharma_db(
             ("data_policy", "authoritative_pk_null_on_missing"),
         ]
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
+
+        if require_bilingual_en:
+            validate_bilingual_columns(conn)
 
         finalize_readonly_sqlite(conn, PACK_SCHEMA_VERSION)
         counts = {
@@ -763,6 +893,9 @@ def build_shanghai_region_db(
             ("is_demo_sample", "true"),
         ]
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
+
+        if require_bilingual_en:
+            validate_bilingual_columns(conn)
 
         finalize_readonly_sqlite(conn, PACK_SCHEMA_VERSION)
         counts = {
@@ -926,6 +1059,8 @@ def main() -> None:
     moieties, metabolites, formulations, variants, rules, extra_aliases, staging_bundle = collect_combined_clinical_catalog(
         staging_dir=staging_path
     )
+    i18n_en_dir = (staging_path / "i18n_en") if staging_path is not None else None
+    has_i18n_en = apply_i18n_en_overlay(i18n_en_dir, moieties, formulations, variants, rules)
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in variants}
 
     sh_raw: bytes | None = None
@@ -945,6 +1080,7 @@ def main() -> None:
             rules=rules,
             extra_aliases=extra_aliases,
             pack_id="core-pharma",
+            require_bilingual_en=has_i18n_en,
         )
         if args.build_tcm_extension_out and staging_bundle is not None:
             tcm_moieties = staging_bundle["tcm_moieties"]
