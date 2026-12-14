@@ -293,7 +293,7 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
         private const val LIVE_DB_NAME = "experiences_db"
 
         // 包含全部个人业务与临床记忆表，严守隐私隔离红线排除 AnonymousContributionOutbox
-        private val CANDIDATE_TABLES = listOf(
+        internal val CANDIDATE_TABLES = listOf(
             "Experience",
             "Ingestion",
             "CustomUnit",
@@ -308,7 +308,8 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
             "InventoryTransaction",
             "InventoryReplenishmentPolicy",
             "MemoryStateTransition",
-            "SavedPharmacy"
+            "SavedPharmacy",
+            "PrescriptionRecord"
         )
     }
 }

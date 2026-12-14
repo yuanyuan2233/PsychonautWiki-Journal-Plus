@@ -146,7 +146,15 @@ class PrescriptionPhotoVault @Inject constructor(
         cachedSecretKey?.let { return it }
         return keyMutex.withLock {
             cachedSecretKey?.let { return@withLock it }
-            val loaded = loadOrGenerateAndroidKeyStoreKey() ?: loadOrGenerateFallbackFileKey()
+            val loaded = loadOrGenerateAndroidKeyStoreKey() ?: run {
+                val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
+                val hasEncryptedPhotos = vaultDir.listFiles()
+                    ?.any { it.isFile && it.name.endsWith(".enc") } == true
+                if (hasEncryptedPhotos && !fallbackFile.isFile) {
+                    throw IOException("AndroidKeyStore unavailable for existing encrypted prescription vault")
+                }
+                loadOrGenerateFallbackFileKey()
+            }
             cachedSecretKey = loaded
             loaded
         }

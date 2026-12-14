@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.room
 
+import com.isaakhanimann.journal.ui.rescue.RescueViewModel
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -147,5 +148,25 @@ class RoomSchemaAdditiveGateTest {
         val outboxFields = fieldsByName(outboxEntity)
         assertFalse("AnonymousContributionOutbox 严禁包含 profileId", "profileId" in outboxFields)
         assertEquals("AnonymousContributionOutbox 严禁包含任何 SQL ForeignKey", 0, outboxEntity.getJSONArray("foreignKeys").length())
+    }
+
+    @Test
+    fun latestSchema_isFullyCoveredByRescueCandidateTablesExceptOutbox() {
+        val dirRelative = "schemas/com.isaakhanimann.journal.data.room.AppDatabase"
+        val schemaDir = listOf(File(dirRelative), File("app/$dirRelative"))
+            .firstOrNull { it.isDirectory }
+            ?: error("找不到 Room schema 目录：$dirRelative")
+        val latestVersion = schemaDir.listFiles()
+            ?.mapNotNull { it.nameWithoutExtension.toIntOrNull() }
+            ?.maxOrNull()
+            ?: error("Room schema 目录中无有效版本文件")
+        val latestEntities = parseEntities(latestVersion)
+        val expectedPersonalTables = latestEntities.keys - setOf("AnonymousContributionOutbox")
+        val rescueTables = RescueViewModel.CANDIDATE_TABLES.toSet()
+        assertEquals(
+            "RescueViewModel.CANDIDATE_TABLES 必须完整覆盖最新 Room v$latestVersion 全部个人业务表（且严禁包含 AnonymousContributionOutbox）",
+            expectedPersonalTables,
+            rescueTables
+        )
     }
 }

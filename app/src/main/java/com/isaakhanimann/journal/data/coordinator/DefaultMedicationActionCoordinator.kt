@@ -35,6 +35,8 @@ import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -69,12 +71,14 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             }
 
             try {
-                appDatabase.withTransaction {
-                    val inserted = insertBatchAndPurchaseLocked(request)
-                    CoordinatorActionResult.Success(
-                        affectedRecordId = inserted.batchId,
-                        summary = "已入库 ${request.initialQty} ${request.qtyUnit.trim()}"
-                    )
+                schedulerManager.runWithSyncLock {
+                    appDatabase.withTransaction {
+                        val inserted = insertBatchAndPurchaseLocked(request)
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = inserted.batchId,
+                            summary = "已入库 ${request.initialQty} ${request.qtyUnit.trim()}"
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -109,7 +113,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             profileId = request.profileId,
                             codeType = BatchCodeType.OCR_PRESCRIPTION,
                             metaJson = item.inboundRequest.metaJson
-                                ?: """{"sourcePrescriptionUid":"$effectivePrescriptionUid"}"""
+                                ?: buildJsonObject {
+                                    put("sourcePrescriptionUid", JsonPrimitive(effectivePrescriptionUid))
+                                }.toString()
                         )
                         val inserted = insertBatchAndPurchaseLocked(batchReq, now = now)
                         createdBatchUids += inserted.batchUid
@@ -216,14 +222,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             }
 
             try {
-                if (needsScheduleSync) {
-                    schedulerManager.runWithSyncLock(
-                        cancelAlarmsFirst = false,
-                        reconcileAfter = true
-                    ) {
-                        runTx()
-                    }
-                } else {
+                schedulerManager.runWithSyncLock(
+                    cancelAlarmsFirst = false,
+                    reconcileAfter = needsScheduleSync
+                ) {
                     runTx()
                 }
             } catch (e: CancellationException) {

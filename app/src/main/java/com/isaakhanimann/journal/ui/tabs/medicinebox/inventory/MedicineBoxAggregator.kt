@@ -13,7 +13,6 @@ import com.isaakhanimann.journal.data.room.v2.PolicyMetaCodec
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
