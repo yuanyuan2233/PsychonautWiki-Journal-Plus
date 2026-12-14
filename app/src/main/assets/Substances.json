@@ -10474,9 +10474,9 @@
       ],
       "dosageRemark": "胍丁胺常作为促智抗焦虑与神经保护辅助补充，通常口服单次500-1000mg，高剂量（>2500mg）可能引起轻度胃肠道不适。",
       "pharmacokinetics": {
-        "halfLife": "2 hours",
+        "halfLife": "2 小时",
         "halfLifeHours": 2.0,
-        "tMax": "1 - 2 hours",
+        "tMax": "1 - 2 小时",
         "tMaxHours": 1.5
       }
     },
@@ -13126,7 +13126,7 @@
           {
             "name": "Harmine / Harmaline / Tetrahydroharmine (β-咔啉 MAO-A 抑制群)",
             "pathway": "死藤水内源伴生药代增效成分 (THH 半衰期显著长达 5 - 9h)",
-            "halfLife": "Harmine 1.5 - 2.0h；THH 5.0 - 9.0h",
+            "halfLife": "骆驼蓬碱 1.5 - 2.0 小时；四氢骆驼蓬碱 5.0 - 9.0 小时",
             "halfLifeHours": 5.0,
             "exposureRatio": 1.0,
             "relativeExposure": "死藤水生物碱组中主导护航与 MAO-A 阻滞时程的关键配体",
@@ -29093,9 +29093,9 @@
       ],
       "dosageRemark": "卡西酮为巧茶（恰特草）中的天然中枢神经兴奋单胺生物碱，人体消除半衰期约1.5小时，体内代谢为卡西因与降麻黄碱。",
       "pharmacokinetics": {
-        "halfLife": "1.5 hours",
+        "halfLife": "1.5 小时",
         "halfLifeHours": 1.5,
-        "tMax": "1.5 - 2.5 hours",
+        "tMax": "1.5 - 2.5 小时",
         "tMaxHours": 2.0
       }
     },
@@ -45615,9 +45615,9 @@
       ],
       "dosageRemark": "加波沙多为选择性含α4β3δ亚基GABAA受体完全激动剂，临床研发用于睡眠调节，消除半衰期约1.5-2小时，总时程约3-5小时。",
       "pharmacokinetics": {
-        "halfLife": "1.5 - 2.0 hours",
+        "halfLife": "1.5 - 2.0 小时",
         "halfLifeHours": 1.75,
-        "tMax": "20 - 60 minutes",
+        "tMax": "20 - 60 分钟",
         "tMaxHours": 0.67,
         "bioavailability": "92%"
       }

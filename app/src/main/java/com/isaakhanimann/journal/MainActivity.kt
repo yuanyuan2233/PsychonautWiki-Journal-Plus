@@ -114,6 +114,11 @@ class MainActivity : ComponentActivity() {
                     isLanguageLoaded = true
                 }
                 .collect { lang ->
+                    val resolvedLocale = lang.toLocale() ?: run {
+                        val systemLocales = Resources.getSystem().configuration.locales
+                        if (!systemLocales.isEmpty) systemLocales[0] else Locale.getDefault()
+                    }
+                    Locale.setDefault(resolvedLocale)
                     currentAppLanguage = lang
                     isLanguageLoaded = true
                 }
@@ -126,14 +131,14 @@ class MainActivity : ComponentActivity() {
             val currentContext = LocalContext.current
 
             val targetLocale = remember(appLanguage) {
-                appLanguage.toLocale() ?: run {
+                (appLanguage.toLocale() ?: run {
                     val systemLocales = Resources.getSystem().configuration.locales
                     if (!systemLocales.isEmpty) systemLocales[0] else Locale.getDefault()
+                }).also { resolved ->
+                    if (Locale.getDefault() != resolved) {
+                        Locale.setDefault(resolved)
+                    }
                 }
-            }
-
-            LaunchedEffect(targetLocale) {
-                Locale.setDefault(targetLocale)
             }
 
             val localizedConfiguration = remember(targetLocale, currentContext) {

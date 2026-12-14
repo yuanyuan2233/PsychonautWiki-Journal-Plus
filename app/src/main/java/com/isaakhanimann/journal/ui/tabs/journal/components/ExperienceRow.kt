@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -162,7 +163,10 @@ fun ExperienceRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val substanceNames = remember(ingestions) {
+                val localeTag = LocalConfiguration.current.locales.let {
+                    if (!it.isEmpty) it[0].toLanguageTag() else ""
+                }
+                val substanceNames = remember(ingestions, localeTag) {
                     ingestions.map {
                         com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper.getSubstanceDisplayName(it.ingestion.substanceName)
                     }.distinct().joinToString(separator = ", ")

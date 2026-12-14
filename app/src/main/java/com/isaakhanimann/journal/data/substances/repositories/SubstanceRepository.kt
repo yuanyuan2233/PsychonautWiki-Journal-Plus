@@ -44,49 +44,100 @@ class SubstanceRepository @Inject constructor(
     substanceParser: SubstanceParserInterface,
 ) : SubstanceRepositoryInterface {
 
+    private data class LocalizedSubstanceFiles(
+        val zhFile: SubstanceFile,
+        val enFile: SubstanceFile,
+    )
+
     private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val substanceFileDeferred = CompletableDeferred<SubstanceFile>()
+    private val substanceFilesDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
 
     @Volatile
-    private var cachedSubstanceFile: SubstanceFile? = null
+    private var cachedSubstanceFiles: LocalizedSubstanceFiles? = null
 
     init {
         loadScope.launch {
             try {
-                val fileContent = getAssetsSubstanceFileContent()
-                val parsed = substanceParser.parseSubstanceFile(string = fileContent)
-                substanceFileDeferred.complete(parsed)
+                val zhContent = getAssetsFileContent("Substances.json")
+                val zhParsed = substanceParser.parseSubstanceFile(string = zhContent)
+                val enParsed = runCatching {
+                    val enOriginalContent = getAssetsFileContent("Substances.original.json")
+                    val enOriginal = substanceParser.parseSubstanceFile(string = enOriginalContent)
+                    mergeEnglishOverlay(baseFile = zhParsed, englishOriginal = enOriginal)
+                }.getOrElse { e ->
+                    logError("Failed to load Substances.original.json English overlay", e)
+                    zhParsed
+                }
+                substanceFilesDeferred.complete(
+                    LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
+                )
             } catch (e: CancellationException) {
-                substanceFileDeferred.cancel(e)
+                substanceFilesDeferred.cancel(e)
                 throw e
             } catch (e: Exception) {
                 logError("Failed to load Substances.json from assets", e)
-                substanceFileDeferred.complete(
-                    SubstanceFile(
-                        categories = emptyList(),
-                        substances = emptyList()
-                    )
+                val empty = SubstanceFile(
+                    categories = emptyList(),
+                    substances = emptyList()
+                )
+                substanceFilesDeferred.complete(
+                    LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
                 )
             }
         }
     }
 
-    private fun getAssetsSubstanceFileContent(): String {
-        return appContext.assets.open("Substances.json").bufferedReader().use { it.readText() }
+    private fun getAssetsFileContent(fileName: String): String {
+        return appContext.assets.open(fileName).bufferedReader().use { it.readText() }
+    }
+
+    private fun mergeEnglishOverlay(
+        baseFile: SubstanceFile,
+        englishOriginal: SubstanceFile,
+    ): SubstanceFile {
+        val enCategories = baseFile.categories.map { baseCategory ->
+            val key = SubstanceFile.normalizeCategoryKey(baseCategory.name)
+            val enMatch = englishOriginal.categoriesByKey[key]
+            if (enMatch != null && enMatch.description.isNotBlank()) {
+                baseCategory.copy(description = enMatch.description)
+            } else {
+                baseCategory
+            }
+        }
+        val enSubstances = baseFile.substances.map { baseSub ->
+            val enMatch = englishOriginal.substancesMap[baseSub.name]
+                ?: englishOriginal.substancesLowerMap[baseSub.name.lowercase(Locale.ROOT)]
+            if (enMatch != null) {
+                baseSub.copy(
+                    summary = enMatch.summary ?: baseSub.summary,
+                    effectsSummary = enMatch.effectsSummary ?: baseSub.effectsSummary,
+                    dosageRemark = enMatch.dosageRemark ?: baseSub.dosageRemark,
+                    generalRisks = enMatch.generalRisks ?: baseSub.generalRisks,
+                    longtermRisks = enMatch.longtermRisks ?: baseSub.longtermRisks,
+                    saferUse = enMatch.saferUse.ifEmpty { baseSub.saferUse },
+                    addictionPotential = enMatch.addictionPotential ?: baseSub.addictionPotential,
+                    toxicities = enMatch.toxicities.ifEmpty { baseSub.toxicities },
+                    tolerance = enMatch.tolerance ?: baseSub.tolerance,
+                )
+            } else {
+                baseSub
+            }
+        }
+        return SubstanceFile(categories = enCategories, substances = enSubstances)
     }
 
     suspend fun awaitLoaded() {
-        if (cachedSubstanceFile != null) return
-        cachedSubstanceFile = substanceFileDeferred.await()
+        if (cachedSubstanceFiles != null) return
+        cachedSubstanceFiles = substanceFilesDeferred.await()
     }
 
     private fun getSubstanceFile(): SubstanceFile {
-        cachedSubstanceFile?.let { return it }
-        return runBlocking {
-            substanceFileDeferred.await()
+        val files = cachedSubstanceFiles ?: runBlocking {
+            substanceFilesDeferred.await()
         }.also {
-            cachedSubstanceFile = it
+            cachedSubstanceFiles = it
         }
+        return if (SubstanceLocalizationHelper.isChinese()) files.zhFile else files.enFile
     }
 
     override fun getAllSubstances(): List<Substance> {
