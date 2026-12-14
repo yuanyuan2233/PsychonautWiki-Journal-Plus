@@ -62,6 +62,43 @@ private val EXTRA_CATEGORY_ZH_NAMES = mapOf(
     "z-drug" to "Z 类催眠药"
 )
 
+private val EXTRA_CATEGORY_EN_NAMES = mapOf(
+    "hrt" to "Hormone Replacement Therapy (HRT)",
+    "estrogen" to "Estrogen",
+    "antiandrogen" to "Antiandrogen",
+    "progestin" to "Progestin",
+    "androgen" to "Androgen",
+    "ssri" to "SSRI Antidepressants",
+    "snri" to "SNRI Antidepressants",
+    "mood-stabilizer" to "Mood Stabilizer",
+    "mood stabilizer" to "Mood Stabilizer",
+    "adhd" to "ADHD Medications",
+    "analgesic" to "Analgesic",
+    "anticonvulsant" to "Anticonvulsant",
+    "antidiarrheal" to "Antidiarrheal",
+    "antidote" to "Antidote",
+    "antiepileptic" to "Antiepileptic",
+    "antihistamine" to "Antihistamine",
+    "antihypertensive" to "Antihypertensive",
+    "antiparkinsonian" to "Antiparkinsonian",
+    "antiviral" to "Antiviral",
+    "anxiolytic" to "Anxiolytic",
+    "atypical antipsychotic" to "Atypical Antipsychotic",
+    "typical antipsychotic" to "Typical Antipsychotic",
+    "gnrh agonist" to "GnRH Agonist",
+    "hormone" to "Hormone",
+    "maoi" to "MAOI",
+    "melatonergic" to "Melatonergic",
+    "multimodal" to "Multimodal Antidepressant",
+    "nassa" to "NaSSA Antidepressant",
+    "ndri" to "NDRI",
+    "sari" to "SARI",
+    "sedative" to "Sedative",
+    "tca" to "Tricyclic Antidepressant (TCA)",
+    "wakefulness" to "Wakefulness-Promoting Agent",
+    "z-drug" to "Z-Drug Hypnotic"
+)
+
 @StringRes
 fun getCategoryStringRes(categoryName: String): Int? {
     return when (categoryName.lowercase(Locale.ROOT)) {
@@ -99,9 +136,10 @@ fun getCategoryDisplayName(categoryName: String): String {
     }
     val locales = LocalConfiguration.current.locales
     val isZh = !locales.isEmpty && locales[0].language.startsWith("zh")
+    val normalized = categoryName.lowercase(Locale.ROOT)
     return if (isZh) {
-        EXTRA_CATEGORY_ZH_NAMES[categoryName.lowercase(Locale.ROOT)] ?: categoryName
+        EXTRA_CATEGORY_ZH_NAMES[normalized] ?: categoryName
     } else {
-        categoryName
+        EXTRA_CATEGORY_EN_NAMES[normalized] ?: categoryName
     }
 }

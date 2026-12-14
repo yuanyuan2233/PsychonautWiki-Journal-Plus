@@ -8,7 +8,7 @@
     <string name="settings_hide_dosage_dots">隐藏剂量圆点</string>
     <string name="settings_hide_timeline">隐藏时间线</string>
     <string name="settings_independent_substance_heights">物质高度独立</string>
-    <string name="settings_independent_substance_heights_desc">启用此设置后，不同物质及不同给药途径（ROA）的时间线高度将互相独立。此时，各物质及给药途径的摄入记录都将铺满时间线的完整高度。\n\n若停用此设置，不同物质的时间线高度将根据相对药效剂量成比例显示。此时将以常规剂量的平均值作为基准参考点进行折算对比。\n例如：若口服 MDMA 的平均常规剂量为 100mg，而鼻吸 MDMA 的平均常规剂量为 50mg，则 100mg 口服 MDMA 与 50mg 鼻吸 MDMA 在时间线上的高度一致。\n此规则同样适用于跨物质对比。例如：若口服 2C-B 的常规剂量为 20mg，则 40mg 口服 2C-B 的时间线高度将是 100mg 口服 MDMA 的两倍。</string>
+    <string name="settings_independent_substance_heights_desc">启用此设置后，不同物质及不同给药途径的时间线高度将互相独立。此时，各物质及给药途径的摄入记录都将铺满时间线的完整高度。\n\n若停用此设置，不同物质的时间线高度将根据相对药效剂量成比例显示。此时将以常规剂量的平均值作为基准参考点进行折算对比。\n例如：若口服 MDMA 的平均常规剂量为 100mg，而鼻吸 MDMA 的平均常规剂量为 50mg，则 100mg 口服 MDMA 与 50mg 鼻吸 MDMA 在时间线上的高度一致。\n此规则同样适用于跨物质对比。例如：若口服 2C-B 的常规剂量为 20mg，则 40mg 口服 2C-B 的时间线高度将是 100mg 口服 MDMA 的两倍。</string>
     <string name="settings_show_more_info">显示更多信息</string>
     <string name="settings_section_app_data">应用数据</string>
     <string name="settings_export_file">导出文件</string>
@@ -68,7 +68,7 @@
     <string name="settings_faq_q_timeline_independent">为什么时间线将每一次摄入都独立计算？</string>
     <string name="settings_faq_a_timeline_independent">因为目前的耐受性与交叉耐受性科学数据尚不足以可靠、精确地模拟复杂的重叠药效动力学曲线。</string>
     <string name="settings_faq_q_dots_meaning">摄入剂量旁边的圆点代表什么含义？</string>
-    <string name="settings_faq_a_dots_meaning">0 个圆点表示剂量低于阈值（Threshold）；1 个点：轻度（Light）；2 个点：常规（Common）；3 个点：强效（Strong）；4 个点：重度（Heavy）。超过 4 个点表示扣除重度剂量基准后，剩余部分再次按轻度、常规和强效继续累加分级。</string>
+    <string name="settings_faq_a_dots_meaning">0 个圆点表示剂量低于阈值；1 个点：轻度；2 个点：常规；3 个点：强效；4 个点：重度。超过 4 个点表示扣除重度剂量基准后，剩余部分再次按轻度、常规和强效继续累加分级。</string>
 
     <!-- Settings: Combinations -->
     <string name="settings_combinations_title">相互作用组合</string>
@@ -110,10 +110,10 @@
     <string name="settings_substance_unit_title">%1$s 单位</string>
     <string name="settings_custom_unit_ingestions_affected">本次修改将影响 %1$d 条摄入记录</string>
     <string name="settings_custom_unit_no_ingestions_using">尚无摄入记录使用该单位</string>
-    <string name="settings_custom_unit_cannabis_joint_hint" formatted="false">抽卷烟（Joint）时，花苞中约 23% 的 THC 会被吸入。例如：如果您抽了一根含有 300mg、THC 含量为 20% 花苞的卷烟，实际吸入量为 300mg * 20/100 * 23/100 = 13.8mg THC。</string>
-    <string name="settings_custom_unit_cannabis_bong_hint" formatted="false">使用水烟壶（Bong）吸食时，花苞中约 40% 的 THC 会被吸入。例如：使用 300mg、THC 含量为 20% 的花苞，实际吸入量为 300mg * 20/100 * 40/100 = 24mg THC。</string>
-    <string name="settings_custom_unit_cannabis_vape_hint" formatted="false">使用雾化器（Vaporizer）吸入时，花苞中约 70% 的 THC 会被吸入。例如：雾化 300mg、THC 含量为 20% 的花苞，实际吸入量为 300mg * 20/100 * 70/100 = 42mg THC。</string>
-    <string name="settings_custom_unit_shrooms_dried_hint" formatted="false">干燥的古巴裸盖菇（Psilocybe cubensis）约含有 1% 的裸盖菇素（Psilocybin）。</string>
+    <string name="settings_custom_unit_cannabis_joint_hint" formatted="false">抽卷烟时，花苞中约 23% 的 THC 会被吸入。例如：如果您抽了一根含有 300mg、THC 含量为 20% 花苞的卷烟，实际吸入量为 300mg * 20/100 * 23/100 = 13.8mg THC。</string>
+    <string name="settings_custom_unit_cannabis_bong_hint" formatted="false">使用水烟壶吸食时，花苞中约 40% 的 THC 会被吸入。例如：使用 300mg、THC 含量为 20% 的花苞，实际吸入量为 300mg * 20/100 * 40/100 = 24mg THC。</string>
+    <string name="settings_custom_unit_cannabis_vape_hint" formatted="false">使用雾化器吸入时，花苞中约 70% 的 THC 会被吸入。例如：雾化 300mg、THC 含量为 20% 的花苞，实际吸入量为 300mg * 20/100 * 70/100 = 42mg THC。</string>
+    <string name="settings_custom_unit_shrooms_dried_hint" formatted="false">干燥的古巴裸盖菇约含有 1% 的裸盖菇素。</string>
     <string name="settings_custom_unit_shrooms_fresh_hint" formatted="false">新鲜的古巴裸盖菇约含有 0.1% 的裸盖菇素。</string>
     <string name="settings_custom_unit_shrooms_research_hint">建议核实您所持有的具体蘑菇品种，以便更准确地估算其裸盖菇素含量。</string>
     <string name="settings_custom_unit_alcohol_hint" formatted="false">1 毫升乙醇约为 0.8 克。例如：若饮用 200 毫升酒精度为 40% 的烈酒，实际纯乙醇摄入量为 200ml * 40/100 * 0.8 = 64g。</string>

@@ -118,6 +118,7 @@ class SubstanceRepository @Inject constructor(
                     addictionPotential = enMatch.addictionPotential ?: baseSub.addictionPotential,
                     toxicities = enMatch.toxicities.ifEmpty { baseSub.toxicities },
                     tolerance = enMatch.tolerance ?: baseSub.tolerance,
+                    pharmacokinetics = enMatch.pharmacokinetics ?: baseSub.pharmacokinetics,
                 )
             } else {
                 baseSub

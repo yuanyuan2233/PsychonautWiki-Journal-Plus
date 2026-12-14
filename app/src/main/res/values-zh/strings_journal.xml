@@ -187,7 +187,7 @@
     <string name="journal_dose_common_desc">常规剂量是指物质的效应和特征变得相当清晰明确的剂量。它是对该物质有一定经验的使用者通常采用的剂量水平，往往引起感知、认知和情绪的显著改变，伴随明显的身体反应。</string>
     <string name="journal_dose_strong_desc">强效剂量会导致使用者大部分情况下失去正常行动、交流或清晰逻辑思考的能力，并可能带来深刻的心理挑战。它会引起感官感知、思维认知和情绪的强烈剧烈改变，可能导致强烈的视听幻觉、剧烈的情绪起伏以及与现实的解离感。强效剂量的生理反应通常也相当强烈。</string>
     <string name="journal_dose_heavy_desc">极重剂量代表该物质所能产生的精神活性效应的上限区间，具有极高危险性甚至危及生命。它往往引发极端感官扭曲、严重认知障碍和意识形态的深刻剧变，可能导致恐慌、被害妄想以及与现实彻底断连解离。极重剂量引起的身体毒副反应同样极其剧烈，甚至有致命危险。</string>
-    <string name="journal_alcohol_dosage_disclaimer">剂量以纯乙醇（Ethanol）毫克数计。</string>
+    <string name="journal_alcohol_dosage_disclaimer">剂量以纯乙醇毫克数计。</string>
     <string name="journal_purity">纯度</string>
     <string name="journal_purity_error" formatted="false">纯度必须在 1% 至 100% 之间</string>
     <string name="journal_impure_dose">粗制/未提纯剂量</string>
@@ -284,7 +284,7 @@
     <string name="journal_timeline_assumption_3">PsychonautWiki 的时长范围适用于所有剂量级别。</string>
     <string name="journal_timeline_assumption_4">口服给药均默认为空腹状态，因此不会产生延迟（饱腹可能延迟长达 4 小时）。</string>
     <string name="journal_timeline_understanding_title">解读时间线</string>
-    <string name="journal_timeline_understanding_1">时间线基于 PsychonautWiki 记录的起效期 (Onset)、爬升期 (Comeup)、峰值期 (Peak) 和退去期 (Offset)（有时包括总时长）进行绘制。</string>
+    <string name="journal_timeline_understanding_1">时间线基于 PsychonautWiki 记录的起效期、爬升期、峰值期和退去期（有时包括总时长）进行绘制。</string>
     <string name="journal_timeline_understanding_2">在理想情况下，4 个阶段时长均有明确记录，完整时间线绘制为：平均起效期 -&gt; 平均爬升期 -&gt; 加权峰值期 -&gt; 加权退去期。其中“加权”是指根据剂量在参考区间内进行线性插值（阈值剂量取下限，极重剂量取上限，中间剂量线性过渡）。</string>
     <string name="journal_timeline_understanding_3">相同物质且相同给药途径、且 4 个阶段时长均完整记录的多次服用，将通过曲线叠加合并为累积时间线；若缺少任一阶段时长则不进行曲线叠加。</string>
     <string name="journal_timeline_understanding_4">不同给药途径即使属于同一种物质也始终作为独立时间线分开绘制。它们均占满画布高度，高度并不与剂量或效应大小成正比。</string>
@@ -296,15 +296,15 @@
     <string name="journal_phase_total">总时长</string>
     <string name="journal_phase_total_desc">从首次给药开始，直至物质的主观效应完全消退恢复清醒所需的全部时间。</string>
     <string name="journal_phase_onset">起效期</string>
-    <string name="journal_phase_onset_desc">从给药至首次能够察觉到感知觉发生变化（即初显感应 / First Alert）之间的时间段。</string>
+    <string name="journal_phase_onset_desc">从给药至首次能够察觉到感知觉发生变化（即初显感应）之间的时间段。</string>
     <string name="journal_phase_comeup">爬升期</string>
     <string name="journal_phase_comeup_desc">从首次明显感知变化至达到主观效应最强点之间的阶段，常被称为药效爬升。</string>
     <string name="journal_phase_peak">峰值期</string>
     <string name="journal_phase_peak_desc">物质效应强度维持在最高平台的持续时间段。</string>
     <string name="journal_phase_offset">退去期</string>
-    <string name="journal_phase_offset_desc">从峰值平台期结束至完全恢复清醒之间的过渡时间段，常被称为药效退去（Coming down）。</string>
+    <string name="journal_phase_offset_desc">从峰值平台期结束至完全恢复清醒之间的过渡时间段，常被称为药效退去。</string>
     <string name="journal_phase_afterglow">后效期</string>
-    <string name="journal_phase_afterglow_desc">主体验结束后残留的后续身体或心理效应。依物质种类和使用方式不同，可能表现为宿醉感（Hangover）或积极的回甘充实感（Afterglow）。\n后效期不计入总时长之内。</string>
+    <string name="journal_phase_afterglow_desc">主体验结束后残留的后续身体或心理效应。依物质种类和使用方式不同，可能表现为宿醉感或积极的回甘充实感。\n后效期不计入总时长之内。</string>
 
     <!-- 给药途径 (ROA) -->
     <string name="journal_route_oral">口服</string>

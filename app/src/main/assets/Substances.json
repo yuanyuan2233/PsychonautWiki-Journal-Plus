@@ -387,7 +387,7 @@
         "tMaxHours": 4.0,
         "bioavailability": "高口服生物利用度",
         "clearance": "肝脏代谢及肾脏排泄",
-        "brandName": "Forthane, Geranamine, Floradrene"
+        "brandName": "福散 / 杰兰胺 (Forthane, Geranamine, Floradrene)"
       }
     },
     {
@@ -12802,7 +12802,7 @@
         "tMaxHours": 1.5,
         "bioavailability": "74.4% - 92.5%",
         "clearance": "经肝脏代谢转化为 d-苯丙胺及 4-羟基氯苄雷司后由肾脏排泄",
-        "brandName": "Asenlix, Obeclox, Itravil",
+        "brandName": "氯苄雷司原研制剂 (Asenlix, Obeclox, Itravil)",
         "indications": [
           "肥胖症短期辅助治疗",
           "食欲抑制"
@@ -29127,7 +29127,7 @@
         "tMaxHours": 2.5,
         "bioavailability": "80% - 95%",
         "clearance": "主要由肝脏 CYP1A2 和 CYP2E1 代谢",
-        "brandName": "Cocoa, Theobroma cacao"
+        "brandName": "可可 (Cocoa, Theobroma cacao)"
       }
     },
     {
@@ -30800,7 +30800,7 @@
         }
       ],
       "pharmacokinetics": {
-        "brandName": "Lithobid / Eskalith",
+        "brandName": "碳酸锂片 (Lithobid / Eskalith)",
         "halfLife": "18 - 24 小时 (老年人可达 36 小时)",
         "halfLifeHours": 24.0,
         "tMax": "普通片: 0.5 - 3.0 小时；缓释片: 4.0 - 4.5 小时",
@@ -31259,7 +31259,7 @@
         "tMax": "1 - 1.5 小时",
         "tMaxHours": 1.2,
         "clearance": "肝脏 CYP2D6 与 CYP1A2 快速脱甲基代谢",
-        "brandName": "Syrian Rue, Esfand"
+        "brandName": "骆驼蓬 (Syrian Rue, Esfand)"
       }
     },
     {
@@ -38397,7 +38397,7 @@
         "tMax": "约 2 - 3 小时",
         "tMaxHours": 2.5,
         "clearance": "主要经葡萄糖醛酸结合代谢后经肾脏排泄",
-        "brandName": "O-DSMT, Omnitram, M1",
+        "brandName": "去甲曲马多 (O-DSMT, Omnitram, M1)",
         "pkRole": "PARENT_DOMINANT",
         "effectiveHalfLifeHours": 8.0,
         "washoutHours": 48.0,
@@ -44517,7 +44517,7 @@
         "tMax": "鼻黏膜给药约 15 - 30 分钟",
         "tMaxHours": 0.4,
         "clearance": "在血液与各组织中迅速被外肽酶降解为天然氨基酸",
-        "brandName": "Semax, Семакс",
+        "brandName": "司美克 (Semax, Семакс)",
         "indications": [
           "缺血性脑卒中急救与康复",
           "一过性脑缺血发作",
@@ -46643,7 +46643,7 @@
         }
       ],
       "pharmacokinetics": {
-        "brandName": "Delatestryl | Endo Pharmaceuticals",
+        "brandName": "庚酸睾酮注射液 (Delatestryl) | Endo 制药",
         "halfLife": "肌注约 4.5 天 (范围 4 - 5 天)",
         "halfLifeHours": 108.0,
         "tMax": "注射后 24 - 48 小时达到血药浓度峰值",
@@ -54038,7 +54038,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Rapifen / Alfenta",
+        "brandName": "瑞芬平 / 阿芬太尼 (Rapifen / Alfenta)",
         "indications": [
           "短小外科操作镇痛与全身麻醉诱导期应激抑制",
           "监测下麻醉管理 (MAC) 镇痛"
@@ -54328,7 +54328,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Forane / Aerrane",
+        "brandName": "活宁 (Forane / Aerrane)",
         "indications": [
           "成人及儿童全身麻醉维持"
         ],
@@ -54566,7 +54566,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Xylocaine / Lidoderm",
+        "brandName": "赛罗卡因 (Xylocaine / Lidoderm)",
         "indications": [
           "局部浸润、周围神经阻滞、硬膜外麻醉及黏膜表面镇痛",
           "带状疱疹后神经痛（5% 透皮贴剂）与室性心律失常急性控制"
@@ -54862,7 +54862,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Pentothal",
+        "brandName": "潘妥撒 (Pentothal)",
         "indications": [
           "全身麻醉快速诱导",
           "难治性癫痫持续状态二/三线控制及严重颅高压降脑代谢保护"
@@ -55326,7 +55326,7 @@
             "dominantActor": "代谢物主导"
           }
         ],
-        "brandName": "Tranxene",
+        "brandName": "氯氮卓酸钾 (Tranxene)",
         "indications": [
           "广泛性焦虑障碍的平稳抗焦虑控制",
           "急性酒精戒断综合征的替代平抑与预防戒断性癫痫",
@@ -55486,7 +55486,7 @@
             "dominantActor": "双相共同主导"
           }
         ],
-        "brandName": "Onfi / Frisium",
+        "brandName": "氯巴占 / 弗里西姆 (Onfi / Frisium)",
         "indications": [
           "Lennox-Gastaut 综合征 (LGS)、Dravet 综合征等难治性癫痫联合治疗",
           "急性或慢性焦虑障碍的日间温和控制"
@@ -56041,7 +56041,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Noctamid",
+        "brandName": "诺克塔米德 (Noctamid)",
         "indications": [
           "成人中重度短期失眠及麻醉术前夜镇静"
         ],
@@ -56204,7 +56204,7 @@
             "dominantActor": "代谢物主导"
           }
         ],
-        "brandName": "Dalmane",
+        "brandName": "达尔曼 / 盐酸氟西泮 (Dalmane)",
         "indications": [
           "成人顽固性失眠短期治疗（现多被短中效品种替代）"
         ],
@@ -56338,7 +56338,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Lendormin",
+        "brandName": "伦多明 (Lendormin)",
         "indications": [
           "成人入睡困难与短期失眠症"
         ],
@@ -56611,7 +56611,7 @@
             "dominantActor": "母体主导"
           }
         ],
-        "brandName": "Quviviq",
+        "brandName": "科维克 / 达利雷生 (Quviviq)",
         "indications": [
           "成人伴入睡困难和/或睡眠维持困难的慢性失眠症"
         ],
@@ -56758,7 +56758,7 @@
             "dominantActor": "双相共同主导"
           }
         ],
-        "brandName": "Stresam",
+        "brandName": "依替福辛 (Stresam)",
         "indications": [
           "伴自主神经心身症状的焦虑状态",
           "作为减少或替代传统苯二氮䓬长期暴露的辅助抗焦虑过渡用药"
