@@ -309,6 +309,7 @@ class LivePkTimelineAssemblerAndPanoramaTest {
             assertTrue("Range $range should project past now", end > now)
             assertEquals(range.pastHours * 3600L, now - start)
             assertEquals(range.futureHours * 3600L, end - now)
+            assertEquals("Range $range should center now at midpoint", now - start, end - now)
         }
     }
 

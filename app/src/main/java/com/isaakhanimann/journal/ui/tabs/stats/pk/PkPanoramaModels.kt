@@ -24,11 +24,11 @@ enum class PkPanoramaRange(
     val gridSteps: Int,
 ) {
     EXPERIENCE_WINDOW(R.string.pk_panorama_range_experience, 0L, 0L, 180),
-    HOURS_24(R.string.pk_panorama_range_24h, 24L, 12L, 160),
-    DAYS_3(R.string.pk_panorama_range_3d, 72L, 24L, 240),
-    DAYS_7(R.string.pk_panorama_range_7d, 168L, 36L, 320),
-    DAYS_14(R.string.pk_panorama_range_14d, 336L, 48L, 400),
-    DAYS_30(R.string.pk_panorama_range_30d, 720L, 72L, 480);
+    HOURS_24(R.string.pk_panorama_range_24h, 12L, 12L, 160),
+    DAYS_3(R.string.pk_panorama_range_3d, 36L, 36L, 240),
+    DAYS_7(R.string.pk_panorama_range_7d, 84L, 84L, 320),
+    DAYS_14(R.string.pk_panorama_range_14d, 168L, 168L, 400),
+    DAYS_30(R.string.pk_panorama_range_30d, 360L, 360L, 480);
 
     fun computeWindowBounds(nowEpochSecond: Long): Pair<Long, Long> {
         val safePast = pastHours.coerceAtLeast(1L)
@@ -142,8 +142,8 @@ data class PkPanoramaUiState(
     val hiddenSubstanceKeys: Set<String> = emptySet(),
     val expandedSubstanceKeys: Set<String> = emptySet(),
     val scrubEpochSecond: Long? = null,
-    val viewportStartEpochSecond: Long = Instant.now().epochSecond - 72L * 3600L,
-    val viewportEndEpochSecond: Long = Instant.now().epochSecond + 24L * 3600L,
+    val viewportStartEpochSecond: Long = Instant.now().epochSecond - 36L * 3600L,
+    val viewportEndEpochSecond: Long = Instant.now().epochSecond + 36L * 3600L,
     val isViewportAtDefault: Boolean = true,
     val nowEpochSecond: Long = Instant.now().epochSecond,
     val firstAnchorTime: Instant = Instant.now(),
