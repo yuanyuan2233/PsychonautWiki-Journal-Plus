@@ -39,9 +39,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -195,8 +198,9 @@ private fun PrescriptionVaultCard(
     onClick: () -> Unit
 ) {
     val firstPhoto = entry.photoFiles.firstOrNull()
-    val thumbBitmap by produceState<Bitmap?>(initialValue = null, key1 = firstPhoto) {
-        value = if (firstPhoto != null) loadThumbnail(firstPhoto) else null
+    var thumbBitmap by remember(firstPhoto) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(firstPhoto) {
+        thumbBitmap = if (firstPhoto != null) loadThumbnail(firstPhoto) else null
     }
 
     ElevatedCard(
@@ -217,9 +221,10 @@ private fun PrescriptionVaultCard(
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
-                if (thumbBitmap != null) {
+                val currentThumb = thumbBitmap
+                if (currentThumb != null) {
                     Image(
-                        bitmap = thumbBitmap!!.asImageBitmap(),
+                        bitmap = currentThumb.asImageBitmap(),
                         contentDescription = entry.record.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

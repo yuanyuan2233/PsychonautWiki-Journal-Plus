@@ -42,7 +42,7 @@
     <string name="pk_panorama_card_current_only_badge">In Window</string>
     <string name="pk_panorama_card_peak_ratio">Peak %1$s%% · %2$s× single dose</string>
     <string name="pk_panorama_card_washout_est">Est. &lt;5%% washout in %1$s</string>
-    <string name="pk_panorama_card_washout_cleared">Below 5% at cursor</string>
+    <string name="pk_panorama_card_washout_cleared" formatted="false">Below 5% at cursor</string>
     <string name="pk_panorama_card_doses_header">Doses in Window (%1$d)</string>
     <string name="pk_panorama_card_no_doses_in_window">Pure prior carryover in this window (no new dose logged inside window)</string>
     <string name="pk_panorama_card_metabolites_header">Parent &amp; Active Metabolites at Cursor</string>

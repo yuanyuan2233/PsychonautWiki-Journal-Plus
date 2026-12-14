@@ -48,12 +48,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -448,8 +448,9 @@ private fun ZoomableEncryptedPhoto(
     fileName: String,
     loadBitmap: suspend (String) -> Bitmap?
 ) {
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = fileName) {
-        value = loadBitmap(fileName)
+    var bitmap by remember(fileName) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(fileName) {
+        bitmap = loadBitmap(fileName)
     }
     var scale by remember(fileName) { mutableFloatStateOf(1f) }
     var offsetX by remember(fileName) { mutableFloatStateOf(0f) }

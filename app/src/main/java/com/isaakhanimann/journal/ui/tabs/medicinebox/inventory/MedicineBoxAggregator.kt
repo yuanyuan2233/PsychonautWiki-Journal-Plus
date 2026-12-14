@@ -127,7 +127,7 @@ object MedicineBoxAggregator {
         scheduledDailyRateByGroupKey: Map<String, Double> = emptyMap()
     ): MedicineBoxOverview {
         val activeBatches = batches.filter { !it.isArchived }
-        val todayEpochDay = LocalDate.ofInstant(now, zoneId).toEpochDay()
+        val todayEpochDay = now.atZone(zoneId).toLocalDate().toEpochDay()
         val policyByGroupKey = policies
             .filter { it.targetScope == ReplenishScope.GROUP }
             .associateBy { it.targetKey }

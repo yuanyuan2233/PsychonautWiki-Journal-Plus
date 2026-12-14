@@ -42,7 +42,7 @@
     <string name="pk_panorama_card_current_only_badge">窗内给药</string>
     <string name="pk_panorama_card_peak_ratio">窗内峰值 %1$s%% · %2$s× 单次峰</string>
     <string name="pk_panorama_card_washout_est">预计还需约 %1$s 降至 &lt;5%%</string>
-    <string name="pk_panorama_card_washout_cleared">游标时刻已降至 &lt;5%%</string>
+    <string name="pk_panorama_card_washout_cleared" formatted="false">游标时刻已降至 &lt;5%</string>
     <string name="pk_panorama_card_doses_header">窗内给药明细 (%1$d 次)</string>
     <string name="pk_panorama_card_no_doses_in_window">当前时间窗内无新增给药，曲线完全来自历史未排空蓄积</string>
     <string name="pk_panorama_card_metabolites_header">游标时刻母体与活性代谢物分层读数</string>
