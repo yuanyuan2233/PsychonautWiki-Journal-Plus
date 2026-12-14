@@ -285,4 +285,78 @@ class ClinicalPharmaEngineTest {
         assertTrue("旧五段式经适配器转入 pharmsol PK 模型后应产出合理正峰值", peak.parentConcentration > 0.0)
         assertTrue("t=16h 残余浓度应显著低于峰值", sim.points.last().parentConcentration < peak.parentConcentration * 0.25)
     }
+
+    @Test
+    fun bilingualInteractionFindingsAndSafetyAlertsReturnEnglishWithoutCjk() {
+        val fluoxetine = ActiveMoietyDto(
+            moietyId = "moi:fluoxetine",
+            canonicalNameZh = "氟西汀",
+            canonicalNameEn = "Fluoxetine",
+            cyp450ProfileJson = """{"strongInhibitors":["CYP2D6"]}""",
+            pregnancyLactationWarningZh = "孕期谨慎",
+            pregnancyLactationWarningEn = "Use with caution in pregnancy"
+        )
+        val dextromethorphan = ActiveMoietyDto(
+            moietyId = "moi:dxm",
+            canonicalNameZh = "右美沙芬",
+            canonicalNameEn = "Dextromethorphan",
+            cyp450ProfileJson = """{"substrates":["CYP2D6"]}"""
+        )
+        val staticRule = DrugInteractionRuleDto(
+            ruleId = "rule:test_bilingual",
+            subjectType = InteractionTargetType.MOIETY,
+            subjectId = "moi:fluoxetine",
+            objectType = InteractionTargetType.MOIETY,
+            objectId = "moi:dxm",
+            mechanismType = InteractionMechanismType.PD_SEROTONERGIC,
+            severityLevel = InteractionSeverityLevel.DANGEROUS,
+            summaryZh = "存在血清素综合征风险",
+            summaryEn = "Risk of serotonin syndrome",
+            detailZh = "请避免联用",
+            detailEn = "Avoid concomitant use"
+        )
+
+        val report = ClinicalInteractionAndSafetyEngine.evaluateInteractions(
+            activeMoieties = listOf(fluoxetine, dextromethorphan),
+            rules = listOf(staticRule)
+        )
+        val cjk = Regex("[\u4E00-\u9FFF]")
+        assertTrue(report.findings.size >= 2)
+        for (f in report.findings) {
+            val enSummary = f.localizedSummary(isZh = false)
+            assertTrue("English finding summary must not be blank", enSummary.isNotBlank())
+            assertTrue("English finding summary leaked CJK: $enSummary", !cjk.containsMatchIn(enSummary))
+            assertTrue("Chinese finding summary should remain Chinese", cjk.containsMatchIn(f.localizedSummary(isZh = true)))
+        }
+        assertEquals("Use with caution in pregnancy", fluoxetine.localizedPregnancyLactationWarning(isZh = false))
+        assertEquals("孕期谨慎", fluoxetine.localizedPregnancyLactationWarning(isZh = true))
+
+        val form = ClinicalFormulationDto(
+            formulationId = "frm:apap:500",
+            genericNameZh = "对乙酰氨基酚片",
+            genericNameEn = "Acetaminophen Tablet",
+            dosageForm = "TABLET",
+            route = "ORAL",
+            maxSingleDoseMg = 1000.0,
+            maxDailyDoseMg = 2000.0,
+            minIntervalHours = 4.0,
+            riskBannerZh = "避免含对乙酰氨基酚复方叠加",
+            riskBannerEn = "Avoid duplicate acetaminophen combinations"
+        )
+        assertEquals("Avoid duplicate acetaminophen combinations", form.localizedRiskBanner(isZh = false))
+        val detail = ClinicalFormulationDetailDto(
+            formulation = form,
+            components = listOf(FormulationComponentDto("frm:apap:500", "moi:apap", 500.0, "mg", 500.0)),
+            moieties = listOf(ActiveMoietyDto("moi:apap", "对乙酰氨基酚", "Acetaminophen"))
+        )
+        val safety = ClinicalInteractionAndSafetyEngine.evaluateSafetyGuard(
+            candidate = HistoricalExposureRecord(detail, timeHours = 2.0, doseMultiplier = 3.0),
+            recentHistory = listOf(HistoricalExposureRecord(detail, timeHours = 0.0, doseMultiplier = 2.0))
+        )
+        assertTrue(safety.alerts.isNotEmpty())
+        for (alert in safety.alerts) {
+            val enMsg = alert.localizedMessage(isZh = false)
+            assertTrue("English alert leaked CJK: $enMsg", !cjk.containsMatchIn(enMsg))
+        }
+    }
 }

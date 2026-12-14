@@ -45,4 +45,42 @@ class DataPackSecurityTest {
         assertEquals(BatchCodeType.CN_TRACE_20, cn20.codeType)
         assertEquals("8123456", cn20.lookupKey)
     }
+
+    @Test
+    fun sqliteCatalogReaderSelectBuilderFallsBackToNullForLegacyV2SchemasWithoutEnColumns() {
+        val legacyCols = setOf("formulation_id", "generic_name_zh", "risk_banner_zh")
+        val legacyFormSql = SqliteClinicalDrugCatalogReader.buildFormulationSelectColumns(legacyCols, "f.")
+        assertTrue(legacyFormSql.contains("NULL AS risk_banner_en"))
+        assertFalse(legacyFormSql.contains("f.risk_banner_en"))
+
+        val modernFormSql = SqliteClinicalDrugCatalogReader.buildFormulationSelectColumns(legacyCols + "risk_banner_en", "f.")
+        assertTrue(modernFormSql.contains("f.risk_banner_en"))
+
+        val legacyVarSql = SqliteClinicalDrugCatalogReader.buildVariantSelectColumns(emptySet(), "v.")
+        assertTrue(legacyVarSql.contains("NULL AS brand_name_en"))
+        assertTrue(legacyVarSql.contains("NULL AS manufacturer_en"))
+        assertTrue(legacyVarSql.contains("NULL AS spec_label_en"))
+        assertTrue(legacyVarSql.contains("NULL AS quantity_unit_en"))
+
+        val modernVarCols = setOf("brand_name_en", "manufacturer_en", "spec_label_en", "quantity_unit_en")
+        val modernVarSql = SqliteClinicalDrugCatalogReader.buildVariantSelectColumns(modernVarCols, "v.")
+        assertTrue(modernVarSql.contains("v.brand_name_en"))
+        assertTrue(modernVarSql.contains("v.quantity_unit_en"))
+
+        val legacyMoietySql = SqliteClinicalDrugCatalogReader.buildMoietySelectColumns(emptySet())
+        assertTrue(legacyMoietySql.contains("NULL AS pregnancy_lactation_warning_en"))
+        assertTrue(legacyMoietySql.contains("NULL AS hepatic_renal_warning_en"))
+        assertTrue(legacyMoietySql.contains("NULL AS contraindication_summary_en"))
+
+        val legacyRuleSql = SqliteClinicalDrugCatalogReader.buildInteractionRuleSelectColumns(emptySet())
+        assertTrue(legacyRuleSql.contains("NULL AS summary_en"))
+        assertTrue(legacyRuleSql.contains("NULL AS detail_en"))
+        assertTrue(legacyRuleSql.contains("NULL AS subject_route"))
+
+        val modernRuleSql = SqliteClinicalDrugCatalogReader.buildInteractionRuleSelectColumns(
+            setOf("summary_en", "detail_en", "subject_route")
+        )
+        assertTrue(modernRuleSql.contains(", summary_en, detail_en,"))
+        assertFalse(modernRuleSql.contains("NULL AS summary_en"))
+    }
 }

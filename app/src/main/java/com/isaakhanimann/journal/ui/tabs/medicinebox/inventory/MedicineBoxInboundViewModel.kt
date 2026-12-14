@@ -21,6 +21,7 @@ import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import com.isaakhanimann.journal.data.room.v2.ExpirySource
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -507,6 +508,7 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         parsed.expiryEpochDay != null -> ExpirySource.TRACE_API
                         else -> ExpirySource.MANUAL
                     }
+                    val isZh = SubstanceLocalizationHelper.isChinese()
                     state.copy(
                         resolvedCodeType = parsed.codeType,
                         barcodeResolvedLabel = parsed.codeType.name,
@@ -516,17 +518,17 @@ class MedicineBoxInboundViewModel @Inject constructor(
                         selectedFormulationDetail = detail,
                         selectedFormulation = matchedForm,
                         selectedVariantId = matchedVariant?.variantId,
-                        drugNameInput = matchedForm?.genericNameZh.orEmpty(),
+                        drugNameInput = matchedForm?.localizedGenericName(isZh).orEmpty(),
                         releaseMechanism = matchedForm?.releaseMechanism,
                         approvalOrNdcInput = matchedVariant?.approvalNumber
                             ?: if (parsed.codeType == BatchCodeType.NDC) parsed.rawCode else "",
-                        manufacturerInput = matchedVariant?.manufacturerZh.orEmpty(),
-                        brandNameInput = matchedVariant?.brandNameZh.orEmpty(),
+                        manufacturerInput = matchedVariant?.localizedManufacturer(isZh).orEmpty(),
+                        brandNameInput = matchedVariant?.localizedBrandName(isZh).orEmpty(),
                         originType = matchedVariant?.originType ?: ProductOriginType.UNKNOWN,
                         quantityInput = matchedVariant?.unitsPerPack
                             ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
                             .orEmpty(),
-                        qtyUnitInput = matchedVariant?.quantityUnitZh ?: state.qtyUnitInput,
+                        qtyUnitInput = matchedVariant?.localizedQuantityUnit(isZh) ?: state.qtyUnitInput,
                         strengthPerUnitInput = matchedVariant?.strengthPerUnit
                             ?.let { MedicineBoxMassFormatter.formatQuantity(it) }
                             .orEmpty(),

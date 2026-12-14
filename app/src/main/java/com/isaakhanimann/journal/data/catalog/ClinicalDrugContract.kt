@@ -129,9 +129,24 @@ data class ActiveMoietyDto(
     val pregnancyLactationWarningZh: String? = null,
     val hepaticRenalWarningZh: String? = null,
     val contraindicationSummaryZh: String? = null,
+    val pregnancyLactationWarningEn: String? = null,
+    val hepaticRenalWarningEn: String? = null,
+    val contraindicationSummaryEn: String? = null,
     val deprecatedAt: Long? = null,
     val replacedById: String? = null
-)
+) {
+    fun localizedName(isZh: Boolean): String =
+        if (isZh) canonicalNameZh else canonicalNameEn?.takeIf { it.isNotBlank() } ?: canonicalNameZh
+
+    fun localizedPregnancyLactationWarning(isZh: Boolean): String? =
+        if (isZh) pregnancyLactationWarningZh else pregnancyLactationWarningEn?.takeIf { it.isNotBlank() } ?: pregnancyLactationWarningZh
+
+    fun localizedHepaticRenalWarning(isZh: Boolean): String? =
+        if (isZh) hepaticRenalWarningZh else hepaticRenalWarningEn?.takeIf { it.isNotBlank() } ?: hepaticRenalWarningZh
+
+    fun localizedContraindicationSummary(isZh: Boolean): String? =
+        if (isZh) contraindicationSummaryZh else contraindicationSummaryEn?.takeIf { it.isNotBlank() } ?: contraindicationSummaryZh
+}
 
 /**
  * L1 子表：活性代谢物级联模型。
@@ -187,9 +202,16 @@ data class ClinicalFormulationDto(
     val maxDailyDoseMg: Double? = null,
     val minIntervalHours: Double? = null,
     val riskBannerZh: String? = null,
+    val riskBannerEn: String? = null,
     val deprecatedAt: Long? = null,
     val replacedById: String? = null
-)
+) {
+    fun localizedGenericName(isZh: Boolean): String =
+        if (isZh) genericNameZh else genericNameEn?.takeIf { it.isNotBlank() } ?: genericNameZh
+
+    fun localizedRiskBanner(isZh: Boolean): String? =
+        if (isZh) riskBannerZh else riskBannerEn?.takeIf { it.isNotBlank() } ?: riskBannerZh
+}
 
 /**
  * L1 <-> L2 复方组分映射模型。
@@ -222,9 +244,25 @@ data class ManufacturedProductVariantDto(
     val unitsPerPack: Double? = null,
     val strengthPerUnit: Double? = null,
     val strengthUnit: String? = null,
+    val brandNameEn: String? = null,
+    val manufacturerEn: String? = null,
+    val specLabelEn: String? = null,
+    val quantityUnitEn: String? = null,
     val deprecatedAt: Long? = null,
     val replacedById: String? = null
-)
+) {
+    fun localizedBrandName(isZh: Boolean): String? =
+        if (isZh) brandNameZh else brandNameEn?.takeIf { it.isNotBlank() } ?: brandNameZh
+
+    fun localizedManufacturer(isZh: Boolean): String? =
+        if (isZh) manufacturerZh else manufacturerEn?.takeIf { it.isNotBlank() } ?: manufacturerZh
+
+    fun localizedSpecLabel(isZh: Boolean): String =
+        if (isZh) specLabelZh else specLabelEn?.takeIf { it.isNotBlank() } ?: specLabelZh
+
+    fun localizedQuantityUnit(isZh: Boolean): String =
+        if (isZh) quantityUnitZh else quantityUnitEn?.takeIf { it.isNotBlank() } ?: quantityUnitZh
+}
 
 /**
  * 辅助条码映射模型。
@@ -255,9 +293,17 @@ data class DrugInteractionRuleDto(
     val severityLevel: InteractionSeverityLevel,
     val summaryZh: String,
     val detailZh: String? = null,
+    val summaryEn: String? = null,
+    val detailEn: String? = null,
     val sourceRef: String? = null,
     val subjectRoute: String? = null
-)
+) {
+    fun localizedSummary(isZh: Boolean): String =
+        if (isZh) summaryZh else summaryEn?.takeIf { it.isNotBlank() } ?: summaryZh
+
+    fun localizedDetail(isZh: Boolean): String? =
+        if (isZh) detailZh else detailEn?.takeIf { it.isNotBlank() } ?: detailZh
+}
 
 /**
  * 临床制剂聚合详情（跨 L1-L3，含多活性代谢物列表）。

@@ -17,6 +17,7 @@ import com.isaakhanimann.journal.data.coordinator.InboundBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionItemRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.ocr.DrugBoxTextBlock
 import com.isaakhanimann.journal.data.ocr.OfflineOcrEngine
 import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
@@ -43,6 +44,7 @@ import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxDateFo
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxGroupKeyResolver
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxMassFormatter
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxSelfLearningMatcher
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxSnapshotCodec
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -527,7 +529,9 @@ class PrescriptionInboundViewModel @Inject constructor(
             null
         } ?: variants.firstOrNull { it.unitsPerPack != null && it.unitsPerPack > 0.0 }
         val perPack = matched?.unitsPerPack ?: return null
-        val unit = matched.quantityUnitZh.takeIf { it.isNotBlank() } ?: "片"
+        val isZh = SubstanceLocalizationHelper.isChinese()
+        val unit = matched.localizedQuantityUnit(isZh).takeIf { it.isNotBlank() }
+            ?: UnitAndProfileLocalization.localizeUnit("tablet", isZh)
         return perPack to unit
     }
 

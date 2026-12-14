@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -498,16 +499,17 @@ private fun ClinicalSafetyReferenceCard(
                 }
 
                 if (!isSensitiveMasked) {
+                    val isZh = SubstanceLocalizationHelper.isChinese()
                     for (alert in safety.safetyReport.alerts) {
                         Text(
-                            text = "• ${alert.messageZh}",
+                            text = "• ${alert.localizedMessage(isZh)}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
 
                     for (finding in safety.interactionReport.findings.take(3)) {
                         Text(
-                            text = "• ${finding.summaryZh}",
+                            text = "• ${finding.localizedSummary(isZh)}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

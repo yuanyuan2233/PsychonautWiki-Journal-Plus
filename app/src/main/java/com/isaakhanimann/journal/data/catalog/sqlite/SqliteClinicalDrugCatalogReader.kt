@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 临床药理只读分片库原生 SQLite 读取器（严格使用 SQLiteDatabase.OPEN_READONLY，不经 Room）。
@@ -55,6 +56,7 @@ class SqliteClinicalDrugCatalogReader private constructor(
     )
 
     private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
+    private val tableColumnsCache = ConcurrentHashMap<String, Set<String>>()
 
     private fun resolveActiveFiles(): List<File> {
         val valid = dbFilesProvider.resolve().filter { it.isFile && it.length() > 0L }
@@ -64,6 +66,7 @@ class SqliteClinicalDrugCatalogReader private constructor(
     }
 
     override fun close() {
+        tableColumnsCache.clear()
         pool.close()
     }
 
@@ -102,9 +105,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
                     }
 
                     val hits = if (trimmed.isEmpty()) {
+                        val cols = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"))
                         queryFormulations(
                             db,
-                            "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE deprecated_at IS NULL " +
+                            "SELECT $cols FROM clinical_formulation WHERE deprecated_at IS NULL " +
                                 "ORDER BY generic_name_zh ASC LIMIT ?",
                             arrayOf(perDbLimit.toString())
                         )
@@ -159,6 +163,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
             joins.append("\nLEFT JOIN manufactured_product_variant v ON v.formulation_id = f.formulation_id AND v.deprecated_at IS NULL")
             predicates += "v.brand_name_zh LIKE ? ESCAPE '\\'"
             args += like
+            if ("brand_name_en" in getTableColumns(db, "manufactured_product_variant")) {
+                predicates += "v.brand_name_en LIKE ? ESCAPE '\\'"
+                args += like
+            }
             predicates += "v.approval_number LIKE ? ESCAPE '\\'"
             args += like
         }
@@ -177,8 +185,9 @@ class SqliteClinicalDrugCatalogReader private constructor(
         }
 
         args += safeLimit.toString()
+        val formColsAliased = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"), "f.")
         val sql = """
-            SELECT DISTINCT $FORMULATION_COLS_ALIASED
+            SELECT DISTINCT $formColsAliased
             FROM clinical_formulation f$joins
             WHERE f.deprecated_at IS NULL AND (${predicates.joinToString(" OR ")})
             ORDER BY f.generic_name_zh ASC
@@ -200,9 +209,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
             for (file in files) {
                 pool.withDatabase(file) { db ->
                     if (resolvedFormulation == null && SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")) {
+                        val cols = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"))
                         val hit = queryFormulations(
                             db,
-                            "SELECT $FORMULATION_COLS FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
+                            "SELECT $cols FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
                             arrayOf(formulationId)
                         ).firstOrNull()
                         if (hit != null) {
@@ -254,9 +264,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
                         }
                     }
                     if (SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) {
+                        val varCols = buildVariantSelectColumns(getTableColumns(db, "manufactured_product_variant"))
                         val vars = queryVariants(
                             db,
-                            "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
+                            "SELECT $varCols FROM manufactured_product_variant WHERE formulation_id = ? " +
                                 "ORDER BY origin_type ASC, variant_id ASC",
                             arrayOf(formulationId)
                         )
@@ -295,9 +306,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
             for (file in files) {
                 pool.withDatabase(file) { db ->
                     if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase
+                    val varCols = buildVariantSelectColumns(getTableColumns(db, "manufactured_product_variant"))
                     val vars = queryVariants(
                         db,
-                        "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE formulation_id = ? " +
+                        "SELECT $varCols FROM manufactured_product_variant WHERE formulation_id = ? " +
                             "ORDER BY origin_type ASC, variant_id ASC",
                         arrayOf(formulationId)
                     )
@@ -323,9 +335,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
             for (file in files) {
                 pool.withDatabase(file) { db ->
                     if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase
+                    val varCols = buildVariantSelectColumns(getTableColumns(db, "manufactured_product_variant"))
                     val vars = queryVariants(
                         db,
-                        "SELECT $VARIANT_COLS FROM manufactured_product_variant " +
+                        "SELECT $varCols FROM manufactured_product_variant " +
                             "WHERE approval_number_normalized = ? ORDER BY variant_id ASC",
                         arrayOf(norm)
                     )
@@ -372,27 +385,47 @@ class SqliteClinicalDrugCatalogReader private constructor(
                 collectTombstones(db, "manufactured_product_variant", "variant_id", tombstonedVariantIds, merged.keys)
                 collectTombstones(db, "clinical_formulation", "formulation_id", tombstonedFormulationIds, emptySet())
 
+                val varTableCols = getTableColumns(db, "manufactured_product_variant")
                 val args = ArrayList<String>()
+                val namePredicates = ArrayList<String>().apply {
+                    add("f.generic_name_zh LIKE ? ESCAPE '\\'")
+                    add("f.generic_name_en LIKE ? ESCAPE '\\'")
+                    add("v.brand_name_zh LIKE ? ESCAPE '\\'")
+                    if ("brand_name_en" in varTableCols) {
+                        add("v.brand_name_en LIKE ? ESCAPE '\\'")
+                    }
+                }
                 val where = StringBuilder(
-                    "v.deprecated_at IS NULL AND f.deprecated_at IS NULL AND " +
-                        "(f.generic_name_zh LIKE ? ESCAPE '\\' OR f.generic_name_en LIKE ? ESCAPE '\\' " +
-                        "OR v.brand_name_zh LIKE ? ESCAPE '\\')"
+                    "v.deprecated_at IS NULL AND f.deprecated_at IS NULL AND (${namePredicates.joinToString(" OR ")})"
                 )
                 val likeName = "%${SqliteReadOnlyUtils.escapeLikePattern(name)}%"
-                args += likeName
-                args += likeName
-                args += likeName
+                repeat(namePredicates.size) { args += likeName }
                 specQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    where.append(" AND v.spec_label_zh LIKE ? ESCAPE '\\'")
-                    args += "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                    val likeSpec = "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                    if ("spec_label_en" in varTableCols) {
+                        where.append(" AND (v.spec_label_zh LIKE ? ESCAPE '\\' OR v.spec_label_en LIKE ? ESCAPE '\\')")
+                        args += likeSpec
+                        args += likeSpec
+                    } else {
+                        where.append(" AND v.spec_label_zh LIKE ? ESCAPE '\\'")
+                        args += likeSpec
+                    }
                 }
                 manufacturerQuery?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                    where.append(" AND v.manufacturer_zh LIKE ? ESCAPE '\\'")
-                    args += "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                    val likeMfr = "%${SqliteReadOnlyUtils.escapeLikePattern(it)}%"
+                    if ("manufacturer_en" in varTableCols) {
+                        where.append(" AND (v.manufacturer_zh LIKE ? ESCAPE '\\' OR v.manufacturer_en LIKE ? ESCAPE '\\')")
+                        args += likeMfr
+                        args += likeMfr
+                    } else {
+                        where.append(" AND v.manufacturer_zh LIKE ? ESCAPE '\\'")
+                        args += likeMfr
+                    }
                 }
                 args += perDbLimit.toString()
+                val varColsAliased = buildVariantSelectColumns(varTableCols, "v.")
                 val sql = """
-                    SELECT $VARIANT_COLS_ALIASED
+                    SELECT $varColsAliased
                     FROM manufactured_product_variant v
                     INNER JOIN clinical_formulation f ON f.formulation_id = v.formulation_id
                     WHERE $where
@@ -474,13 +507,15 @@ class SqliteClinicalDrugCatalogReader private constructor(
                     val hasVariant = SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")
                     val hasComponent = SqliteReadOnlyUtils.hasTable(db, "formulation_component")
 
+                    val formCols = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"))
+                    val formColsAliased = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"), "f.")
                     for ((targetType, targetId) in targets) {
                         when (targetType) {
                             "FORMULATION" -> {
                                 if (targetId in tombstonedFormulationIds) continue
                                 queryFormulations(
                                     db,
-                                    "SELECT $FORMULATION_COLS FROM clinical_formulation " +
+                                    "SELECT $formCols FROM clinical_formulation " +
                                         "WHERE formulation_id = ? AND deprecated_at IS NULL LIMIT 1",
                                     arrayOf(targetId)
                                 ).firstOrNull()?.let { return@withDatabase it }
@@ -490,7 +525,7 @@ class SqliteClinicalDrugCatalogReader private constructor(
                                 queryFormulations(
                                     db,
                                     """
-                                    SELECT $FORMULATION_COLS_ALIASED
+                                    SELECT $formColsAliased
                                     FROM clinical_formulation f
                                     INNER JOIN manufactured_product_variant v ON v.formulation_id = f.formulation_id
                                     WHERE v.variant_id = ? AND v.deprecated_at IS NULL AND f.deprecated_at IS NULL
@@ -504,7 +539,7 @@ class SqliteClinicalDrugCatalogReader private constructor(
                                 queryFormulations(
                                     db,
                                     """
-                                    SELECT $FORMULATION_COLS_ALIASED
+                                    SELECT $formColsAliased
                                     FROM clinical_formulation f
                                     INNER JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
                                     WHERE fc.moiety_id = ? AND f.deprecated_at IS NULL
@@ -544,9 +579,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
             var hitTombstone = false
             val hit = pool.withDatabase(file) { db ->
                 if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase null
+                val varCols = buildVariantSelectColumns(getTableColumns(db, "manufactured_product_variant"))
                 val found = queryVariants(
                     db,
-                    "SELECT $VARIANT_COLS FROM manufactured_product_variant WHERE variant_id = ? LIMIT 1",
+                    "SELECT $varCols FROM manufactured_product_variant WHERE variant_id = ? LIMIT 1",
                     arrayOf(variantId)
                 ).firstOrNull() ?: return@withDatabase null
                 if (found.deprecatedAt != null) {
@@ -631,14 +667,11 @@ class SqliteClinicalDrugCatalogReader private constructor(
         for (file in resolveActiveFiles()) {
             pool.withDatabase(file) { db ->
                 if (!SqliteReadOnlyUtils.hasTable(db, "drug_interaction_rule")) return@withDatabase
-                val hasSubjectRouteCol = hasColumn(db, "drug_interaction_rule", "subject_route")
-                val subjectRouteSelect = if (hasSubjectRouteCol) ", subject_route" else ""
+                val ruleCols = buildInteractionRuleSelectColumns(getTableColumns(db, "drug_interaction_rule"))
                 for ((subjTypeName, batchIds) in subjectBatches) {
                     val placeholders = batchIds.joinToString(",") { "?" }
                     val sql = """
-                        SELECT rule_id, subject_type, subject_id, object_type, object_id,
-                               mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier,
-                               is_prodrug_blocked, severity_level, summary_zh, detail_zh, source_ref$subjectRouteSelect
+                        SELECT $ruleCols
                         FROM drug_interaction_rule
                         WHERE subject_type = ? AND subject_id IN ($placeholders)
                     """.trimIndent()
@@ -668,8 +701,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
                                     severityLevel = parseEnum(c.getString(10), InteractionSeverityLevel.INFO),
                                     summaryZh = c.getString(11),
                                     detailZh = c.getStringOrNull(12),
-                                    sourceRef = c.getStringOrNull(13),
-                                    subjectRoute = if (hasSubjectRouteCol) c.getStringOrNull(14) else null
+                                    summaryEn = c.getStringOrNull(13),
+                                    detailEn = c.getStringOrNull(14),
+                                    sourceRef = c.getStringOrNull(15),
+                                    subjectRoute = c.getStringOrNull(16)
                                 )
                             }
                         }
@@ -717,7 +752,8 @@ class SqliteClinicalDrugCatalogReader private constructor(
                     minIntervalHours = c.getDoubleOrNull(25),
                     riskBannerZh = c.getStringOrNull(26),
                     deprecatedAt = c.getLongOrNull(27),
-                    replacedById = c.getStringOrNull(28)
+                    replacedById = c.getStringOrNull(28),
+                    riskBannerEn = c.getStringOrNull(29)
                 )
             }
         }
@@ -747,15 +783,12 @@ class SqliteClinicalDrugCatalogReader private constructor(
 
     private fun queryMoietiesByIds(db: SQLiteDatabase, moietyIds: List<String>): List<ActiveMoietyDto> {
         if (moietyIds.isEmpty()) return emptyList()
+        val moietyCols = buildMoietySelectColumns(getTableColumns(db, "active_moiety"))
         val out = ArrayList<ActiveMoietyDto>(moietyIds.size)
         for (batch in moietyIds.distinct().chunked(SqliteReadOnlyUtils.IN_CLAUSE_BATCH_SIZE)) {
             val placeholders = batch.joinToString(",") { "?" }
             db.rawQuery(
-                "SELECT moiety_id, canonical_name_zh, canonical_name_en, inn_name, atc_code, " +
-                    "pharma_class_codes_json, receptor_profile_json, cyp450_profile_json, " +
-                    "reference_half_life_hours, default_washout_hours, pregnancy_lactation_warning_zh, " +
-                    "hepatic_renal_warning_zh, contraindication_summary_zh, deprecated_at, replaced_by_id " +
-                    "FROM active_moiety WHERE moiety_id IN ($placeholders)",
+                "SELECT $moietyCols FROM active_moiety WHERE moiety_id IN ($placeholders)",
                 batch.toTypedArray()
             ).use { c ->
                 while (c.moveToNext()) {
@@ -774,7 +807,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
                         hepaticRenalWarningZh = c.getStringOrNull(11),
                         contraindicationSummaryZh = c.getStringOrNull(12),
                         deprecatedAt = c.getLongOrNull(13),
-                        replacedById = c.getStringOrNull(14)
+                        replacedById = c.getStringOrNull(14),
+                        pregnancyLactationWarningEn = c.getStringOrNull(15),
+                        hepaticRenalWarningEn = c.getStringOrNull(16),
+                        contraindicationSummaryEn = c.getStringOrNull(17)
                     )
                 }
             }
@@ -840,22 +876,28 @@ class SqliteClinicalDrugCatalogReader private constructor(
                     strengthPerUnit = c.getDoubleOrNull(11),
                     strengthUnit = c.getStringOrNull(12),
                     deprecatedAt = c.getLongOrNull(13),
-                    replacedById = c.getStringOrNull(14)
+                    replacedById = c.getStringOrNull(14),
+                    brandNameEn = c.getStringOrNull(15),
+                    manufacturerEn = c.getStringOrNull(16),
+                    specLabelEn = c.getStringOrNull(17),
+                    quantityUnitEn = c.getStringOrNull(18)
                 )
             }
         }
         return out
     }
 
-    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
-        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
-            while (c.moveToNext()) {
-                if (c.getString(1).equals(column, ignoreCase = true)) {
-                    return true
+    private fun getTableColumns(db: SQLiteDatabase, table: String): Set<String> {
+        val cacheKey = "${db.path}|$table"
+        return tableColumnsCache.computeIfAbsent(cacheKey) {
+            val cols = LinkedHashSet<String>()
+            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+                while (c.moveToNext()) {
+                    cols += c.getString(1).lowercase(Locale.ROOT)
                 }
             }
+            cols
         }
-        return false
     }
 
     private fun Cursor.getStringOrNull(idx: Int): String? = if (isNull(idx)) null else getString(idx)
@@ -908,6 +950,45 @@ class SqliteClinicalDrugCatalogReader private constructor(
             "v.variant_id, v.formulation_id, v.brand_name_zh, v.manufacturer_zh, v.origin_type, " +
                 "v.approval_number, v.approval_number_normalized, v.insurance_code_prefix, v.spec_label_zh, " +
                 "v.quantity_unit_zh, v.units_per_pack, v.strength_per_unit, v.strength_unit, v.deprecated_at, v.replaced_by_id"
+
+        private fun optionalColExpr(existingCols: Set<String>, column: String, aliasPrefix: String = ""): String {
+            return if (column in existingCols) "$aliasPrefix$column" else "NULL AS $column"
+        }
+
+        internal fun buildFormulationSelectColumns(existingCols: Set<String>, aliasPrefix: String = ""): String {
+            val base = if (aliasPrefix == "f.") FORMULATION_COLS_ALIASED else FORMULATION_COLS
+            return "$base, ${optionalColExpr(existingCols, "risk_banner_en", aliasPrefix)}"
+        }
+
+        internal fun buildVariantSelectColumns(existingCols: Set<String>, aliasPrefix: String = ""): String {
+            val base = if (aliasPrefix == "v.") VARIANT_COLS_ALIASED else VARIANT_COLS
+            val extras = listOf("brand_name_en", "manufacturer_en", "spec_label_en", "quantity_unit_en")
+                .joinToString(", ") { optionalColExpr(existingCols, it, aliasPrefix) }
+            return "$base, $extras"
+        }
+
+        internal fun buildMoietySelectColumns(existingCols: Set<String>): String {
+            val base = "moiety_id, canonical_name_zh, canonical_name_en, inn_name, atc_code, " +
+                "pharma_class_codes_json, receptor_profile_json, cyp450_profile_json, " +
+                "reference_half_life_hours, default_washout_hours, pregnancy_lactation_warning_zh, " +
+                "hepatic_renal_warning_zh, contraindication_summary_zh, deprecated_at, replaced_by_id"
+            val extras = listOf(
+                "pregnancy_lactation_warning_en",
+                "hepatic_renal_warning_en",
+                "contraindication_summary_en",
+            ).joinToString(", ") { optionalColExpr(existingCols, it) }
+            return "$base, $extras"
+        }
+
+        internal fun buildInteractionRuleSelectColumns(existingCols: Set<String>): String {
+            val summaryEn = optionalColExpr(existingCols, "summary_en")
+            val detailEn = optionalColExpr(existingCols, "detail_en")
+            val subjectRoute = optionalColExpr(existingCols, "subject_route")
+            return "rule_id, subject_type, subject_id, object_type, object_id, " +
+                "mechanism_type, enzyme_code, half_life_multiplier, active_metabolite_multiplier, " +
+                "is_prodrug_blocked, severity_level, summary_zh, detail_zh, $summaryEn, $detailEn, " +
+                "source_ref, $subjectRoute"
+        }
 
         fun normalizeApprovalNumber(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
