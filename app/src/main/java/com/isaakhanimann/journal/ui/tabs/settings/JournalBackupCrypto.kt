@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.ui.tabs.settings
 
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -27,8 +28,11 @@ data class EncryptedJournalBackupContainer(
     val ciphertextBase64: String
 )
 
-class InvalidBackupPassphraseException(message: String, cause: Throwable? = null) :
-    GeneralSecurityException(message, cause)
+class InvalidBackupPassphraseException(
+    message: String,
+    cause: Throwable? = null,
+    val code: DomainMessageCode = DomainMessageCode.CRYPTO_DECRYPT_FAILED
+) : GeneralSecurityException(message, cause)
 
 /**
  * 基于口令的 AES-256-GCM 本地备份加密容器：
@@ -92,21 +96,24 @@ object JournalBackupCrypto {
 
     fun decrypt(envelopeJson: String, passphrase: CharArray): String {
         if (passphrase.isEmpty()) {
-            throw InvalidBackupPassphraseException("口令不能为空")
+            throw InvalidBackupPassphraseException(
+                message = "Backup passphrase must not be empty",
+                code = DomainMessageCode.CRYPTO_PASSPHRASE_EMPTY
+            )
         }
         val container = try {
             json.decodeFromString<EncryptedJournalBackupContainer>(envelopeJson.trim())
         } catch (e: Exception) {
-            throw IllegalArgumentException("无效的加密备份容器格式", e)
+            throw IllegalArgumentException("Invalid encrypted backup container format", e)
         }
         require(container.format == FORMAT_V1 && container.version == 1) {
-            "不支持的加密备份版本：${container.format} v${container.version}"
+            "Unsupported encrypted backup version: ${container.format} v${container.version}"
         }
         require(container.kdf == KDF_ALGORITHM) {
-            "不支持的密钥派生算法：${container.kdf}"
+            "Unsupported key derivation algorithm: ${container.kdf}"
         }
         require(container.iterations in MIN_ITERATIONS..MAX_ITERATIONS) {
-            "非法的 KDF 迭代次数：${container.iterations}"
+            "Invalid KDF iteration count: ${container.iterations}"
         }
 
         val decoder = Base64.getDecoder()
@@ -114,7 +121,7 @@ object JournalBackupCrypto {
         val iv = decoder.decode(container.ivBase64)
         val ciphertext = decoder.decode(container.ciphertextBase64)
         require(salt.size >= 8 && iv.size == IV_BYTES && ciphertext.size > GCM_TAG_BITS / 8) {
-            "加密备份头参数损坏"
+            "Corrupted encrypted backup header parameters"
         }
 
         val keyBytes = deriveAesKey(passphrase, salt, container.iterations)
@@ -125,7 +132,11 @@ object JournalBackupCrypto {
             val plainBytes = cipher.doFinal(ciphertext)
             String(plainBytes, Charsets.UTF_8)
         } catch (e: AEADBadTagException) {
-            throw InvalidBackupPassphraseException("备份口令错误或密文已被篡改", e)
+            throw InvalidBackupPassphraseException(
+                message = "Incorrect backup passphrase or tampered ciphertext",
+                cause = e,
+                code = DomainMessageCode.CRYPTO_DECRYPT_FAILED
+            )
         } finally {
             passphrase.fill('\u0000')
             keyBytes.fill(0)

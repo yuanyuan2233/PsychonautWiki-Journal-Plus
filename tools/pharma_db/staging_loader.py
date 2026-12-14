@@ -4,9 +4,9 @@
 
 严格执行：
 1. 主键归一化：ing:sub_<x> / ing:<x> -> moi:<x>（已验证无碰撞）；
-2. 核心库严格剔除无 ATC 且无临床制剂的非临床/娱乐 ing:sub_* 物质，及全部 frm:sub_* 自动桥接制剂；
+2. 完整保留 Task01–04 采集的临床与既有物质 L1/L2（含 frm:sub_* 与无 ATC 的娱乐/本土物质），仅过滤显式废弃（且无活跃覆盖）的条目；
 3. frm:apap_codeine:tablet:ir:500_8_4mg 归一化并入探针 frm:acetaminophen_codeine:tablet:ir:500_8_4mg；
-4. 西药核心与中成药扩展（frm:tcm_*）严格分流：core-pharma 仅含西药临床资产，pharma-ext-tcm-common 承载中成药与闭合 L1。
+4. 西药核心与中成药扩展（frm:tcm_*）分片路由：core-pharma 承载西药/既有物质及带标准 WHO ATC 的化学成分，pharma-ext-tcm-common 独立分片承载中成药与闭合 L1。
 """
 
 from __future__ import annotations
@@ -216,6 +216,7 @@ def load_staging_bundle(
     # 1. 收集并融合 L1 (seed -> task01 -> task02 -> task04)
     seed_m_ids = {m["moiety_id"] for m in seed_moieties}
     l1_all: dict[str, dict[str, Any]] = {m["moiety_id"]: dict(m) for m in seed_moieties}
+    active_l1_ids: set[str] = set(seed_m_ids)
     deprecated_l1: set[str] = set()
     tcm_only_l1_ids: set[str] = set()
     staging_l1_raw_by_task: list[tuple[str, str, dict[str, Any]]] = []
@@ -230,7 +231,14 @@ def load_staging_bundle(
                 conv = _convert_moiety(m)
                 mid = conv["moiety_id"]
                 if jf.name == "202612_task04_tcm_ext_001.json":
-                    tcm_only_l1_ids.add(mid)
+                    # 仅将无标准 WHO ATC 的纯中药/植物复方提取物归为纯 TCM 独占；
+                    # 含标准西药 ATC 码的化学成分（如维生素C、安乃近、吗啉胍、芦丁）同时保留进 core_l1。
+                    if not conv.get("atc_code"):
+                        tcm_only_l1_ids.add(mid)
+                    else:
+                        active_l1_ids.add(mid)
+                else:
+                    active_l1_ids.add(mid)
                 staging_l1_raw_by_task.append((tname, jf.name, conv))
                 if mid in l1_all:
                     l1_all[mid] = _merge_moiety(l1_all[mid], conv, protect_seed_classes=(mid in seed_m_ids))
@@ -249,9 +257,6 @@ def load_staging_bundle(
             d = json.loads(jf.read_text(encoding="utf-8"))
             for f in d.get("clinical_formulations", []):
                 if f.get("deprecated_at"):
-                    continue
-                raw_fid = f["formulation_id"]
-                if raw_fid.startswith("frm:sub_"):
                     continue
                 conv = _convert_formulation(f)
                 fid = conv["formulation_id"]
@@ -278,39 +283,20 @@ def load_staging_bundle(
                 conv = _convert_metabolite(met)
                 met_all[conv["metabolite_id"]] = conv
 
-    # 4. 筛选核心西药库有效 L1（剔除无 ATC 且未被引用的娱乐/非临床物质及纯 TCM 独占成分）
+    # 4. 筛选核心库有效 L1（保留全部活跃临床与既有/娱乐成分，仅跳过无活跃覆盖的废弃条目与纯中草药独占成分）
     used_in_western_l2 = {c[0] for f in western_l2 for c in f.get("components", [])}
     used_in_tcm_l2 = {c[0] for f in tcm_l2 for c in f.get("components", [])}
-    used_in_mets = {m["parent_moiety_id"] for m in met_all.values()}
-
-    # 注意：判断是否为临床物质时，需参考原始 staging ID 是否非 sub_、是否有 atc_code 或被引用
-    raw_non_sub_ids: set[str] = set(seed_m_ids)
-    for tname in ("task01_intl_baseline", "task02_fda_ema_pk", "task04_nmpa_formulations"):
-        for jf in task_files[tname]:
-            if jf.name == "202612_task04_tcm_ext_001.json":
-                continue
-            d = json.loads(jf.read_text(encoding="utf-8"))
-            for m in d.get("active_moieties", []):
-                if not m.get("deprecated_at") and not m["moiety_id"].startswith("ing:sub_"):
-                    raw_non_sub_ids.add(map_moiety_id(m["moiety_id"]))
 
     core_l1: list[dict[str, Any]] = []
     core_l1_ids: set[str] = set()
     for mid, m in sorted(l1_all.items()):
-        if mid in deprecated_l1 and mid not in seed_m_ids:
+        if mid in deprecated_l1 and mid not in active_l1_ids:
             continue
-        is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in raw_non_sub_ids) and (mid not in used_in_western_l2)
+        is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in active_l1_ids) and (mid not in used_in_western_l2)
         if is_tcm_exclusive:
             continue
-        keep = (
-            (mid in raw_non_sub_ids)
-            or bool(m.get("atc_code"))
-            or (mid in used_in_western_l2)
-            or (mid in used_in_mets)
-        )
-        if keep:
-            core_l1.append(m)
-            core_l1_ids.add(mid)
+        core_l1.append(m)
+        core_l1_ids.add(mid)
 
     core_mets = [m for m in sorted(met_all.values(), key=lambda x: x["metabolite_id"]) if m["parent_moiety_id"] in core_l1_ids]
 

@@ -77,7 +77,7 @@ fun DataPackManageEntry(
             onDismissRequest = { pendingRemovePack = null },
             title = { Text(stringResource(R.string.settings_datapack_remove_confirm_title)) },
             text = {
-                Text(stringResource(R.string.settings_datapack_remove_confirm_desc, targetPack.displayName))
+                Text(stringResource(R.string.settings_datapack_remove_confirm_desc, localizedPackDisplayName(targetPack)))
             },
             confirmButton = {
                 TextButton(
@@ -351,15 +351,8 @@ private fun InstalledPackRowCard(
                 tint = MaterialTheme.colorScheme.primary
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val localizedPackName = when (pack.packType) {
-                    DataPackType.CORE_PHARMA -> stringResource(R.string.datapack_name_core_pharma, pack.packId)
-                    DataPackType.PHARMA_OVERLAY -> stringResource(R.string.datapack_name_pharma_overlay, pack.packId)
-                    DataPackType.PHARMA_EXTENSION -> stringResource(R.string.datapack_name_pharma_extension, pack.packId)
-                    DataPackType.REGION_PHARMACY -> stringResource(R.string.datapack_name_region_pharmacy, pack.cityCode ?: pack.packId)
-                    DataPackType.OCR_MODEL -> stringResource(R.string.datapack_name_ocr_model, pack.packId)
-                }
                 Text(
-                    text = localizedPackName,
+                    text = localizedPackDisplayName(pack),
                     style = MaterialTheme.typography.bodyMedium
                 )
                 val sizeText = if (pack.localSizeBytes >= 1024 * 1024) {
@@ -391,6 +384,15 @@ private fun InstalledPackRowCard(
             }
         }
     }
+}
+
+@Composable
+private fun localizedPackDisplayName(pack: InstalledDataPackState): String = when (pack.packType) {
+    DataPackType.CORE_PHARMA -> stringResource(R.string.datapack_name_core_pharma, pack.packId)
+    DataPackType.PHARMA_OVERLAY -> stringResource(R.string.datapack_name_pharma_overlay, pack.packId)
+    DataPackType.PHARMA_EXTENSION -> stringResource(R.string.datapack_name_pharma_extension, pack.packId)
+    DataPackType.REGION_PHARMACY -> stringResource(R.string.datapack_name_region_pharmacy, pack.cityCode ?: pack.packId)
+    DataPackType.OCR_MODEL -> stringResource(R.string.datapack_name_ocr_model, pack.packId)
 }
 
 private val SUPPORTED_PACK_MIME_TYPES = arrayOf(

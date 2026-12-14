@@ -56,9 +56,9 @@ class PrescriptionPhotoVault @Inject constructor(
         rawBytes: ByteArray,
         rotationDegrees: Int = 0
     ): String = withContext(Dispatchers.IO) {
-        require(rawBytes.isNotEmpty()) { "处方图片数据为空" }
+        require(rawBytes.isNotEmpty()) { "Prescription image data is empty" }
         val normalizedJpeg = compressToJpeg(rawBytes, rotationDegrees)
-            ?: throw IOException("无法解码处方图片")
+            ?: throw IOException("Unable to decode prescription image")
         savePrecompressedBytes(
             prescriptionUid = prescriptionUid,
             pageIndex = pageIndex,
@@ -74,11 +74,11 @@ class PrescriptionPhotoVault @Inject constructor(
         pageIndex: Int,
         jpegBytes: ByteArray
     ): String = withContext(Dispatchers.IO) {
-        require(jpegBytes.isNotEmpty()) { "处方图片字节为空" }
+        require(jpegBytes.isNotEmpty()) { "Prescription image bytes are empty" }
         val safeUid = sanitizeSegment(prescriptionUid)
         val fileName = "${safeUid}_p${pageIndex.coerceAtLeast(0)}.enc"
         val targetFile = resolveSafeFile(fileName)
-            ?: throw SecurityException("非法处方图片文件名: $fileName")
+            ?: throw SecurityException("Invalid prescription photo filename: $fileName")
 
         val key = getOrCreateSecretKey()
         val iv = ByteArray(GCM_IV_LENGTH).also { random.nextBytes(it) }

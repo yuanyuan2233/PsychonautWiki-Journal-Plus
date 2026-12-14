@@ -13,6 +13,7 @@ import com.isaakhanimann.journal.data.datapack.DataPackSyncResult
 import com.isaakhanimann.journal.data.datapack.InstalledDataPackState
 import com.isaakhanimann.journal.data.datapack.RegionProfile
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
+import com.isaakhanimann.journal.ui.utils.toStringRes
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -139,7 +140,7 @@ class DataPackManageViewModel @Inject constructor(
                             isError = true
                         )
                         is DataPackSyncResult.Failed -> DataPackStatusFeedback(
-                            messageRes = mapDataPackFailureRes(result.reason),
+                            messageRes = result.messageCode.toStringRes(),
                             isError = true
                         )
                     }
@@ -188,21 +189,6 @@ class DataPackManageViewModel @Inject constructor(
                     busyFlow.value = false
                 }
             }
-        }
-    }
-
-    @StringRes
-    private fun mapDataPackFailureRes(reason: String): Int {
-        return when {
-            reason.contains("未签名") -> R.string.datapack_err_unsigned_rejected
-            reason.contains("签名") -> R.string.datapack_err_signature_invalid
-            reason.contains("SHA-256") || reason.contains("完整性") || reason.contains("体积") ->
-                R.string.datapack_err_integrity_failed
-            reason.contains("为空") || reason.contains("不存在") || reason.contains("无法打开") ->
-                R.string.datapack_err_file_empty
-            reason.contains("无法识别") || reason.contains("不受支持") || reason.contains("格式") ->
-                R.string.datapack_err_format_unsupported
-            else -> R.string.datapack_err_import_failed
         }
     }
 

@@ -1,6 +1,7 @@
 package com.isaakhanimann.journal.data.catalog.sqlite
 
 import com.isaakhanimann.journal.data.catalog.PackageCodeType
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.inventory.DrugCodePreParser
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import org.junit.Assert.assertEquals
@@ -25,7 +26,8 @@ class DataPackSecurityTest {
             goldenCheck = GoldenCheckSpecDto()
         )
         assertFalse("非法探针表 sqlite_master 必须被白名单拦截", res.isValid)
-        assertTrue(res.errors.any { it.contains("非法探针表名或列名") })
+        assertTrue(DomainMessageCode.GOLDEN_PROBE_INVALID_IDENTIFIER in res.errorCodes)
+        assertTrue(res.errors.any { it.contains("Invalid probe table or column") })
     }
 
     @Test

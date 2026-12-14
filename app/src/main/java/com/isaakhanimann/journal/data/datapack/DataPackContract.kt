@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.datapack
 
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -42,7 +43,10 @@ data class InstalledDataPackState(
 sealed interface DataPackSyncResult {
     data class Success(val updatedPackIds: List<String>) : DataPackSyncResult
     data object BlockedPureOffline : DataPackSyncResult
-    data class Failed(val reason: String) : DataPackSyncResult
+    data class Failed(
+        val reason: String,
+        val messageCode: DomainMessageCode = DomainMessageCode.DATAPACK_IMPORT_FAILED
+    ) : DataPackSyncResult
 }
 
 /**

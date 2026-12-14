@@ -21,6 +21,8 @@ fun DomainMessageCode.toStringRes(): Int = when (this) {
     DomainMessageCode.DATAPACK_INVALID_PATH -> R.string.domain_datapack_invalid_path
     DomainMessageCode.DATAPACK_UNSIGNED_REJECTED -> R.string.datapack_err_unsigned_rejected
     DomainMessageCode.DATAPACK_VERIFICATION_FAILED -> R.string.datapack_err_integrity_failed
+    DomainMessageCode.DATAPACK_FILE_EMPTY -> R.string.datapack_err_file_empty
+    DomainMessageCode.DATAPACK_FORMAT_UNSUPPORTED -> R.string.datapack_err_format_unsupported
     DomainMessageCode.DATAPACK_IMPORT_FAILED -> R.string.datapack_err_import_failed
     DomainMessageCode.DATAPACK_REMOVE_FAILED -> R.string.datapack_err_remove_failed
 

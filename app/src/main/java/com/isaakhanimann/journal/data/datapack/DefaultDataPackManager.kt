@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.util.Log
 import com.isaakhanimann.journal.BuildConfig
+import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.catalog.sqlite.DataPackDescriptorDto
 import com.isaakhanimann.journal.data.catalog.sqlite.GoldenCheckSpecDto
 import com.isaakhanimann.journal.data.catalog.sqlite.ManifestEnvelopeVerifier
@@ -12,6 +13,7 @@ import com.isaakhanimann.journal.data.catalog.sqlite.ManifestValidationPolicy
 import com.isaakhanimann.journal.data.catalog.sqlite.ManifestVerifyResult
 import com.isaakhanimann.journal.data.catalog.sqlite.PackPublicKeyRegistry
 import com.isaakhanimann.journal.data.catalog.sqlite.SqliteGoldenPackValidator
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -101,9 +103,15 @@ class DefaultDataPackManager @Inject constructor(
             val profile = userPreferences.regionProfileFlow.first()
             val url = endpointProvider.getManifestUrl(profile)
             if (url.isBlank()) {
-                return@withLock DataPackSyncResult.Failed("尚未配置远端清单地址，当前仅支持本地离线包")
+                return@withLock DataPackSyncResult.Failed(
+                    reason = "Remote manifest URL is not configured; only local offline packs are supported",
+                    messageCode = DomainMessageCode.DATAPACK_NO_REMOTE_MANIFEST
+                )
             }
-            DataPackSyncResult.Failed("当前版本仅启用本地静态包与 SAF 导入，远端清单拉取尚未配置")
+            DataPackSyncResult.Failed(
+                reason = "Only local static packs and SAF import are enabled in this build",
+                messageCode = DomainMessageCode.DATAPACK_NO_REMOTE_MANIFEST
+            )
         }
     }
 
@@ -117,7 +125,10 @@ class DefaultDataPackManager @Inject constructor(
             if (existing != null && existing.dbFile.isFile) {
                 return@withLock DataPackSyncResult.Success(listOf(packId))
             }
-            DataPackSyncResult.Failed("未找到远端分片包：$packId（可通过本地导入加载已签名数据包）")
+            DataPackSyncResult.Failed(
+                reason = "Remote data pack not found: $packId (import a signed local pack instead)",
+                messageCode = DomainMessageCode.DATAPACK_PACK_NOT_FOUND
+            )
         }
     }
 
@@ -131,7 +142,10 @@ class DefaultDataPackManager @Inject constructor(
         syncMutex.withLock {
             val source = File(filePath)
             if (!source.isFile || source.length() == 0L) {
-                return@withLock DataPackSyncResult.Failed("本地数据包文件不存在或为空")
+                return@withLock DataPackSyncResult.Failed(
+                    reason = "Local data pack file does not exist or is empty",
+                    messageCode = DomainMessageCode.DATAPACK_FILE_EMPTY
+                )
             }
             val resolvedManifest = manifestJson ?: findSiblingManifestText(source)
             importFromSourceFileLocked(
@@ -155,14 +169,20 @@ class DefaultDataPackManager @Inject constructor(
                 Uri.parse(uriString)
             } catch (e: Exception) {
                 Log.w(TAG, "Invalid SAF URI", e)
-                return@withLock DataPackSyncResult.Failed("无效的文件路径")
+                return@withLock DataPackSyncResult.Failed(
+                    reason = "Invalid file URI",
+                    messageCode = DomainMessageCode.DATAPACK_INVALID_PATH
+                )
             }
 
             val stagingDir = File(rootDir, "staging").apply { mkdirs() }
             val stagedInput = File(stagingDir, "uri_src_${System.currentTimeMillis()}.tmp")
             try {
                 val inputStream = appContext.contentResolver.openInputStream(uri)
-                    ?: return@withLock DataPackSyncResult.Failed("无法打开所选文件")
+                    ?: return@withLock DataPackSyncResult.Failed(
+                        reason = "Unable to open selected file URI",
+                        messageCode = DomainMessageCode.DATAPACK_FILE_EMPTY
+                    )
                 inputStream.use { stream ->
                     copyStreamBounded(
                         input = stream,
@@ -171,7 +191,10 @@ class DefaultDataPackManager @Inject constructor(
                     )
                 }
                 if (!stagedInput.isFile || stagedInput.length() == 0L) {
-                    return@withLock DataPackSyncResult.Failed("所选数据包文件为空")
+                    return@withLock DataPackSyncResult.Failed(
+                        reason = "Selected data pack file is empty",
+                        messageCode = DomainMessageCode.DATAPACK_FILE_EMPTY
+                    )
                 }
                 importFromSourceFileLocked(
                     source = stagedInput,
@@ -184,7 +207,10 @@ class DefaultDataPackManager @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "importLocalPackUri failed", e)
-                DataPackSyncResult.Failed("本地导入失败，请确认文件格式与签名完整")
+                DataPackSyncResult.Failed(
+                    reason = "Local pack import failed: ${e.message}",
+                    messageCode = DomainMessageCode.DATAPACK_IMPORT_FAILED
+                )
             } finally {
                 stagedInput.delete()
             }
@@ -209,14 +235,20 @@ class DefaultDataPackManager @Inject constructor(
                 val extracted = extractSignedZipBundle(
                     zipFile = source,
                     artifactOut = tempZipArtifact
-                ) ?: return DataPackSyncResult.Failed("ZIP 包内缺少有效的数据文件或结构不受支持")
+                ) ?: return DataPackSyncResult.Failed(
+                    reason = "ZIP archive is missing a valid data pack artifact or uses an unsupported layout",
+                    messageCode = DomainMessageCode.DATAPACK_FORMAT_UNSUPPORTED
+                )
                 manifestText = manifestText ?: extracted.manifestJson
                 artifactFile = tempZipArtifact
             }
 
             val artifactBytesSize = artifactFile.length()
             if (artifactBytesSize <= 0L || artifactBytesSize > MAX_IMPORT_UNCOMPRESSED_BYTES) {
-                return DataPackSyncResult.Failed("本地数据包体积异常或超出单包上限")
+                return DataPackSyncResult.Failed(
+                    reason = "Local data pack size is invalid or exceeds single-pack limit",
+                    messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                )
             }
             val artifactSha256 = sha256FileHex(artifactFile)
 
@@ -237,14 +269,20 @@ class DefaultDataPackManager @Inject constructor(
             }
 
             if (!tempDb.isFile || tempDb.length() == 0L) {
-                return DataPackSyncResult.Failed("解压后的数据库文件为空")
+                return DataPackSyncResult.Failed(
+                    reason = "Decompressed SQLite database file is empty",
+                    messageCode = DomainMessageCode.DATAPACK_FILE_EMPTY
+                )
             }
 
             val meta = readPackMeta(tempDb)
             val resolvedType = parsePackType(meta["pack_type"])
                 ?: packTypeHint
                 ?: inferPackTypeFromSchema(tempDb)
-                ?: return DataPackSyncResult.Failed("无法识别数据包类型（缺少 pack_meta 或核心表）")
+                ?: return DataPackSyncResult.Failed(
+                    reason = "Unable to recognize data pack type (missing pack_meta or core tables)",
+                    messageCode = DomainMessageCode.DATAPACK_FORMAT_UNSUPPORTED
+                )
 
             val packId = meta["pack_id"]?.takeIf { it.isNotBlank() }
                 ?: fallbackName.ifBlank { "imported_${resolvedType.name.lowercase(Locale.ROOT)}" }
@@ -265,28 +303,46 @@ class DefaultDataPackManager @Inject constructor(
                     is ManifestVerifyResult.Valid -> verifyRes.payload
                     is ManifestVerifyResult.Invalid -> {
                         Log.w(TAG, "Import manifest signature check failed: ${verifyRes.reason}")
-                        return DataPackSyncResult.Failed("数据包签名校验未通过，已拒绝导入")
+                        return DataPackSyncResult.Failed(
+                            reason = "Data pack manifest verification failed: ${verifyRes.reason}",
+                            messageCode = verifyRes.code
+                        )
                     }
                 }
                 val descriptor = payload.packs.firstOrNull { it.packId == packId }
                     ?: payload.packs.singleOrNull()
-                    ?: return DataPackSyncResult.Failed("签名清单中未包含匹配的数据包描述：$packId")
+                    ?: return DataPackSyncResult.Failed(
+                        reason = "Signed manifest does not contain matching pack descriptor: $packId",
+                        messageCode = DomainMessageCode.MANIFEST_SIGNATURE_INVALID
+                    )
 
                 val matchedArtifact = descriptor.artifacts.firstOrNull {
                     it.sha256.equals(artifactSha256, ignoreCase = true)
-                } ?: return DataPackSyncResult.Failed("数据包 SHA-256 与签名清单不一致，可能已被篡改")
+                } ?: return DataPackSyncResult.Failed(
+                    reason = "Data pack SHA-256 mismatch against signed manifest",
+                    messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                )
 
                 if (matchedArtifact.size > 0 && matchedArtifact.size != artifactBytesSize) {
-                    return DataPackSyncResult.Failed("数据包压缩体积与签名清单不一致")
+                    return DataPackSyncResult.Failed(
+                        reason = "Compressed data pack size mismatch against signed manifest",
+                        messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                    )
                 }
                 if (matchedArtifact.uncompressedSize > 0 && matchedArtifact.uncompressedSize != tempDb.length()) {
-                    return DataPackSyncResult.Failed("数据包解压后体积与签名清单不一致")
+                    return DataPackSyncResult.Failed(
+                        reason = "Uncompressed data pack size mismatch against signed manifest",
+                        messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                    )
                 }
                 dataVersion = descriptor.dataVersion.coerceAtLeast(1)
                 goldenSpec = descriptor.goldenCheck
             } else {
                 if (!(BuildConfig.DEBUG && allowUnsignedForDebug)) {
-                    return DataPackSyncResult.Failed("拒绝导入未签名数据包：请提供包含有效 manifest.json 的签名包")
+                    return DataPackSyncResult.Failed(
+                        reason = "Unsigned data pack import rejected: provide a signed archive containing manifest.json",
+                        messageCode = DomainMessageCode.DATAPACK_UNSIGNED_REJECTED
+                    )
                 }
                 Log.w(TAG, "Debug-only unsigned local pack import allowed for packId=$packId")
             }
@@ -301,12 +357,18 @@ class DefaultDataPackManager @Inject constructor(
             )
             if (!golden.isValid) {
                 Log.w(TAG, "Imported pack golden check failed: ${golden.errors}")
-                return DataPackSyncResult.Failed("数据包完整性校验未通过")
+                return DataPackSyncResult.Failed(
+                    reason = "Data pack golden integrity validation failed",
+                    messageCode = golden.errorCodes.firstOrNull() ?: DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                )
             }
 
             val importedRoot = File(rootDir, "imported").apply { mkdirs() }
             val targetDir = resolveContainedChildDir(importedRoot, sanitizeSegment(packId))
-                ?: return DataPackSyncResult.Failed("非法的 pack_id 路径标识")
+                ?: return DataPackSyncResult.Failed(
+                    reason = "Invalid pack_id path segment",
+                    messageCode = DomainMessageCode.DATAPACK_INVALID_PATH
+                )
             val immutableName = "v${dataVersion}_${dbSha256.take(8)}.db"
             val targetFile = File(targetDir, immutableName)
             atomicMove(tempDb, targetFile)
@@ -332,7 +394,10 @@ class DefaultDataPackManager @Inject constructor(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "importFromSourceFileLocked failed: ${e.message}", e)
-            DataPackSyncResult.Failed("导入失败：数据包格式异常或校验未通过")
+            DataPackSyncResult.Failed(
+                reason = "Data pack import failed: invalid format or verification error",
+                messageCode = DomainMessageCode.DATAPACK_IMPORT_FAILED
+            )
         } finally {
             tempDb.delete()
             tempZipArtifact.delete()
@@ -708,11 +773,11 @@ class DefaultDataPackManager @Inject constructor(
         raw?.let { runCatching { DataPackType.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
 
     private fun buildDisplayName(packId: String, type: DataPackType, cityCode: String?): String = when (type) {
-        DataPackType.CORE_PHARMA -> "核心临床药理库 ($packId)"
-        DataPackType.PHARMA_OVERLAY -> "药理增量补丁 ($packId)"
-        DataPackType.PHARMA_EXTENSION -> "临床药理扩展包 ($packId)"
-        DataPackType.REGION_PHARMACY -> "城市药房包 (${cityCode ?: packId})"
-        DataPackType.OCR_MODEL -> "离线 OCR 模型 ($packId)"
+        DataPackType.CORE_PHARMA -> appContext.getString(R.string.datapack_name_core_pharma, packId)
+        DataPackType.PHARMA_OVERLAY -> appContext.getString(R.string.datapack_name_pharma_overlay, packId)
+        DataPackType.PHARMA_EXTENSION -> appContext.getString(R.string.datapack_name_pharma_extension, packId)
+        DataPackType.REGION_PHARMACY -> appContext.getString(R.string.datapack_name_region_pharmacy, cityCode ?: packId)
+        DataPackType.OCR_MODEL -> appContext.getString(R.string.datapack_name_ocr_model, packId)
     }
 
     private fun findSiblingManifestText(source: File): String? {
@@ -738,7 +803,7 @@ class DefaultDataPackManager @Inject constructor(
                 if (entry.isDirectory) continue
                 val entryName = entry.name.replace('\\', '/')
                 if (entryName.contains("..") || entryName.startsWith("/")) {
-                    throw IOException("ZIP 包含非法路径项")
+                    throw IOException("ZIP archive contains unsafe path entry")
                 }
                 val baseName = entryName.substringAfterLast('/')
                 when {
@@ -751,7 +816,7 @@ class DefaultDataPackManager @Inject constructor(
                             manifestBytes += n
                             totalExtracted += n
                             if (manifestBytes > MAX_MANIFEST_BYTES || totalExtracted > MAX_IMPORT_UNCOMPRESSED_BYTES) {
-                                throw IOException("ZIP manifest 体积超出限制")
+                                throw IOException("ZIP manifest exceeds size limit")
                             }
                             sb.append(String(buffer, 0, n, Charsets.UTF_8))
                         }
@@ -760,7 +825,7 @@ class DefaultDataPackManager @Inject constructor(
                     baseName.endsWith(".db", ignoreCase = true) ||
                         baseName.endsWith(".db.gz", ignoreCase = true) -> {
                         if (hasArtifact) {
-                            throw IOException("ZIP 仅支持包含单个数据分片文件")
+                            throw IOException("ZIP archive must contain only a single data pack artifact")
                         }
                         FileOutputStream(artifactOut).use { fos ->
                             while (true) {
@@ -768,7 +833,7 @@ class DefaultDataPackManager @Inject constructor(
                                 if (n < 0) break
                                 totalExtracted += n
                                 if (totalExtracted > MAX_IMPORT_UNCOMPRESSED_BYTES) {
-                                    throw IOException("ZIP 工件解压体积超出上限")
+                                    throw IOException("ZIP extracted artifact exceeds size limit")
                                 }
                                 fos.write(buffer, 0, n)
                             }
@@ -811,7 +876,7 @@ class DefaultDataPackManager @Inject constructor(
                 if (n < 0) break
                 total += n
                 if (total > maxBytes) {
-                    throw IOException("输入流体积超出上限（$maxBytes 字节）")
+                    throw IOException("Input stream exceeds size limit ($maxBytes bytes)")
                 }
                 fos.write(buffer, 0, n)
             }
@@ -835,7 +900,7 @@ class DefaultDataPackManager @Inject constructor(
                 if (count < 0) break
                 total += count
                 if (total > maxBytes) {
-                    throw IOException("文件体积超出上限（$maxBytes 字节）")
+                    throw IOException("File exceeds size limit ($maxBytes bytes)")
                 }
                 digest.update(buffer, 0, count)
                 fos.write(buffer, 0, count)
@@ -860,7 +925,7 @@ class DefaultDataPackManager @Inject constructor(
                     if (count < 0) break
                     totalWritten += count
                     if (totalWritten > maxUncompressedBytes) {
-                        throw IOException("解压体积超过上限（$maxUncompressedBytes 字节）")
+                        throw IOException("Uncompressed output exceeds size limit ($maxUncompressedBytes bytes)")
                     }
                     digest.update(buffer, 0, count)
                     fos.write(buffer, 0, count)

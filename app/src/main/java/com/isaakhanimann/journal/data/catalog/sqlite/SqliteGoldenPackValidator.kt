@@ -2,11 +2,13 @@ package com.isaakhanimann.journal.data.catalog.sqlite
 
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import java.io.File
 
 data class GoldenValidationResult(
     val isValid: Boolean,
-    val errors: List<String> = emptyList()
+    val errors: List<String> = emptyList(),
+    val errorCodes: List<DomainMessageCode> = emptyList()
 )
 
 /**
@@ -49,16 +51,25 @@ object SqliteGoldenPackValidator {
         goldenCheck: GoldenCheckSpecDto
     ): GoldenValidationResult {
         if (!dbFile.isFile || dbFile.length() == 0L) {
-            return GoldenValidationResult(false, listOf("分片库文件不存在或为空：${dbFile.path}"))
+            return GoldenValidationResult(
+                isValid = false,
+                errors = listOf("SQLite pack file does not exist or is empty: ${dbFile.path}"),
+                errorCodes = listOf(DomainMessageCode.GOLDEN_FILE_MISSING)
+            )
         }
         if (!SAFE_IDENTIFIER.matches(probeTable) ||
             !SAFE_IDENTIFIER.matches(probeColumn) ||
             (probeTable to probeColumn) !in ALLOWED_PROBE_TARGETS
         ) {
-            return GoldenValidationResult(false, listOf("非法探针表名或列名：$probeTable.$probeColumn"))
+            return GoldenValidationResult(
+                isValid = false,
+                errors = listOf("Invalid probe table or column identifier: $probeTable.$probeColumn"),
+                errorCodes = listOf(DomainMessageCode.GOLDEN_PROBE_INVALID_IDENTIFIER)
+            )
         }
 
         val errors = ArrayList<String>()
+        val errorCodes = LinkedHashSet<DomainMessageCode>()
         var db: SQLiteDatabase? = null
         try {
             db = SQLiteDatabase.openDatabase(
@@ -69,13 +80,14 @@ object SqliteGoldenPackValidator {
 
             // 1. user_version
             when (
-                val uvOutcome = runSqliteCheck(errors, "user_version 查询失败") {
+                val uvOutcome = runSqliteCheck(errors, errorCodes, DomainMessageCode.GOLDEN_USER_VERSION_MISMATCH, "PRAGMA user_version query failed") {
                     querySingleString(db, "PRAGMA user_version")?.toIntOrNull()
                 }
             ) {
                 is CheckOutcome.Ok -> {
                     if (uvOutcome.value != expectedUserVersion) {
-                        errors += "user_version 不匹配：期望 $expectedUserVersion，实际 ${uvOutcome.value}"
+                        errors += "user_version mismatch: expected $expectedUserVersion, actual ${uvOutcome.value}"
+                        errorCodes += DomainMessageCode.GOLDEN_USER_VERSION_MISMATCH
                     }
                 }
                 CheckOutcome.QueryFailed -> Unit
@@ -83,13 +95,14 @@ object SqliteGoldenPackValidator {
 
             // 2. journal_mode 必须为 delete，确保无 -wal/-shm 依赖
             when (
-                val jmOutcome = runSqliteCheck(errors, "journal_mode 查询失败") {
+                val jmOutcome = runSqliteCheck(errors, errorCodes, DomainMessageCode.GOLDEN_INTEGRITY_CHECK_FAILED, "PRAGMA journal_mode query failed") {
                     querySingleString(db, "PRAGMA journal_mode")?.lowercase()
                 }
             ) {
                 is CheckOutcome.Ok -> {
                     if (jmOutcome.value != "delete") {
-                        errors += "journal_mode 非 delete：${jmOutcome.value}"
+                        errors += "journal_mode is not delete: ${jmOutcome.value}"
+                        errorCodes += DomainMessageCode.GOLDEN_INTEGRITY_CHECK_FAILED
                     }
                 }
                 CheckOutcome.QueryFailed -> Unit
@@ -97,7 +110,7 @@ object SqliteGoldenPackValidator {
 
             // 3. integrity_check（读取全部返回行，避免多行错误仅保留首行）
             when (
-                val integrityOutcome = runSqliteCheck(errors, "integrity_check 查询失败") {
+                val integrityOutcome = runSqliteCheck(errors, errorCodes, DomainMessageCode.GOLDEN_INTEGRITY_CHECK_FAILED, "PRAGMA integrity_check query failed") {
                     queryAllFirstColumnStrings(db, "PRAGMA integrity_check")
                 }
             ) {
@@ -107,11 +120,12 @@ object SqliteGoldenPackValidator {
                     if (!isOk) {
                         val sample = integrityLines.take(MAX_INTEGRITY_ERROR_LINES).joinToString(" | ")
                         val suffix = if (integrityLines.size > MAX_INTEGRITY_ERROR_LINES) {
-                            " ...（共 ${integrityLines.size} 条）"
+                            " ... (total ${integrityLines.size} issues)"
                         } else {
                             ""
                         }
-                        errors += "integrity_check 失败：$sample$suffix"
+                        errors += "integrity_check failed: $sample$suffix"
+                        errorCodes += DomainMessageCode.GOLDEN_INTEGRITY_CHECK_FAILED
                     }
                 }
                 CheckOutcome.QueryFailed -> Unit
@@ -120,22 +134,25 @@ object SqliteGoldenPackValidator {
             // 4. 最低行数门禁（表名白名单校验 + 双引号标识符 + 逐表独立捕获）
             for ((table, minRows) in goldenCheck.minTableRows) {
                 if (!SAFE_IDENTIFIER.matches(table) || table !in ALLOWED_PACK_TABLES) {
-                    errors += "非法表名：$table"
+                    errors += "Invalid table identifier: $table"
+                    errorCodes += DomainMessageCode.GOLDEN_PROBE_INVALID_IDENTIFIER
                     continue
                 }
                 if (!SqliteReadOnlyUtils.hasTable(db, table)) {
-                    errors += "缺少必需表：$table"
+                    errors += "Missing required table: $table"
+                    errorCodes += DomainMessageCode.GOLDEN_ROW_COUNT_BELOW_THRESHOLD
                     continue
                 }
                 when (
-                    val actualOutcome = runSqliteCheck(errors, "统计表 $table 行数失败") {
+                    val actualOutcome = runSqliteCheck(errors, errorCodes, DomainMessageCode.GOLDEN_ROW_COUNT_BELOW_THRESHOLD, "Row count query failed for table $table") {
                         querySingleString(db, "SELECT COUNT(*) FROM \"$table\"")?.toIntOrNull()
                     }
                 ) {
                     is CheckOutcome.Ok -> {
                         val actual = actualOutcome.value
                         if (actual == null || actual < minRows) {
-                            errors += "表 $table 行数不足：实际 $actual < 最低 $minRows"
+                            errors += "Table $table row count below threshold: actual $actual < min $minRows"
+                            errorCodes += DomainMessageCode.GOLDEN_ROW_COUNT_BELOW_THRESHOLD
                         }
                     }
                     CheckOutcome.QueryFailed -> Unit
@@ -145,11 +162,12 @@ object SqliteGoldenPackValidator {
             // 5. Golden 探针 ID 存在性（独立捕获，不因前序缺表被跳过）
             if (goldenCheck.requiredProbeIds.isNotEmpty()) {
                 if (!SqliteReadOnlyUtils.hasTable(db, probeTable)) {
-                    errors += "缺少 Golden 探针表：$probeTable"
+                    errors += "Missing golden probe table: $probeTable"
+                    errorCodes += DomainMessageCode.GOLDEN_PROBE_MISSING
                 } else {
                     for (probeId in goldenCheck.requiredProbeIds) {
                         when (
-                            val hitOutcome = runSqliteCheck(errors, "Golden 探针查询失败（$probeTable.$probeColumn=$probeId）") {
+                            val hitOutcome = runSqliteCheck(errors, errorCodes, DomainMessageCode.GOLDEN_PROBE_MISSING, "Golden probe query failed ($probeTable.$probeColumn=$probeId)") {
                                 db.rawQuery(
                                     "SELECT 1 FROM \"$probeTable\" WHERE \"$probeColumn\" = ? LIMIT 1",
                                     arrayOf(probeId)
@@ -158,7 +176,8 @@ object SqliteGoldenPackValidator {
                         ) {
                             is CheckOutcome.Ok -> {
                                 if (!hitOutcome.value) {
-                                    errors += "缺少 Golden 探针：$probeTable.$probeColumn = $probeId"
+                                    errors += "Missing golden probe record: $probeTable.$probeColumn = $probeId"
+                                    errorCodes += DomainMessageCode.GOLDEN_PROBE_MISSING
                                 }
                             }
                             CheckOutcome.QueryFailed -> Unit
@@ -167,7 +186,8 @@ object SqliteGoldenPackValidator {
                 }
             }
         } catch (e: SQLiteException) {
-            errors += "只读库打开或校验异常：${e.message}"
+            errors += "Failed to open or validate read-only SQLite pack: ${e.message}"
+            errorCodes += DomainMessageCode.GOLDEN_NOT_SQLITE
         } finally {
             try {
                 db?.close()
@@ -176,18 +196,25 @@ object SqliteGoldenPackValidator {
             }
         }
 
-        return GoldenValidationResult(isValid = errors.isEmpty(), errors = errors)
+        return GoldenValidationResult(
+            isValid = errors.isEmpty(),
+            errors = errors,
+            errorCodes = errorCodes.toList()
+        )
     }
 
     private inline fun <T> runSqliteCheck(
         errors: MutableList<String>,
+        errorCodes: MutableSet<DomainMessageCode>,
+        code: DomainMessageCode,
         errorPrefix: String,
         block: () -> T
     ): CheckOutcome<T> {
         return try {
             CheckOutcome.Ok(block())
         } catch (e: SQLiteException) {
-            errors += "$errorPrefix：${e.message}"
+            errors += "$errorPrefix: ${e.message}"
+            errorCodes += code
             CheckOutcome.QueryFailed
         }
     }
