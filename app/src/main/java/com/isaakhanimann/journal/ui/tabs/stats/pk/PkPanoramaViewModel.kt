@@ -80,6 +80,15 @@ class PkPanoramaViewModel @Inject constructor(
     @Volatile
     private var latestNowEpochSecond: Long = Instant.now().epochSecond
 
+    @Volatile
+    private var latestDoseEpochForConsumer: Long? = null
+
+    private data class IngestionMeta(
+        val consumers: List<String>,
+        val latestConfirmedEpochByConsumer: Map<String?, Long>,
+        val unconfirmedEpochsByConsumer: Map<String?, List<Long>>,
+    )
+
     private val currentTimeFlow: Flow<Instant> = flow {
         while (true) {
             emit(Instant.now())
@@ -91,12 +100,32 @@ class PkPanoramaViewModel @Inject constructor(
         .map { now -> (now.epochSecond / 60L) * 60L }
         .distinctUntilChanged()
 
-    private val availableConsumersFlow: Flow<List<String>> =
+    private val ingestionMetaFlow: Flow<IngestionMeta> =
         experienceRepo.getSortedIngestions(limit = 500)
             .map { ingestions ->
-                ingestions.mapNotNull { it.consumerName?.trim()?.takeIf { name -> name.isNotEmpty() } }
+                val consumers = ingestions
+                    .mapNotNull { it.consumerName?.trim()?.takeIf { name -> name.isNotEmpty() } }
                     .distinct()
                     .sorted()
+                val latestConfirmed = linkedMapOf<String?, Long>()
+                val unconfirmed = linkedMapOf<String?, MutableList<Long>>()
+                for (ing in ingestions) {
+                    val key = ing.consumerName?.trim()?.takeIf { it.isNotEmpty() }
+                    val ep = ing.time.epochSecond
+                    if (ing.isConfirmed) {
+                        val prev = latestConfirmed[key]
+                        if (prev == null || ep > prev) {
+                            latestConfirmed[key] = ep
+                        }
+                    } else {
+                        unconfirmed.getOrPut(key) { mutableListOf() }.add(ep)
+                    }
+                }
+                IngestionMeta(
+                    consumers = consumers,
+                    latestConfirmedEpochByConsumer = latestConfirmed,
+                    unconfirmedEpochsByConsumer = unconfirmed,
+                )
             }
 
     private val anchoredExperienceFlow = if (anchoredExperienceId != null) {
@@ -303,17 +332,17 @@ class PkPanoramaViewModel @Inject constructor(
 
     val uiState: StateFlow<PkPanoramaUiState> = combine(
         computedPayloadFlow,
-        availableConsumersFlow,
+        ingestionMetaFlow,
         uiInteractionPrefsFlow,
         minuteNowFlow,
-    ) { payload, consumers, prefs, liveNowEpoch ->
+    ) { payload, meta, prefs, liveNowEpoch ->
         if (payload == null) {
             val (initStart, initEnd) = latestDefaultViewport
             PkPanoramaUiState(
                 isLoading = true,
                 anchoredExperienceId = anchoredExperienceId,
                 consumerName = _consumerNameFlow.value,
-                availableConsumers = consumers,
+                availableConsumers = meta.consumers,
                 selectedRange = _selectedRangeFlow.value,
                 availableRanges = availableRanges,
                 viewportStartEpochSecond = initStart,
@@ -332,16 +361,27 @@ class PkPanoramaViewModel @Inject constructor(
                     abs(safeVpEnd - defaultSpec.defaultViewportEnd) <= 120L
                 )
 
+            val consumerKey = defaultSpec.consumerName?.trim()?.takeIf { it.isNotEmpty() }
+            val latestDoseEpoch = meta.latestConfirmedEpochByConsumer[consumerKey]
+            latestDoseEpochForConsumer = latestDoseEpoch
+            val hasPendingFuture = meta.unconfirmedEpochsByConsumer[consumerKey]
+                .orEmpty()
+                .any { it > effectiveNow }
+
             val sim = payload.assembly.simulation
-            val rawScrub = prefs.scrubEpochSecond ?: effectiveNow
-            val clampedScrub = rawScrub.coerceIn(vpStart, safeVpEnd)
+            // 滑动即跟读（居中游标）：未通过点击/长按定格时，默认视口盯住此刻，滑动后自动跟随视口正中
+            val clampedScrub = when {
+                prefs.scrubEpochSecond != null -> prefs.scrubEpochSecond.coerceIn(vpStart, safeVpEnd)
+                isAtDefault && effectiveNow in vpStart..safeVpEnd -> effectiveNow
+                else -> (vpStart + safeVpEnd) / 2L
+            }
 
             PkPanoramaUiState(
                 isLoading = false,
                 anchoredExperienceId = anchoredExperienceId,
                 anchoredExperienceTitle = defaultSpec.anchoredTitle,
                 consumerName = defaultSpec.consumerName,
-                availableConsumers = consumers,
+                availableConsumers = meta.consumers,
                 selectedRange = defaultSpec.range,
                 availableRanges = availableRanges,
                 chartLayout = prefs.chartLayout,
@@ -357,6 +397,8 @@ class PkPanoramaViewModel @Inject constructor(
                 viewportStartEpochSecond = vpStart,
                 viewportEndEpochSecond = safeVpEnd,
                 isViewportAtDefault = isAtDefault,
+                hasPendingFutureRoutineDoses = hasPendingFuture,
+                latestDoseEpochSecond = latestDoseEpoch,
                 nowEpochSecond = effectiveNow,
                 firstAnchorTime = defaultSpec.firstAnchorTime,
             )
@@ -443,12 +485,8 @@ class PkPanoramaViewModel @Inject constructor(
         val newEnd = newStart + span
         _customViewportFlow.value = newStart to newEnd
 
-        // 如果显式设置的游标被拖出了视口，将其贴合回新视口内
-        _scrubEpochFlow.value?.let { currentScrub ->
-            if (currentScrub !in newStart..newEnd) {
-                _scrubEpochFlow.value = currentScrub.coerceIn(newStart, newEnd)
-            }
-        }
+        // 滑动即恢复居中跟读：清除临时点击定格，让游标平滑居中随曲线实时刷新
+        _scrubEpochFlow.value = null
         maybeRecenterBuffer(newStart, newEnd)
     }
 
@@ -470,9 +508,21 @@ class PkPanoramaViewModel @Inject constructor(
 
         _scrubEpochFlow.value?.let { currentScrub ->
             if (currentScrub !in newStart..newEnd) {
-                _scrubEpochFlow.value = currentScrub.coerceIn(newStart, newEnd)
+                _scrubEpochFlow.value = null
             }
         }
+        maybeRecenterBuffer(newStart, newEnd)
+    }
+
+    fun jumpToLatestDose() {
+        val targetEpoch = latestDoseEpochForConsumer ?: return
+        val (curStart, curEnd) = _customViewportFlow.value ?: latestDefaultViewport
+        val span = (curEnd - curStart).coerceAtLeast(PK_MIN_VIEWPORT_SPAN_SECONDS)
+        val halfSpan = span / 2L
+        val newStart = targetEpoch - halfSpan
+        val newEnd = newStart + span
+        _customViewportFlow.value = newStart to newEnd
+        _scrubEpochFlow.value = null
         maybeRecenterBuffer(newStart, newEnd)
     }
 

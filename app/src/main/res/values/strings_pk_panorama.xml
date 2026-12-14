@@ -28,8 +28,13 @@
 
     <string name="pk_panorama_chart_future_hint">Shaded area = projected washout</string>
     <string name="pk_panorama_chart_future_only_badge">Projected Future</string>
-    <string name="pk_panorama_chart_gesture_hint">Drag to pan · Tap or hold to inspect · Pinch to zoom</string>
+    <string name="pk_panorama_chart_gesture_hint">Drag to scan · Tap/hold to pin · Pinch to zoom</string>
     <string name="pk_panorama_chart_empty_viewport">No active plasma levels in this range — drag left or right to browse</string>
+    <string name="pk_panorama_chart_jump_latest_dose">Jump to latest dose (%1$s)</string>
+    <string name="pk_panorama_chart_pending_prompt">Pending schedule found · Tap to include in forecast</string>
+    <string name="pk_panorama_legend_primary_metabolite">Dashed = primary active metabolite</string>
+    <string name="pk_panorama_legend_pending_dose">Hollow dot = pending schedule</string>
+    <string name="pk_panorama_methodology_header">Model methodology &amp; disclaimer</string>
     <string name="pk_panorama_cursor_label">Cursor</string>
     <string name="pk_panorama_cursor_now">Now</string>
     <string name="pk_panorama_cursor_reset_now">Jump to Now</string>

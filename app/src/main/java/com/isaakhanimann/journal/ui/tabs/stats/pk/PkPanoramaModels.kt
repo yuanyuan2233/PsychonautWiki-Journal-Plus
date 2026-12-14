@@ -119,6 +119,24 @@ fun computeBufferGridSteps(
         .coerceIn(240, 720)
 }
 
+/**
+ * 智能纵轴上限档位：
+ * - 当视口内最高浓度 >= 40%（或完全无有效曲线）时保持 100% 满量程；
+ * - 当视口内最高浓度 < 40% 时自动按整洁档位（50% / 30% / 20% / 10%）放大纵轴，
+ *   并保留约 18% 顶部余量，避免低浓度衰减贴底成直线。
+ */
+fun computeSmartYAxisMaxFraction(viewportMaxNormalized: Float): Float {
+    if (!viewportMaxNormalized.isFinite() || viewportMaxNormalized <= 0.001f) return 1.0f
+    if (viewportMaxNormalized >= 0.40f) return 1.0f
+    val withHeadroom = viewportMaxNormalized * 1.18f
+    return when {
+        withHeadroom <= 0.10f -> 0.10f
+        withHeadroom <= 0.20f -> 0.20f
+        withHeadroom <= 0.30f -> 0.30f
+        else -> 0.50f
+    }
+}
+
 enum class PkPanoramaChartLayout(@StringRes val labelRes: Int) {
     OVERLAY(R.string.pk_panorama_layout_overlay),
     MULTI_TRACK(R.string.pk_panorama_layout_tracks),
@@ -145,6 +163,8 @@ data class PkPanoramaUiState(
     val viewportStartEpochSecond: Long = Instant.now().epochSecond - 36L * 3600L,
     val viewportEndEpochSecond: Long = Instant.now().epochSecond + 36L * 3600L,
     val isViewportAtDefault: Boolean = true,
+    val hasPendingFutureRoutineDoses: Boolean = false,
+    val latestDoseEpochSecond: Long? = null,
     val nowEpochSecond: Long = Instant.now().epochSecond,
     val firstAnchorTime: Instant = Instant.now(),
 )

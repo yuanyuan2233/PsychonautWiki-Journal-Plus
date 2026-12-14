@@ -379,6 +379,17 @@ class LivePkTimelineAssemblerAndPanoramaTest {
         }
     }
 
+    @Test
+    fun computeSmartYAxisMaxFraction_amplifiesLowConcentrationCleanly() {
+        assertEquals(1.0f, computeSmartYAxisMaxFraction(0f), 1e-4f)
+        assertEquals(1.0f, computeSmartYAxisMaxFraction(0.45f), 1e-4f)
+        assertEquals(1.0f, computeSmartYAxisMaxFraction(0.95f), 1e-4f)
+        assertEquals(0.50f, computeSmartYAxisMaxFraction(0.26f), 1e-4f)
+        assertEquals(0.30f, computeSmartYAxisMaxFraction(0.22f), 1e-4f)
+        assertEquals(0.20f, computeSmartYAxisMaxFraction(0.14f), 1e-4f)
+        assertEquals(0.10f, computeSmartYAxisMaxFraction(0.06f), 1e-4f)
+    }
+
     private fun makeIngestionItem(
         id: Int,
         substanceName: String,

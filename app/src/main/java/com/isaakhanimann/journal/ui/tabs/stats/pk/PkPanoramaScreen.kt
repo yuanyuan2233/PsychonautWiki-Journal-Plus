@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -63,8 +62,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -108,6 +109,7 @@ fun PkPanoramaScreen(
         onZoom = viewModel::zoomViewport,
         onScrubChange = viewModel::updateScrubEpochSecond,
         onJumpToNow = viewModel::jumpScrubToNow,
+        onJumpToLatestDose = viewModel::jumpToLatestDose,
     )
 }
 
@@ -131,6 +133,7 @@ fun PkPanoramaScreen(
     onZoom: (scaleFactor: Float, anchorFraction: Float) -> Unit,
     onScrubChange: (Long) -> Unit,
     onJumpToNow: () -> Unit,
+    onJumpToLatestDose: () -> Unit,
 ) {
     val isZh = SubstanceLocalizationHelper.isChinese()
     BackHandler(onBack = navigateBack)
@@ -175,7 +178,7 @@ fun PkPanoramaScreen(
                     }
                 },
                 actions = {
-                    // 视图模式与计算口径收纳菜单（减少首屏芯片堆叠）
+                    // 视图模式与计算口径收纳菜单
                     Box {
                         var optionsExpanded by remember { mutableStateOf(false) }
                         IconButton(onClick = { optionsExpanded = true }) {
@@ -348,249 +351,323 @@ fun PkPanoramaScreen(
         val effectiveScrubEpoch = (uiState.scrubEpochSecond ?: uiState.nowEpochSecond)
             .coerceIn(vpStart, vpEnd)
 
-        Box(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentAlignment = Alignment.TopCenter
+            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 920.dp),
-                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // 1. 紧凑单行时间跨度分段条 + 非默认口径状态徽标
-                item(key = "range_controls") {
+            // 1. 手机全宽均分分段跨度条（<=5 档铺满全宽零留白，含体验窗 6 档时平滑横向滚动）+ 非默认口径徽标
+            item(key = "range_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val useEqualFill = uiState.availableRanges.size <= 5
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val rowModifier = if (useEqualFill) {
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(3.dp)
+                        }
+                        Row(
+                            modifier = rowModifier,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            uiState.availableRanges.forEach { range ->
+                                val isSelected = uiState.selectedRange == range && uiState.isViewportAtDefault
+                                Surface(
+                                    onClick = { onSelectRange(range) },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    modifier = if (useEqualFill) Modifier.weight(1f) else Modifier
+                                ) {
+                                    Text(
+                                        text = stringResource(range.labelRes),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .then(if (useEqualFill) Modifier.fillMaxWidth() else Modifier)
+                                            .padding(horizontal = if (useEqualFill) 4.dp else 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!uiState.includeCarryover || uiState.includeUnconfirmedRoutineDoses) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (!uiState.includeCarryover) {
+                                StatusPill(
+                                    text = stringResource(R.string.pk_panorama_card_current_only_badge),
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            if (uiState.includeUnconfirmedRoutineDoses) {
+                                StatusPill(
+                                    text = stringResource(R.string.pk_panorama_toggle_unconfirmed),
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. 多药筛选胶囊（仅当存在 >= 2 种药物时展示）
+            if (allProfiles.size > 1) {
+                item(key = "substance_filter_chips") {
+                    val isDarkTheme = isSystemInDarkTheme()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                uiState.availableRanges.forEach { range ->
-                                    val isSelected = uiState.selectedRange == range && uiState.isViewportAtDefault
-                                    Surface(
-                                        onClick = { onSelectRange(range) },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            androidx.compose.ui.graphics.Color.Transparent
-                                        },
-                                    ) {
-                                        Text(
-                                            text = stringResource(range.labelRes),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isSelected) {
-                                                MaterialTheme.colorScheme.onPrimaryContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
+                        FilterChip(
+                            selected = uiState.hiddenSubstanceKeys.isEmpty(),
+                            onClick = onShowAllSubstances,
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.pk_panorama_filter_all, allProfiles.size),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
                             }
-                        }
-
-                        if (!uiState.includeCarryover) {
-                            StatusPill(
-                                text = stringResource(R.string.pk_panorama_card_current_only_badge),
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                        if (uiState.includeUnconfirmedRoutineDoses) {
-                            StatusPill(
-                                text = stringResource(R.string.pk_panorama_toggle_unconfirmed),
-                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                            )
-                        }
-                    }
-                }
-
-                // 2. 多药筛选胶囊（仅当存在 >= 2 种药物时展示，避免单药界面冗余）
-                if (allProfiles.size > 1) {
-                    item(key = "substance_filter_chips") {
-                        val isDarkTheme = isSystemInDarkTheme()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        )
+                        allProfiles.forEach { profile ->
+                            val isSelected = profile.canonicalName !in uiState.hiddenSubstanceKeys
+                            val dotColor = profile.color.getComposeColor(isDarkTheme)
                             FilterChip(
-                                selected = uiState.hiddenSubstanceKeys.isEmpty(),
-                                onClick = onShowAllSubstances,
+                                selected = isSelected,
+                                onClick = { onToggleSubstanceVisibility(profile.canonicalName) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) dotColor else dotColor.copy(alpha = 0.35f))
+                                    )
+                                },
                                 label = {
                                     Text(
-                                        text = stringResource(R.string.pk_panorama_filter_all, allProfiles.size),
+                                        text = profile.displayName,
                                         style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             )
-                            allProfiles.forEach { profile ->
-                                val isSelected = profile.canonicalName !in uiState.hiddenSubstanceKeys
-                                val dotColor = profile.color.getComposeColor(isDarkTheme)
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { onToggleSubstanceVisibility(profile.canonicalName) },
-                                    leadingIcon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isSelected) dotColor else dotColor.copy(alpha = 0.35f))
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = profile.displayName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
+                        }
+                    }
+                }
+            }
+
+            // 3. CYP450 相互作用汇总
+            if (uiState.activeDdiFindings.isNotEmpty()) {
+                item(key = "ddi_banner") {
+                    EnzymaticDdiFindingsBanner(
+                        findings = uiState.activeDdiFindings,
+                        isZh = isZh,
+                    )
+                }
+            }
+
+            // 4. 主可自由滑动图表卡片
+            item(key = "main_chart") {
+                PkPanoramaMainChartCard(
+                    visibleProfiles = visibleProfiles,
+                    hasAnyProfilesInBuffer = allProfiles.isNotEmpty(),
+                    chartLayout = if (allProfiles.size <= 1) PkPanoramaChartLayout.OVERLAY else uiState.chartLayout,
+                    showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
+                    includeUnconfirmedRoutineDoses = uiState.includeUnconfirmedRoutineDoses,
+                    hasPendingFutureRoutineDoses = uiState.hasPendingFutureRoutineDoses,
+                    latestDoseEpochSecond = uiState.latestDoseEpochSecond,
+                    viewportStartEpochSecond = vpStart,
+                    viewportEndEpochSecond = vpEnd,
+                    isViewportAtDefault = uiState.isViewportAtDefault,
+                    scrubEpochSecond = effectiveScrubEpoch,
+                    nowEpochSecond = uiState.nowEpochSecond,
+                    isZh = isZh,
+                    onPanSeconds = onPanSeconds,
+                    onZoom = onZoom,
+                    onScrubChange = onScrubChange,
+                    onJumpToNow = onJumpToNow,
+                    onJumpToLatestDose = onJumpToLatestDose,
+                    onEnableUnconfirmedRoutineDoses = { onToggleUnconfirmed(true) },
+                )
+            }
+
+            if (allProfiles.isNotEmpty()) {
+                // 5. 全部药物卡片列表头
+                item(key = "substance_list_header") {
+                    val allExpanded = allProfiles.all { it.canonicalName in uiState.expandedSubstanceKeys }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pk_panorama_section_substances, allProfiles.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = {
+                                if (allExpanded) {
+                                    onCollapseAllSubstances()
+                                } else {
+                                    onExpandAllSubstances(allProfiles.map { it.canonicalName })
+                                }
                             }
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    if (allExpanded) R.string.pk_panorama_collapse_all
+                                    else R.string.pk_panorama_expand_all
+                                )
+                            )
                         }
                     }
                 }
 
-                // 3. CYP450 相互作用汇总
-                if (uiState.activeDdiFindings.isNotEmpty()) {
-                    item(key = "ddi_banner") {
-                        EnzymaticDdiFindingsBanner(
-                            findings = uiState.activeDdiFindings,
-                            isZh = isZh,
-                        )
-                    }
-                }
-
-                // 4. 主可自由滑动图表卡片（始终保留，即使滑入空白时段也能继续左右拖回或一键回到此刻）
-                item(key = "main_chart") {
-                    PkPanoramaMainChartCard(
-                        visibleProfiles = visibleProfiles,
-                        hasAnyProfilesInBuffer = allProfiles.isNotEmpty(),
-                        chartLayout = if (allProfiles.size <= 1) PkPanoramaChartLayout.OVERLAY else uiState.chartLayout,
+                // 6. 全部药物独立可展开卡片
+                items(
+                    items = allProfiles,
+                    key = { "pk_card_${it.canonicalName}" }
+                ) { profile ->
+                    val isExpanded = profile.canonicalName in uiState.expandedSubstanceKeys
+                    val isVisibleInChart = profile.canonicalName !in uiState.hiddenSubstanceKeys
+                    PkSubstanceDetailCard(
+                        profile = profile,
+                        isExpanded = isExpanded,
+                        isVisibleInChart = isVisibleInChart,
                         showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
                         viewportStartEpochSecond = vpStart,
                         viewportEndEpochSecond = vpEnd,
-                        isViewportAtDefault = uiState.isViewportAtDefault,
                         scrubEpochSecond = effectiveScrubEpoch,
                         nowEpochSecond = uiState.nowEpochSecond,
                         isZh = isZh,
-                        onPanSeconds = onPanSeconds,
-                        onZoom = onZoom,
-                        onScrubChange = onScrubChange,
-                        onJumpToNow = onJumpToNow,
+                        onToggleExpand = { onToggleSubstanceExpanded(profile.canonicalName) },
                     )
                 }
+            }
 
-                if (allProfiles.isNotEmpty()) {
-                    // 5. 全部药物卡片列表头
-                    item(key = "substance_list_header") {
-                        val allExpanded = allProfiles.all { it.canonicalName in uiState.expandedSubstanceKeys }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = stringResource(R.string.pk_panorama_section_substances, allProfiles.size),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            TextButton(
-                                onClick = {
-                                    if (allExpanded) {
-                                        onCollapseAllSubstances()
-                                    } else {
-                                        onExpandAllSubstances(allProfiles.map { it.canonicalName })
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (allExpanded) R.string.pk_panorama_collapse_all
-                                        else R.string.pk_panorama_expand_all
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    // 6. 全部药物独立可展开卡片
-                    items(
-                        items = allProfiles,
-                        key = { "pk_card_${it.canonicalName}" }
-                    ) { profile ->
-                        val isExpanded = profile.canonicalName in uiState.expandedSubstanceKeys
-                        val isVisibleInChart = profile.canonicalName !in uiState.hiddenSubstanceKeys
-                        PkSubstanceDetailCard(
-                            profile = profile,
-                            isExpanded = isExpanded,
-                            isVisibleInChart = isVisibleInChart,
-                            showUnadjustedDdiBaseline = uiState.showUnadjustedDdiBaseline,
-                            viewportStartEpochSecond = vpStart,
-                            viewportEndEpochSecond = vpEnd,
-                            scrubEpochSecond = effectiveScrubEpoch,
-                            nowEpochSecond = uiState.nowEpochSecond,
-                            isZh = isZh,
-                            onToggleExpand = { onToggleSubstanceExpanded(profile.canonicalName) },
-                        )
-                    }
+            // 7. 近期缺少 PK 参数的物质折叠提示
+            if (uiState.unmodeledSubstances.isNotEmpty()) {
+                item(key = "unmodeled_substances") {
+                    UnmodeledSubstancesNoticeCard(unmodeled = uiState.unmodeledSubstances)
                 }
+            }
 
-                // 7. 近期缺少 PK 参数的物质折叠提示
-                if (uiState.unmodeledSubstances.isNotEmpty()) {
-                    item(key = "unmodeled_substances") {
-                        UnmodeledSubstancesNoticeCard(unmodeled = uiState.unmodeledSubstances)
-                    }
+            // 8. 折叠式模型口径说明与免责声明（默认收起为单行，点击展开）
+            if (allProfiles.isNotEmpty()) {
+                item(key = "methodology_and_note") {
+                    CollapsibleMethodologyCard(
+                        allProfiles = allProfiles,
+                        includeCarryover = uiState.includeCarryover,
+                        isZh = isZh,
+                    )
                 }
+            }
 
-                // 8. 模型口径说明与动态免责声明
-                if (allProfiles.isNotEmpty()) {
-                    item(key = "methodology_and_note") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val methodologies = remember(allProfiles) {
-                                allProfiles.mapTo(linkedSetOf()) { it.modelMethodology }
-                            }
-                            PkModelMethodologyNotice(
-                                methodologies = methodologies,
-                                isZh = isZh,
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (uiState.includeCarryover) R.string.pk_panorama_note_carryover
-                                    else R.string.pk_panorama_note_window_only
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleMethodologyCard(
+    allProfiles: List<SubstanceLivePkProfile>,
+    includeCarryover: Boolean,
+    isZh: Boolean,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val methodologies = remember(allProfiles) {
+        allProfiles.mapTo(linkedSetOf()) { it.modelMethodology }
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.pk_panorama_methodology_header),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
-
-                item(key = "bottom_spacer") {
-                    Spacer(modifier = Modifier.height(24.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PkModelMethodologyNotice(
+                        methodologies = methodologies,
+                        isZh = isZh,
+                    )
+                    Text(
+                        text = stringResource(
+                            if (includeCarryover) R.string.pk_panorama_note_carryover
+                            else R.string.pk_panorama_note_window_only
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -625,7 +702,6 @@ private fun PkSubstanceDetailCard(
     }
     val cursorPct = (sampleAtCursor.normalizedTotal * 100f).roundToInt()
 
-    // 统计当前可见视口内的峰值（若视口内无采样点则回退到缓冲区峰值）
     val viewportPeakPct = remember(profile.totalActivePoints, bufStart, viewportStartEpochSecond, viewportEndEpochSecond) {
         val vpPeak = profile.totalActivePoints
             .filter { pt ->
@@ -653,7 +729,6 @@ private fun PkSubstanceDetailCard(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 顶部摘要行：色标 + 药名 + 游标读数 + 迷你折线 + 展开箭头
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -675,7 +750,7 @@ private fun PkSubstanceDetailCard(
                     )
                     val eqCursor = sampleAtCursor.activeEquivalentMg?.let { " · ≈ ${formatEquivalentDoseMg(it)}" } ?: ""
                     Text(
-                        text = stringResource(R.string.pk_panorama_cursor_reading, cursorPct, eqCursor),
+                        text = "${if (isZh) "游标" else "At cursor"}: $cursorPct%$eqCursor",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = subColor
@@ -700,7 +775,6 @@ private fun PkSubstanceDetailCard(
                 )
             }
 
-            // 关键状态胶囊（来源天数、蓄积倍率、排空参考时长）
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -791,8 +865,6 @@ private fun PkSubstanceDetailCard(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            val doseUnspecifiedText = stringResource(R.string.pk_panorama_dose_unspecified)
-                            val pendingTagText = stringResource(R.string.pk_panorama_pending_suffix)
                             doseEventsInViewport.forEach { ev ->
                                 val timeStr = Instant.ofEpochSecond(ev.timeEpochSecond)
                                     .getStringOfPattern("MM/dd HH:mm")
@@ -800,8 +872,12 @@ private fun PkSubstanceDetailCard(
                                     val dFormatted = if (d % 1.0 == 0.0) d.toInt().toString() else String.format(Locale.ROOT, "%.2f", d)
                                     val u = ev.units.orEmpty()
                                     "$dFormatted $u".trim()
-                                } ?: doseUnspecifiedText
-                                val pendingSuffix = if (!ev.isConfirmed) pendingTagText else ""
+                                } ?: (if (isZh) "未填剂量" else "Dose unspecified")
+                                val pendingSuffix = if (!ev.isConfirmed) {
+                                    if (isZh) " · 待确认日程" else " · Pending"
+                                } else {
+                                    ""
+                                }
                                 Text(
                                     text = "• $timeStr · $doseStr$pendingSuffix",
                                     style = MaterialTheme.typography.bodySmall,
@@ -819,8 +895,8 @@ private fun PkSubstanceDetailCard(
 @Composable
 private fun StatusPill(
     text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color,
+    containerColor: Color,
+    contentColor: Color,
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),

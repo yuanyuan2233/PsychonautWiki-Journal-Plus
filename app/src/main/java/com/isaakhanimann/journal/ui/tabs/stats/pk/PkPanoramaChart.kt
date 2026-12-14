@@ -7,6 +7,7 @@ package com.isaakhanimann.journal.ui.tabs.stats.pk
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +104,9 @@ fun PkPanoramaMainChartCard(
     hasAnyProfilesInBuffer: Boolean,
     chartLayout: PkPanoramaChartLayout,
     showUnadjustedDdiBaseline: Boolean,
+    includeUnconfirmedRoutineDoses: Boolean,
+    hasPendingFutureRoutineDoses: Boolean,
+    latestDoseEpochSecond: Long?,
     viewportStartEpochSecond: Long,
     viewportEndEpochSecond: Long,
     isViewportAtDefault: Boolean,
@@ -110,6 +117,8 @@ fun PkPanoramaMainChartCard(
     onZoom: (scaleFactor: Float, anchorFraction: Float) -> Unit,
     onScrubChange: (Long) -> Unit,
     onJumpToNow: () -> Unit,
+    onJumpToLatestDose: () -> Unit,
+    onEnableUnconfirmedRoutineDoses: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isDarkTheme = isSystemInDarkTheme()
@@ -143,6 +152,30 @@ fun PkPanoramaMainChartCard(
         }
     }
 
+    val overlayYAxisMaxFrac = remember(visibleProfiles, showUnadjustedDdiBaseline, viewportStartEpochSecond, safeVpEnd) {
+        val vpPeak = computeViewportPeakNormalized(
+            profiles = visibleProfiles,
+            showUnadjustedDdiBaseline = showUnadjustedDdiBaseline,
+            viewportStartEpochSecond = viewportStartEpochSecond,
+            viewportEndEpochSecond = safeVpEnd,
+        )
+        computeSmartYAxisMaxFraction(vpPeak)
+    }
+
+    val singleProfileMgPerNormUnit = remember(visibleProfiles) {
+        visibleProfiles.singleOrNull()?.let { resolveMgPerNormalizedUnit(it) }
+    }
+
+    val hasVisibleMetaboliteDash = remember(visibleProfiles) {
+        visibleProfiles.any { it.metaboliteSeries.isNotEmpty() }
+    }
+
+    val hasPendingDoseInViewport = remember(visibleProfiles, viewportStartEpochSecond, safeVpEnd) {
+        visibleProfiles.any { profile ->
+            profile.doseEventsInWindow.any { !it.isConfirmed && it.timeEpochSecond in viewportStartEpochSecond..safeVpEnd }
+        }
+    }
+
     val ticks = remember(viewportStartEpochSecond, safeVpEnd) {
         computeNiceTimeTicks(
             viewportStartEpochSecond = viewportStartEpochSecond,
@@ -164,6 +197,13 @@ fun PkPanoramaMainChartCard(
             color = axisLabelColor,
             fontSize = 10.sp,
             fontWeight = FontWeight.Normal,
+        )
+    }
+    val eqAxisTextStyle = remember(axisLabelColor) {
+        TextStyle(
+            color = axisLabelColor.copy(alpha = 0.78f),
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.Medium,
         )
     }
     val nowBadgeStyle = remember(nowBadgeFg) {
@@ -305,7 +345,7 @@ fun PkPanoramaMainChartCard(
                 }
             }
 
-            // 游标时刻各药物实时读数摘要
+            // 游标时刻各药物实时读数摘要 + 虚线代谢物/空心待确认点图例说明
             if (visibleProfiles.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -322,10 +362,36 @@ fun PkPanoramaMainChartCard(
                             text = "${profile.displayName} $pct$eq"
                         )
                     }
+                    if (hasVisibleMetaboliteDash) {
+                        PkLegendChip(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            isDashed = true,
+                            text = stringResource(R.string.pk_panorama_legend_primary_metabolite)
+                        )
+                    }
+                    if (hasPendingDoseInViewport) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
+                            )
+                            Text(
+                                text = stringResource(R.string.pk_panorama_legend_pending_dose),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
-            // 主交互绘图区（支持直接单指自由平移、点击/长按游标、双指缩放）
+            // 主交互绘图区（支持直接单指自由平移居中跟读、点击/长按定格游标、双指缩放）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -352,12 +418,15 @@ fun PkPanoramaMainChartCard(
                             padTop = padTop,
                             plotW = plotW,
                             plotH = plotH,
+                            yAxisMaxFrac = overlayYAxisMaxFrac,
+                            mgPerNormUnit = singleProfileMgPerNormUnit,
                             gridColor = gridColor,
                             futureShadeColor = futureShadeColor,
                             nowFrac = nowFrac,
                             ticks = ticks,
                             textMeasurer = textMeasurer,
                             axisTextStyle = axisTextStyle,
+                            eqAxisTextStyle = eqAxisTextStyle,
                             showYAxisLabels = true,
                         )
 
@@ -380,6 +449,7 @@ fun PkPanoramaMainChartCard(
                                             bufferStartEpochSecond = bufStart,
                                             viewportStartEpochSecond = viewportStartEpochSecond,
                                             viewportEndEpochSecond = safeVpEnd,
+                                            yAxisMaxFrac = overlayYAxisMaxFrac,
                                             plotLeft = plotLeft,
                                             padTop = padTop,
                                             plotW = plotW,
@@ -395,6 +465,7 @@ fun PkPanoramaMainChartCard(
                                         bufferStartEpochSecond = bufStart,
                                         viewportStartEpochSecond = viewportStartEpochSecond,
                                         viewportEndEpochSecond = safeVpEnd,
+                                        yAxisMaxFrac = overlayYAxisMaxFrac,
                                         plotLeft = plotLeft,
                                         padTop = padTop,
                                         plotW = plotW,
@@ -412,6 +483,7 @@ fun PkPanoramaMainChartCard(
                                             bufferStartEpochSecond = bufStart,
                                             viewportStartEpochSecond = viewportStartEpochSecond,
                                             viewportEndEpochSecond = safeVpEnd,
+                                            yAxisMaxFrac = overlayYAxisMaxFrac,
                                             plotLeft = plotLeft,
                                             padTop = padTop,
                                             plotW = plotW,
@@ -426,16 +498,12 @@ fun PkPanoramaMainChartCard(
                                         if (ev.timeEpochSecond in viewportStartEpochSecond..safeVpEnd) {
                                             val xFrac = ((ev.timeEpochSecond - viewportStartEpochSecond).toDouble() /
                                                 vpSpanSeconds.toDouble()).toFloat().coerceIn(0f, 1f)
-                                            val dx = plotLeft + plotW * xFrac
-                                            drawCircle(
-                                                color = surfaceColor,
-                                                radius = 4.5.dp.toPx(),
-                                                center = Offset(dx, padTop + plotH),
-                                            )
-                                            drawCircle(
-                                                color = subColor,
-                                                radius = 3.2.dp.toPx(),
-                                                center = Offset(dx, padTop + plotH),
+                                            drawDoseEventMarker(
+                                                center = Offset(plotLeft + plotW * xFrac, padTop + plotH),
+                                                subColor = subColor,
+                                                surfaceColor = surfaceColor,
+                                                isConfirmed = ev.isConfirmed,
+                                                radiusPx = 3.3.dp.toPx(),
                                             )
                                         }
                                     }
@@ -464,7 +532,8 @@ fun PkPanoramaMainChartCard(
                             visibleProfiles.forEach { profile ->
                                 val sample = samplesByCanonical[profile.canonicalName] ?: return@forEach
                                 val subColor = profile.color.getComposeColor(isDarkTheme)
-                                val py = padTop + plotH * (1f - sample.normalizedTotal.coerceIn(0f, 1f))
+                                val scaledY = (sample.normalizedTotal / overlayYAxisMaxFrac).coerceIn(0f, 1f)
+                                val py = padTop + plotH * (1f - scaledY)
                                 drawCircle(
                                     color = surfaceColor,
                                     radius = 5.2.dp.toPx(),
@@ -481,32 +550,81 @@ fun PkPanoramaMainChartCard(
 
                     if (visibleProfiles.isEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .padding(horizontal = 24.dp)
                         ) {
-                            Text(
-                                text = if (hasAnyProfilesInBuffer) {
-                                    stringResource(R.string.pk_panorama_filter_clear_hint)
-                                } else {
-                                    stringResource(R.string.pk_panorama_chart_empty_viewport)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = if (hasAnyProfilesInBuffer) {
+                                        stringResource(R.string.pk_panorama_filter_clear_hint)
+                                    } else {
+                                        stringResource(R.string.pk_panorama_chart_empty_viewport)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (!hasAnyProfilesInBuffer &&
+                                    latestDoseEpochSecond != null &&
+                                    latestDoseEpochSecond !in viewportStartEpochSecond..safeVpEnd
+                                ) {
+                                    val latestDateStr = Instant.ofEpochSecond(latestDoseEpochSecond)
+                                        .getStringOfPattern("MM/dd")
+                                    Surface(
+                                        onClick = onJumpToLatestDose,
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.History,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(5.dp))
+                                            Text(
+                                                text = stringResource(R.string.pk_panorama_chart_jump_latest_dose, latestDateStr),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {
-                    // 共享时间轴分轨视图（同样支持直接拖拽平移与双指缩放）
+                    // 共享时间轴分轨视图（每条轨独立智能纵轴，支持拖拽平移与双指缩放）
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         visibleProfiles.forEach { profile ->
                             val sample = samplesByCanonical[profile.canonicalName]
                             val subColor = profile.color.getComposeColor(isDarkTheme)
                             val pctText = sample?.let { "${(it.normalizedTotal * 100f).roundToInt()}%" } ?: "--"
                             val eqText = sample?.activeEquivalentMg?.let { " · ≈ ${formatEquivalentDoseMg(it)}" } ?: ""
+                            val trackYMax = remember(profile, showUnadjustedDdiBaseline, viewportStartEpochSecond, safeVpEnd) {
+                                computeSmartYAxisMaxFraction(
+                                    computeViewportPeakNormalized(
+                                        profiles = listOf(profile),
+                                        showUnadjustedDdiBaseline = showUnadjustedDdiBaseline,
+                                        viewportStartEpochSecond = viewportStartEpochSecond,
+                                        viewportEndEpochSecond = safeVpEnd,
+                                    )
+                                )
+                            }
+                            val trackMgPerNorm = remember(profile) { resolveMgPerNormalizedUnit(profile) }
 
                             Column(
                                 modifier = Modifier
@@ -566,14 +684,18 @@ fun PkPanoramaMainChartCard(
                                         padTop = padTop,
                                         plotW = plotW,
                                         plotH = plotH,
+                                        yAxisMaxFrac = trackYMax,
+                                        mgPerNormUnit = trackMgPerNorm,
                                         gridColor = gridColor,
                                         futureShadeColor = futureShadeColor,
                                         nowFrac = nowFrac,
                                         ticks = ticks,
                                         textMeasurer = textMeasurer,
                                         axisTextStyle = axisTextStyle,
+                                        eqAxisTextStyle = eqAxisTextStyle,
                                         showYAxisLabels = true,
                                         showXAxisLabels = false,
+                                        showMidEqLabel = false,
                                     )
 
                                     val baselineDash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
@@ -592,6 +714,7 @@ fun PkPanoramaMainChartCard(
                                                 bufferStartEpochSecond = bufStart,
                                                 viewportStartEpochSecond = viewportStartEpochSecond,
                                                 viewportEndEpochSecond = safeVpEnd,
+                                                yAxisMaxFrac = trackYMax,
                                                 plotLeft = plotLeft,
                                                 padTop = padTop,
                                                 plotW = plotW,
@@ -607,6 +730,7 @@ fun PkPanoramaMainChartCard(
                                             bufferStartEpochSecond = bufStart,
                                             viewportStartEpochSecond = viewportStartEpochSecond,
                                             viewportEndEpochSecond = safeVpEnd,
+                                            yAxisMaxFrac = trackYMax,
                                             plotLeft = plotLeft,
                                             padTop = padTop,
                                             plotW = plotW,
@@ -624,6 +748,7 @@ fun PkPanoramaMainChartCard(
                                                 bufferStartEpochSecond = bufStart,
                                                 viewportStartEpochSecond = viewportStartEpochSecond,
                                                 viewportEndEpochSecond = safeVpEnd,
+                                                yAxisMaxFrac = trackYMax,
                                                 plotLeft = plotLeft,
                                                 padTop = padTop,
                                                 plotW = plotW,
@@ -638,10 +763,12 @@ fun PkPanoramaMainChartCard(
                                             if (ev.timeEpochSecond in viewportStartEpochSecond..safeVpEnd) {
                                                 val xFrac = ((ev.timeEpochSecond - viewportStartEpochSecond).toDouble() /
                                                     vpSpanSeconds.toDouble()).toFloat().coerceIn(0f, 1f)
-                                                drawCircle(
-                                                    color = subColor,
-                                                    radius = 2.8.dp.toPx(),
+                                                drawDoseEventMarker(
                                                     center = Offset(plotLeft + plotW * xFrac, padTop + plotH),
+                                                    subColor = subColor,
+                                                    surfaceColor = surfaceColor,
+                                                    isConfirmed = ev.isConfirmed,
+                                                    radiusPx = 2.8.dp.toPx(),
                                                 )
                                             }
                                         }
@@ -665,7 +792,8 @@ fun PkPanoramaMainChartCard(
 
                                     if (sample != null) {
                                         val cursorX = plotLeft + plotW * scrubFrac
-                                        val py = padTop + plotH * (1f - sample.normalizedTotal.coerceIn(0f, 1f))
+                                        val scaledY = (sample.normalizedTotal / trackYMax).coerceIn(0f, 1f)
+                                        val py = padTop + plotH * (1f - scaledY)
                                         drawCircle(
                                             color = surfaceColor,
                                             radius = 4.4.dp.toPx(),
@@ -704,9 +832,40 @@ fun PkPanoramaMainChartCard(
                 }
             }
 
+            // 仅在包含未来区间且存在未纳入的待确认日程时，给出轻量一键提示
+            if (!includeUnconfirmedRoutineDoses && hasPendingFutureRoutineDoses && safeVpEnd > nowEpochSecond) {
+                Surface(
+                    onClick = onEnableUnconfirmedRoutineDoses,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.60f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.pk_panorama_chart_pending_prompt),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-            // 底部轻量提示行（替代原先占空间的两条全宽 Slider）
+            // 底部轻量提示行
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -756,6 +915,16 @@ fun SubstanceMiniSparkline(
     val scrubFrac = scrubEpochSecond?.let {
         ((it - viewportStartEpochSecond).toDouble() / spanSec.toDouble()).toFloat().coerceIn(0f, 1f)
     }
+    val sparkYMax = remember(profile, viewportStartEpochSecond, safeVpEnd) {
+        computeSmartYAxisMaxFraction(
+            computeViewportPeakNormalized(
+                profiles = listOf(profile),
+                showUnadjustedDdiBaseline = false,
+                viewportStartEpochSecond = viewportStartEpochSecond,
+                viewportEndEpochSecond = safeVpEnd,
+            )
+        )
+    }
 
     Canvas(modifier = modifier) {
         val pad = 3.dp.toPx()
@@ -778,6 +947,7 @@ fun SubstanceMiniSparkline(
                 bufferStartEpochSecond = profile.windowStartEpochSecond,
                 viewportStartEpochSecond = viewportStartEpochSecond,
                 viewportEndEpochSecond = safeVpEnd,
+                yAxisMaxFrac = sparkYMax,
                 plotLeft = pad,
                 padTop = pad,
                 plotW = plotW,
@@ -840,11 +1010,15 @@ fun SubstanceExpandedDetailChart(
     val nowLineColor = MaterialTheme.colorScheme.error.copy(alpha = 0.78f)
     val cursorLineColor = MaterialTheme.colorScheme.primary
     val baselineCurveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.70f)
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val axisLabelColor = MaterialTheme.colorScheme.onSurfaceVariant
     val nowBadgeBg = MaterialTheme.colorScheme.errorContainer
     val nowBadgeFg = MaterialTheme.colorScheme.onErrorContainer
     val axisTextStyle = remember(axisLabelColor) {
         TextStyle(color = axisLabelColor, fontSize = 9.5.sp)
+    }
+    val eqAxisTextStyle = remember(axisLabelColor) {
+        TextStyle(color = axisLabelColor.copy(alpha = 0.78f), fontSize = 9.sp, fontWeight = FontWeight.Medium)
     }
     val nowBadgeStyle = remember(nowBadgeFg) {
         TextStyle(color = nowBadgeFg, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
@@ -866,6 +1040,17 @@ fun SubstanceExpandedDetailChart(
     val ticks = remember(viewportStartEpochSecond, safeVpEnd) {
         computeNiceTimeTicks(viewportStartEpochSecond, safeVpEnd)
     }
+    val detailYMax = remember(profile, showUnadjustedDdiBaseline, viewportStartEpochSecond, safeVpEnd) {
+        computeSmartYAxisMaxFraction(
+            computeViewportPeakNormalized(
+                profiles = listOf(profile),
+                showUnadjustedDdiBaseline = showUnadjustedDdiBaseline,
+                viewportStartEpochSecond = viewportStartEpochSecond,
+                viewportEndEpochSecond = safeVpEnd,
+            )
+        )
+    }
+    val mgPerNormUnit = remember(profile) { resolveMgPerNormalizedUnit(profile) }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -894,12 +1079,15 @@ fun SubstanceExpandedDetailChart(
                         padTop = padTop,
                         plotW = plotW,
                         plotH = plotH,
+                        yAxisMaxFrac = detailYMax,
+                        mgPerNormUnit = mgPerNormUnit,
                         gridColor = gridColor,
                         futureShadeColor = futureShadeColor,
                         nowFrac = nowFrac,
                         ticks = ticks,
                         textMeasurer = textMeasurer,
                         axisTextStyle = axisTextStyle,
+                        eqAxisTextStyle = eqAxisTextStyle,
                         showYAxisLabels = true,
                     )
 
@@ -919,6 +1107,7 @@ fun SubstanceExpandedDetailChart(
                                 bufferStartEpochSecond = bufStart,
                                 viewportStartEpochSecond = viewportStartEpochSecond,
                                 viewportEndEpochSecond = safeVpEnd,
+                                yAxisMaxFrac = detailYMax,
                                 plotLeft = plotLeft,
                                 padTop = padTop,
                                 plotW = plotW,
@@ -936,6 +1125,7 @@ fun SubstanceExpandedDetailChart(
                                 bufferStartEpochSecond = bufStart,
                                 viewportStartEpochSecond = viewportStartEpochSecond,
                                 viewportEndEpochSecond = safeVpEnd,
+                                yAxisMaxFrac = detailYMax,
                                 plotLeft = plotLeft,
                                 padTop = padTop,
                                 plotW = plotW,
@@ -953,6 +1143,7 @@ fun SubstanceExpandedDetailChart(
                             bufferStartEpochSecond = bufStart,
                             viewportStartEpochSecond = viewportStartEpochSecond,
                             viewportEndEpochSecond = safeVpEnd,
+                            yAxisMaxFrac = detailYMax,
                             plotLeft = plotLeft,
                             padTop = padTop,
                             plotW = plotW,
@@ -970,6 +1161,7 @@ fun SubstanceExpandedDetailChart(
                                 bufferStartEpochSecond = bufStart,
                                 viewportStartEpochSecond = viewportStartEpochSecond,
                                 viewportEndEpochSecond = safeVpEnd,
+                                yAxisMaxFrac = detailYMax,
                                 plotLeft = plotLeft,
                                 padTop = padTop,
                                 plotW = plotW,
@@ -985,10 +1177,12 @@ fun SubstanceExpandedDetailChart(
                             if (ev.timeEpochSecond in viewportStartEpochSecond..safeVpEnd) {
                                 val xFrac = ((ev.timeEpochSecond - viewportStartEpochSecond).toDouble() /
                                     spanSec.toDouble()).toFloat().coerceIn(0f, 1f)
-                                drawCircle(
-                                    color = baseColor,
-                                    radius = 3.2.dp.toPx(),
+                                drawDoseEventMarker(
                                     center = Offset(plotLeft + plotW * xFrac, padTop + plotH),
+                                    subColor = baseColor,
+                                    surfaceColor = surfaceColor,
+                                    isConfirmed = ev.isConfirmed,
+                                    radiusPx = 3.2.dp.toPx(),
                                 )
                             }
                         }
@@ -1023,11 +1217,11 @@ fun SubstanceExpandedDetailChart(
                 PkLegendChip(
                     color = baseColor,
                     isDashed = false,
-                    text = stringResource(
-                        R.string.pk_panorama_legend_total_active,
-                        (sampleAtCursor.normalizedTotal * 100f).roundToInt(),
-                        eqHint
-                    )
+                    text = if (isZh) {
+                        "总活性 ${(sampleAtCursor.normalizedTotal * 100f).roundToInt()}%$eqHint"
+                    } else {
+                        "Total Active ${(sampleAtCursor.normalizedTotal * 100f).roundToInt()}%$eqHint"
+                    }
                 )
             }
             val parentColor = if (hasMetabolites) secondaryColor else baseColor
@@ -1036,12 +1230,11 @@ fun SubstanceExpandedDetailChart(
             PkLegendChip(
                 color = parentColor,
                 isDashed = profile.pk.pkRole == "PRODRUG",
-                text = stringResource(
-                    R.string.pk_panorama_legend_parent,
-                    profile.displayName,
-                    parentPct,
-                    parentEq
-                )
+                text = if (isZh) {
+                    "${profile.displayName}(母体) $parentPct$parentEq"
+                } else {
+                    "${profile.displayName} (Parent) $parentPct$parentEq"
+                }
             )
             profile.metaboliteSeries.forEachIndexed { idx, met ->
                 val metColor = metPalette[idx % metPalette.size]
@@ -1066,10 +1259,88 @@ fun SubstanceExpandedDetailChart(
     }
 }
 
+private fun computeViewportPeakNormalized(
+    profiles: List<SubstanceLivePkProfile>,
+    showUnadjustedDdiBaseline: Boolean,
+    viewportStartEpochSecond: Long,
+    viewportEndEpochSecond: Long,
+): Float {
+    var peak = 0f
+    fun scanSeries(points: List<PkPoint>, bufStart: Long) {
+        if (points.isEmpty()) return
+        var firstIdx = -1
+        var lastIdx = -1
+        for (i in points.indices) {
+            val ep = bufStart + (points[i].hoursFromStart * 3600.0).toLong()
+            if (ep >= viewportStartEpochSecond && firstIdx == -1) firstIdx = i
+            if (ep <= viewportEndEpochSecond) lastIdx = i
+        }
+        if (firstIdx == -1 || lastIdx == -1) return
+        val start = (firstIdx - 1).coerceAtLeast(0)
+        val end = (lastIdx + 1).coerceAtMost(points.lastIndex)
+        for (i in start..end) {
+            val v = points[i].normalizedValue
+            if (v > peak) peak = v
+        }
+    }
+    profiles.forEach { profile ->
+        val bufStart = profile.windowStartEpochSecond
+        scanSeries(profile.totalActivePoints, bufStart)
+        scanSeries(profile.parentPoints, bufStart)
+        profile.metaboliteSeries.forEach { met -> scanSeries(met.points, bufStart) }
+        if (showUnadjustedDdiBaseline) {
+            scanSeries(profile.unadjustedTotalActivePoints, bufStart)
+        }
+    }
+    return peak.coerceIn(0f, 1f)
+}
+
+private fun resolveMgPerNormalizedUnit(profile: SubstanceLivePkProfile): Double? {
+    val refPoint = profile.totalActivePoints
+        .filter { it.normalizedValue > 0.01f && it.activeEquivalentMg != null && it.activeEquivalentMg > 0.0 }
+        .maxByOrNull { it.normalizedValue }
+        ?: return null
+    val mg = refPoint.activeEquivalentMg ?: return null
+    return (mg / refPoint.normalizedValue.toDouble()).takeIf { it.isFinite() && it > 0.0 }
+}
+
+private fun DrawScope.drawDoseEventMarker(
+    center: Offset,
+    subColor: Color,
+    surfaceColor: Color,
+    isConfirmed: Boolean,
+    radiusPx: Float,
+) {
+    if (isConfirmed) {
+        drawCircle(
+            color = surfaceColor,
+            radius = radiusPx + 1.2.dp.toPx(),
+            center = center,
+        )
+        drawCircle(
+            color = subColor,
+            radius = radiusPx,
+            center = center,
+        )
+    } else {
+        drawCircle(
+            color = surfaceColor,
+            radius = radiusPx + 0.5.dp.toPx(),
+            center = center,
+        )
+        drawCircle(
+            color = subColor,
+            radius = radiusPx,
+            center = center,
+            style = Stroke(width = 1.8.dp.toPx()),
+        )
+    }
+}
+
 /**
  * 零冲突图表手势识别器：
- * - 单指左右拖动：平滑平移时间轴（不拦截上下滑动，保证外层 LazyColumn 流畅滚动）；
- * - 单指轻点或长按拖动：精准定位/滑动游标时刻查看各药数值；
+ * - 单指左右拖动：平滑平移时间轴并居中跟读（不拦截上下滑动，保证外层 LazyColumn 流畅滚动）；
+ * - 单指轻点或长按拖动：临时定格/滑动游标时刻查看各药精准数值；
  * - 双指捏合：以手势中心为焦点自由缩放时间跨度。
  */
 private fun Modifier.pkTimelineGestures(
@@ -1130,7 +1401,6 @@ private fun Modifier.pkTimelineGestures(
             }
 
             if (event == null) {
-                // 长按超时且手指未明显移动 → 进入游标精细拖动模式
                 gestureMode = 2
                 onLongPressScrubFeedback()
                 onScrubToEpoch(xToEpoch(downPos.x))
@@ -1140,7 +1410,6 @@ private fun Modifier.pkTimelineGestures(
             val pressed = event.changes.filter { it.pressed }
             if (pressed.isEmpty()) {
                 if (gestureMode == 0) {
-                    // 轻点图表 → 直接定位游标到点击位置
                     onScrubToEpoch(xToEpoch(downPos.x))
                 }
                 break
@@ -1170,7 +1439,6 @@ private fun Modifier.pkTimelineGestures(
                     totalDy += delta.y
                     if (hypot(totalDx, totalDy) > touchSlop) {
                         if (abs(totalDy) > abs(totalDx) * 1.15f) {
-                            // 纵向手势：不消费，交还外层 LazyColumn 正常上下滚动
                             break
                         } else {
                             gestureMode = 1
@@ -1190,7 +1458,6 @@ private fun Modifier.pkTimelineGestures(
                     change.consume()
                 }
                 3 -> {
-                    // 双指松开一根后平滑衔接为单指平移
                     if (delta.x != 0f) {
                         flushPan(delta.x)
                     }
@@ -1206,6 +1473,7 @@ private fun DrawScope.drawPkSeriesInViewport(
     bufferStartEpochSecond: Long,
     viewportStartEpochSecond: Long,
     viewportEndEpochSecond: Long,
+    yAxisMaxFrac: Float,
     plotLeft: Float,
     padTop: Float,
     plotW: Float,
@@ -1218,6 +1486,7 @@ private fun DrawScope.drawPkSeriesInViewport(
 ) {
     if (points.size < 2) return
     val spanSec = (viewportEndEpochSecond - viewportStartEpochSecond).coerceAtLeast(3600L).toDouble()
+    val safeYMax = yAxisMaxFrac.coerceIn(0.05f, 1f)
 
     var firstVisible = -1
     var lastVisible = -1
@@ -1230,14 +1499,8 @@ private fun DrawScope.drawPkSeriesInViewport(
             lastVisible = i
         }
     }
-    if (firstVisible == -1) {
-        // 所有点都在视口左侧
-        return
-    }
-    if (lastVisible == -1) {
-        // 所有点都在视口右侧
-        return
-    }
+    if (firstVisible == -1 || lastVisible == -1) return
+
     val startIdx = (firstVisible - 1).coerceAtLeast(0)
     val endIdx = (lastVisible + 1).coerceAtMost(points.lastIndex)
     if (endIdx - startIdx < 1) return
@@ -1251,7 +1514,7 @@ private fun DrawScope.drawPkSeriesInViewport(
         val pt = points[idx]
         val epoch = bufferStartEpochSecond + pt.hoursFromStart * 3600.0
         val xFrac = ((epoch - viewportStartEpochSecond) / spanSec).toFloat()
-        val yFrac = pt.normalizedValue.coerceIn(0f, 1f)
+        val yFrac = (pt.normalizedValue / safeYMax).coerceIn(0f, 1f)
         val px = plotLeft + plotW * xFrac
         val py = padTop + plotH * (1f - yFrac)
         if (idx == startIdx) {
@@ -1296,14 +1559,18 @@ private fun DrawScope.drawViewportBackdropAndAxes(
     padTop: Float,
     plotW: Float,
     plotH: Float,
+    yAxisMaxFrac: Float,
+    mgPerNormUnit: Double?,
     gridColor: Color,
     futureShadeColor: Color,
     nowFrac: Float?,
     ticks: List<AxisTimeTick>,
     textMeasurer: TextMeasurer,
     axisTextStyle: TextStyle,
+    eqAxisTextStyle: TextStyle,
     showYAxisLabels: Boolean = true,
     showXAxisLabels: Boolean = true,
+    showMidEqLabel: Boolean = true,
 ) {
     // 未来消除预测阴影区
     if (nowFrac != null && nowFrac < 0.998f) {
@@ -1315,8 +1582,9 @@ private fun DrawScope.drawViewportBackdropAndAxes(
         )
     }
 
-    // 水平网格线 + Y 轴百分比刻度
+    // 水平网格线 + 智能纵轴百分比刻度 + 单药等效剂量参考刻度
     val dashGrid = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
+    val safeYMax = yAxisMaxFrac.coerceIn(0.05f, 1f)
     listOf(0f, 0.5f, 1f).forEach { frac ->
         val y = padTop + plotH * (1f - frac)
         drawLine(
@@ -1327,13 +1595,24 @@ private fun DrawScope.drawViewportBackdropAndAxes(
             pathEffect = if (frac == 0.5f) dashGrid else null,
         )
         if (showYAxisLabels) {
-            val label = "${(frac * 100f).roundToInt()}%"
+            val pctValue = (frac * safeYMax * 100f).roundToInt()
+            val label = "$pctValue%"
             val layoutResult = textMeasurer.measure(label, axisTextStyle)
             val tx = (plotLeft - layoutResult.size.width - 5.dp.toPx()).coerceAtLeast(0f)
             val ty = (y - layoutResult.size.height / 2f).coerceIn(0f, size.height - layoutResult.size.height)
             drawText(
                 textLayoutResult = layoutResult,
                 topLeft = Offset(tx, ty),
+            )
+        }
+        if (mgPerNormUnit != null && frac > 0f && (frac == 1f || showMidEqLabel)) {
+            val eqText = "≈ ${formatEquivalentDoseMg(frac * safeYMax * mgPerNormUnit)}"
+            val measured = textMeasurer.measure(eqText, eqAxisTextStyle)
+            val ex = (plotLeft + plotW - measured.size.width - 4.dp.toPx()).coerceAtLeast(plotLeft)
+            val ey = (y + 2.dp.toPx()).coerceIn(padTop, (padTop + plotH - measured.size.height).coerceAtLeast(padTop))
+            drawText(
+                textLayoutResult = measured,
+                topLeft = Offset(ex, ey),
             )
         }
     }
@@ -1502,7 +1781,6 @@ internal fun computeNiceTimeTicks(
         if (current.toEpochSecond() < viewportStartEpochSecond) {
             current = current.plusDays(1)
         }
-        // 对多日步长做稳定锚点对齐，防止平移时刻度频繁跳动
         if (stepDays > 1L) {
             val epochDay = current.toLocalDate().toEpochDay()
             val rem = Math.floorMod(epochDay, stepDays)
@@ -1523,21 +1801,22 @@ internal fun computeNiceTimeTicks(
     return ticks
 }
 
-@Composable
 internal fun formatRelativeToNow(
     targetEpochSecond: Long,
     nowEpochSecond: Long,
-    @Suppress("UNUSED_PARAMETER") isZh: Boolean = false,
+    isZh: Boolean,
 ): String {
     val diffHours = (targetEpochSecond - nowEpochSecond) / 3600.0
     return when {
-        abs(diffHours) < 0.08 -> stringResource(R.string.pk_time_now)
+        abs(diffHours) < 0.08 -> if (isZh) "此刻" else "Now"
         abs(diffHours) >= 48.0 -> {
             val days = diffHours / 24.0
             if (days > 0) {
-                stringResource(R.string.pk_time_days_signed_pos, String.format(Locale.ROOT, "%.1f", days))
+                if (isZh) String.format(Locale.ROOT, "+%.1f天", days)
+                else String.format(Locale.ROOT, "+%.1fd", days)
             } else {
-                stringResource(R.string.pk_time_days_signed_neg, String.format(Locale.ROOT, "%.1f", days))
+                if (isZh) String.format(Locale.ROOT, "%.1f天", days)
+                else String.format(Locale.ROOT, "%.1fd", days)
             }
         }
         diffHours > 0 -> String.format(Locale.ROOT, "+%.1fh", diffHours)

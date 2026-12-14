@@ -21,15 +21,20 @@
 
     <string name="pk_panorama_toggle_carryover">含历史残留</string>
     <string name="pk_panorama_toggle_unconfirmed">含待确认日程</string>
-    <string name="pk_panorama_toggle_ddi_baseline">DDI 基准线</string>
+    <string name="pk_panorama_toggle_ddi_baseline">相互作用基准线</string>
 
     <string name="pk_panorama_filter_all">全部显示 (%1$d)</string>
     <string name="pk_panorama_filter_clear_hint">点击上方药名胶囊可筛选对比指定药物</string>
 
     <string name="pk_panorama_chart_future_hint">阴影区为未来消除预测</string>
     <string name="pk_panorama_chart_future_only_badge">未来预测区间</string>
-    <string name="pk_panorama_chart_gesture_hint">左右拖动自由滑动 · 点击或长按查看数值 · 双指缩放</string>
+    <string name="pk_panorama_chart_gesture_hint">左右拖动跟读 · 点击或长按定格 · 双指缩放</string>
     <string name="pk_panorama_chart_empty_viewport">该时段暂无有效血药残留，可左右拖动查看其他时间</string>
+    <string name="pk_panorama_chart_jump_latest_dose">跳到最近一次服药 (%1$s)</string>
+    <string name="pk_panorama_chart_pending_prompt">有待确认日程 · 点此纳入未来预测</string>
+    <string name="pk_panorama_legend_primary_metabolite">虚线为主活性代谢物</string>
+    <string name="pk_panorama_legend_pending_dose">空心点为待确认日程</string>
+    <string name="pk_panorama_methodology_header">模型口径与免责声明</string>
     <string name="pk_panorama_cursor_label">游标时刻</string>
     <string name="pk_panorama_cursor_now">此刻</string>
     <string name="pk_panorama_cursor_reset_now">回到此刻</string>
@@ -47,8 +52,8 @@
     <string name="pk_panorama_card_no_doses_in_window">当前时间窗内无新增给药，曲线完全来自历史未排空蓄积</string>
     <string name="pk_panorama_card_metabolites_header">游标时刻母体与活性代谢物分层读数</string>
 
-    <string name="pk_panorama_unmodeled_title">近期缺少 PK 参数而无法绘图的物质 (%1$d)</string>
-    <string name="pk_panorama_unmodeled_desc">以下物质在当前时间窗内有给药记录，但缺少半衰期或有效 PK 参数，暂无法计算血药浓度曲线：</string>
+    <string name="pk_panorama_unmodeled_title">近期缺少血药参数而无法绘图的物质 (%1$d)</string>
+    <string name="pk_panorama_unmodeled_desc">以下物质在当前时间窗内有给药记录，但缺少半衰期或有效血药参数，暂无法计算血药浓度曲线：</string>
     <string name="pk_panorama_unmodeled_item_count">%1$s · %2$d 次记录</string>
 
     <string name="pk_panorama_empty_title">当前窗口暂无可绘制的血药浓度</string>
