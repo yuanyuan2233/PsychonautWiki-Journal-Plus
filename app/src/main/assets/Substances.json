@@ -402,7 +402,6 @@
         "Butylene Glycol",
         "One Four B-D-O",
         "1,4-丁二醇",
-        "or One Four B-D-O",
         "4-B",
         "1dec",
         "1,4-'ding'er'chun",
@@ -687,8 +686,7 @@
     {
       "name": "1P-LSD",
       "commonNames": [
-        "1P-LSD",
-        "User"
+        "1P-LSD"
       ],
       "url": "https://psychonautwiki.org/wiki/1P-LSD",
       "isApproved": true,
@@ -1137,7 +1135,6 @@
         "2,5-DMA",
         "DOH",
         "2,5-二甲氧基苯丙胺",
-        "User",
         "2ejyjbba",
         "2,5-'er'jia'yang'ji'ben'bing'an",
         "2,5-erjiayangjibenbingan"
@@ -1650,7 +1647,6 @@
         "2-Fl-2'-氧代-PCM",
         "2fqllat",
         "flat",
-        "2yd-",
         "2-'fu'qu'lv'lv'an'tong",
         "2-fuqulvlvantong",
         "fu'lv'an'tong",
@@ -1885,8 +1881,7 @@
     {
       "name": "25B-NBOH",
       "commonNames": [
-        "25B-NBOH",
-        "User"
+        "25B-NBOH"
       ],
       "url": "https://github.com/SalviaSWC/FreeODwiki/blob/main/药物/25B-NBOH.md",
       "isApproved": true,
@@ -5834,8 +5829,7 @@
         "4-AcO-DET",
         "4-Acetoxy-DET",
         "Ethacetin",
-        "4-Acetoxy-N",
-        "N-diethyltryptamine"
+        "4-Acetoxy-N,N-diethyltryptamine"
       ],
       "url": "https://psychonautwiki.org/wiki/4-AcO-DET",
       "isApproved": true,
@@ -5923,9 +5917,7 @@
         "O-Acetylpsilocin",
         "Synthetic mushrooms",
         "赛洛乙新",
-        "User",
-        "4-Acetoxy-N",
-        "N-dimethyltryptamine",
+        "4-Acetoxy-N,N-dimethyltryptamine",
         "slyx",
         "sai'luo'yi'xin",
         "sailuoyixin"
@@ -6054,8 +6046,7 @@
         "4-Acetoxy-DiPT",
         "Ipracetin",
         "Aces",
-        "4-Acetoxy-N",
-        "N-diisopropyltryptamine"
+        "4-Acetoxy-N,N-diisopropyltryptamine"
       ],
       "url": "https://psychonautwiki.org/wiki/4-AcO-DiPT",
       "isApproved": true,
@@ -6904,14 +6895,8 @@
       "commonNames": [
         "4-HO-DiPT",
         "Iprocin",
-        "4-羟基-N",
-        "N-二异丙基色胺",
-        "4qj-",
-        "Neybjsa",
-        "4-'qiang'ji'-N",
-        "4-qiangji-N",
-        "N-'er'yi'bing'ji'se'an",
-        "N-eryibingjisean"
+        "4-羟基-N,N-二异丙基色胺",
+        "Neybjsa"
       ],
       "url": "https://psychonautwiki.org/wiki/4-HO-DiPT",
       "isApproved": true,
@@ -7520,15 +7505,12 @@
         "赛洛西宾",
         "神奇蘑菇",
         "迷幻蘑菇",
-        "4-磷酰氧基-N",
-        "N-二甲基色胺",
+        "4-磷酰氧基-N,N-二甲基色胺",
         "Psilocybin",
         "slxbmg",
         "slxb",
         "sqmg",
         "mhmg",
-        "4lxyj-",
-        "Nejjsa",
         "sai'luo'xi'bin'mo'gu",
         "sailuoxibinmogu",
         "sai'luo'xi'bin",
@@ -7536,11 +7518,7 @@
         "shen'qi'mo'gu",
         "shenqimogu",
         "mi'huan'mo'gu",
-        "mihuanmogu",
-        "4-'lin'xian'yang'ji'-N",
-        "4-linxianyangji-N",
-        "N-'er'jia'ji'se'an",
-        "N-erjiajisean"
+        "mihuanmogu"
       ],
       "url": "https://github.com/SalviaSWC/FreeODwiki/blob/main/药物/赛洛西宾蘑菇.md",
       "isApproved": true,
@@ -7649,7 +7627,6 @@
         "ARIADNE",
         "Dimoxamine",
         "BL-3912",
-        "αyj-",
         "4jj-ejyj-yjbya",
         "α-'yi'ji'-2C-D",
         "α-yiji-2C-D",
@@ -8352,8 +8329,7 @@
         "The God Molecule",
         "Toad",
         "Jaguar",
-        "5-Methoxy-N",
-        "N-dimethyltryptamine"
+        "5-Methoxy-N,N-dimethyltryptamine"
       ],
       "url": "https://psychonautwiki.org/wiki/5-MeO-DMT",
       "isApproved": true,
@@ -8538,8 +8514,7 @@
     {
       "name": "5-MeO-DiBF",
       "commonNames": [
-        "5-MeO-DiBF",
-        "User"
+        "5-MeO-DiBF"
       ],
       "url": "https://psychonautwiki.org/wiki/5-MeO-DiBF",
       "isApproved": true,
@@ -8850,8 +8825,6 @@
         "O-二甲基血清素",
         "5-甲氧基-α-甲基色胺",
         "5-MeO-aMT",
-        "Alpha-O",
-        "α",
         "Aejjxqs",
         "Oejjxqs",
         "5jyj-jjsa",
@@ -9214,12 +9187,9 @@
       "name": "6-APDB",
       "commonNames": [
         "6-APDB",
-        "6--2,3-二氢苯并呋喃",
         "2-氨基丙基",
         "6eqbbfn",
         "2ajbj",
-        "6--2,3-'er'qing'ben'bing'fu'nan",
-        "6--2,3-erqingbenbingfunan",
         "2-'an'ji'bing'ji",
         "2-anjibingji"
       ],
@@ -9354,7 +9324,6 @@
         "α-PHP",
         "alpha-PHP",
         "PV7",
-        "User",
         "alpha-Pyrrolidinohexiophenone"
       ],
       "url": "https://psychonautwiki.org/wiki/A-PHP",
@@ -9540,7 +9509,6 @@
         "夫拉卡",
         "沙砾",
         "α-吡咯烷戊苯酮",
-        "User",
         "α-pyrrolidinovalerophenone",
         "flk",
         "sl",
@@ -9982,15 +9950,8 @@
         "1A-LSD",
         "1A-LAD",
         "Orange Sunshine",
-        "1-乙酰基-N",
-        "N-二乙基麦角酰胺",
-        "ALD-52, 1-Acetyl-LSD",
-        "1yxj-",
-        "Neyjmjxa",
-        "1-'yi'xian'ji'-N",
-        "1-yixianji-N",
-        "N-'er'yi'ji'mai'jiao'xian'an",
-        "N-eryijimaijiaoxianan"
+        "1-乙酰基-N,N-二乙基麦角酰胺",
+        "Neyjmjxa"
       ],
       "url": "https://psychonautwiki.org/wiki/ALD-52",
       "isApproved": true,
@@ -13195,7 +13156,6 @@
         "Baclofen",
         "Lioresal",
         "巴氯芬",
-        "β--GABA",
         "4-chlorophenyl",
         "blf",
         "ba'lv'fen",
@@ -14026,8 +13986,7 @@
         "Bufotenin",
         "5-HO-DMT",
         "蟾毒色胺",
-        "N-二甲基血清素",
-        "N",
+        "N,N-二甲基血清素",
         "cdsa",
         "Nejjxqs",
         "chan'du'se'an",
@@ -18311,8 +18270,7 @@
       "commonNames": [
         "Diethyltryptamine",
         "DET",
-        "N-二乙基色胺",
-        "N",
+        "N,N-二乙基色胺",
         "Neyjsa",
         "N-'er'yi'ji'se'an",
         "N-eryijisean"
@@ -18395,8 +18353,7 @@
         "Dmitry",
         "The Glory",
         "The Spirit Molecule",
-        "N-二甲基色胺",
-        "N",
+        "N,N-二甲基色胺",
         "Nejjsa",
         "N-'er'jia'ji'se'an",
         "N-erjiajisean"
@@ -18612,7 +18569,6 @@
         "Brolamfetamine",
         "Bromo-DMA",
         "4-溴-2,5-二甲氧基苯丙胺",
-        "User",
         "4x-ejyjbba",
         "4-'xiu'-2,5-'er'jia'yang'ji'ben'bing'an",
         "4-xiu-2,5-erjiayangjibenbingan"
@@ -19045,7 +19001,6 @@
         "Dipropyltryptamine",
         "The Light",
         "N-二丙基色胺",
-        "N",
         "Nebjsa",
         "N-'er'bing'ji'se'an",
         "N-erbingjisean"
@@ -19432,7 +19387,6 @@
       "commonNames": [
         "Deschloroetizolam",
         "去氯依替唑仑",
-        "User",
         "qlytzl",
         "qu'lv'yi'ti'zuo'lun",
         "qulvyitizuolun"
@@ -24667,7 +24621,6 @@
         "Fluorophenibut",
         "Fluorobut",
         "氟菲尼布特",
-        "β--GABA",
         "4-flourophenyl",
         "ffnbt",
         "fu'fei'ni'bu'te",
@@ -27038,7 +26991,6 @@
       "commonNames": [
         "HXE",
         "3-HO-2'-氧代-PCE",
-        "3yd-",
         "3-HO-2'-'yang'dai'-PCE",
         "3-HO-2'-yangdai-PCE"
       ],
@@ -32989,7 +32941,6 @@
         "MXiPR",
         "MXiP",
         "3-甲氧基-2′-氧代-PCiPr",
-        "3jyj-yd-",
         "3-'jia'yang'ji'-2′-'yang'dai'-PCiPr",
         "3-jiayangji-2′-yangdai-PCiPr"
       ],
@@ -35768,7 +35719,6 @@
         "MiPLA",
         "Lamide",
         "拉麦德",
-        "MiPLA-skeletal-",
         "lmd",
         "la'mai'de",
         "lamaide"
@@ -37283,9 +37233,7 @@
         "N-Ethylpentedrone",
         "NEP",
         "Ethyl-Pentedrone",
-        "N-ethyl-nor-pentedrone",
-        "N-Ethyl--pentedrone",
-        "nor"
+        "N-ethyl-nor-pentedrone"
       ],
       "url": "https://psychonautwiki.org/wiki/NEP",
       "isApproved": true,
@@ -37446,7 +37394,6 @@
       "commonNames": [
         "N-甲基-2-AI",
         "N-methyl-2-AI",
-        "Njj-",
         "N-'jia'ji'-2-AI",
         "N-jiaji-2-AI"
       ],
@@ -38379,7 +38326,6 @@
       "name": "O-DSMT",
       "commonNames": [
         "O-去甲曲马多",
-        "User",
         "Oqjqmd",
         "O-'qu'jia'qu'ma'duo",
         "O-qujiaqumaduo"
@@ -38707,7 +38653,6 @@
         "O-PCE",
         "Eticyclidone",
         "2'-氧代-PCE",
-        "2yd-",
         "2'-'yang'dai'-PCE",
         "2'-yangdai-PCE",
         "2ydyhld",
@@ -39782,10 +39727,8 @@
         "PARGY-LAD",
         "6-丙炔基-6-去甲-麦角酸二乙酰胺",
         "N-丙炔基-去甲-LSD",
-        "N-二乙基-6-炔丙基-6-去甲麦角酰胺",
-        "N",
+        "N,N-二乙基-6-炔丙基-6-去甲麦角酰胺",
         "6bgj-qj-mjseyxa",
-        "Nbgj-qj-",
         "Neyj-gbj-qjmjxa",
         "6-'bing'gui'ji'-6-'qu'jia'-'mai'jiao'suan'er'yi'xian'an",
         "6-bingguiji-6-qujia-maijiaosuaneryixianan",
@@ -42945,8 +42888,7 @@
         "4-HO-DMT",
         "4-OH-DMT",
         "赛洛辛",
-        "4-Hydroxy-N",
-        "N-dimethyltryptamine",
+        "4-Hydroxy-N,N-dimethyltryptamine",
         "slx",
         "sai'luo'xin",
         "sailuoxin"
@@ -43060,9 +43002,7 @@
       "commonNames": [
         "Psilocybin",
         "Psilocybin mushrooms",
-        "Magic Mushrooms",
-        "Shrooms",
-        "4-PO-DMT"
+        "Magic Mushrooms"
       ],
       "url": "https://psychonautwiki.org/wiki/Psilocybin_mushrooms",
       "isApproved": true,
@@ -44136,7 +44076,6 @@
       "commonNames": [
         "STS-135",
         "5-氟-APICA",
-        "5f-",
         "5-'fu'-APICA",
         "5-fu-APICA"
       ],
@@ -44225,6 +44164,7 @@
     {
       "name": "Salvinorin A",
       "commonNames": [
+        "鼠尾草素甲",
         "Salvia",
         "Salvia divinorum",
         "Diviner's Sage",
@@ -44875,7 +44815,6 @@
       "name": "Shuweicaosujia",
       "commonNames": [
         "鼠尾草素甲",
-        "Salvinorin A",
         "swcsj",
         "shu'wei'cao'su'jia",
         "shuweicaosujia"
@@ -44986,7 +44925,6 @@
         "德巴金",
         "丙戊酸缓释片",
         "Depakine",
-        "Valproic acid",
         "bwsn",
         "dbj",
         "bwshsp",
@@ -46262,7 +46200,6 @@
         "Restoril",
         "Normison",
         "替马西泮",
-        "User",
         "tmxp",
         "ti'ma'xi'pan",
         "timaxipan"
@@ -47316,7 +47253,6 @@
         "Generika",
         "替利定",
         "替利丁",
-        "User",
         "tld",
         "ti'li'ding",
         "tiliding"
@@ -47826,7 +47762,6 @@
         "泰多尔",
         "舒马曲",
         "传蒙丁",
-        "User",
         "qmd",
         "qn",
         "tde",
@@ -49570,8 +49505,7 @@
     {
       "name": "WIN-1161-3",
       "commonNames": [
-        "WIN-1161-3",
-        "User"
+        "WIN-1161-3"
       ],
       "url": "https://github.com/SalviaSWC/FreeODwiki/blob/main/药物/win-1161-3.md",
       "isApproved": true,
@@ -50752,7 +50686,6 @@
         "苏达菲",
         "Pseudoephedrine",
         "Sudafed",
-        "-2--1-phenylpropan-1-ol",
         "1S",
         "2S",
         "methylamino",
@@ -50917,7 +50850,6 @@
         "AMT",
         "αMT",
         "Indopan",
-        "User",
         "α-Methyltryptamine",
         "alpha-methyltryptamine"
       ],
@@ -51017,7 +50949,6 @@
         "bk-2C-B",
         "β-酮-2C-B",
         "k-2C-B",
-        "βt-",
         "β-'tong'-2C-B",
         "β-tong-2C-B"
       ],
@@ -51086,14 +51017,11 @@
     {
       "name": "α-PiHP",
       "commonNames": [
-        "4-甲基-1-苯基-2--1-戊酮",
         "1-吡咯烷基",
         "A-PHiP",
         "α-PHiP",
         "4jj-bj-wt",
         "1bgwj",
-        "4-'jia'ji'-1-'ben'ji'-2--1-'wu'tong",
-        "4-jiaji-1-benji-2--1-wutong",
         "1-'bi'ge'wan'ji",
         "1-bigewanji"
       ],

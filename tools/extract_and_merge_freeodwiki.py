@@ -126,30 +126,49 @@ def generate_pinyin_tokens(chinese_text):
     tokens = lazy_pinyin(chinese_text)
     if not tokens:
         return [], []
-    abbr = "".join([t[0] for t in tokens if t])
+    abbr = "".join([t[0] for t in tokens if t]).strip("-")
     full_clean = "".join(tokens)
     full_apostrophe = "'".join(tokens)
     pinyins = [full_apostrophe, full_clean]
-    abbrs = [abbr] if abbr else []
+    abbrs = [abbr] if len(abbr) >= 2 else []
     return pinyins, abbrs
+
+NOISE_EXACT_ALIASES = {"user", "nor", "n", "o", "s", "α", "β", "alpha-o"}
+
+def _is_valid_alias_token(token):
+    if not token:
+        return False
+    low = token.strip().lower()
+    if len(low) <= 1 or low in NOISE_EXACT_ALIASES:
+        return False
+    if token.endswith("-") or "--" in token or "skeletal" in low or low.startswith("or "):
+        return False
+    if any(noise in token for noise in ['商品名', '注意', '植物学', '参见', '原研', 'User:']):
+        return False
+    return True
 
 def split_aliases(raw_str):
     if not raw_str:
         return []
     raw_str = clean_wiki_text(raw_str)
-    # 提取括号内部作为别名
-    parentheticals = re.findall(r'[（\(]([^）\)]+)[）\)]', raw_str)
-    # 移除括号本身，保留主体
-    clean_outer = re.sub(r'[（\(][^）\)]+[）\)]', '', raw_str)
+    # 提取括号内部作为别名（跳过化学立体构型或取代位点括号，如 S(+)- / (R)- / (nor)）
+    parentheticals = [
+        p for p in re.findall(r'[（\(]([^）\)]+)[）\)]', raw_str)
+        if p.strip().lower() not in {'+', '-', '±', 'r', 's', 'rs', 'nor', 'd', 'l'}
+    ]
+    # 移除非构型说明括号，保留主体
+    clean_outer = re.sub(r'[（\(](?![+\-±RSrs\d]+\))[^）\)]+[）\)]', '', raw_str)
     items = []
-    for token in re.split(r'(?<!\d),(?!\d)|[，/、;；]', clean_outer):
+    # 保护化学位点逗号（如 1,4- / 2,5- / N,N- / O,O- / Alpha,O-）不被误切分
+    split_pattern = r'(?<![\dNOnoαβ])(?<!Alpha),(?![\dNOno])|[，/、;；]'
+    for token in re.split(split_pattern, clean_outer):
         token = clean_wiki_text(token)
-        if token and not any(noise in token for noise in ['商品名', '注意', '植物学', '参见', '原研']):
+        if _is_valid_alias_token(token):
             items.append(token)
     for p in parentheticals:
-        for sub in re.split(r'[,，/、;；\s]', p):
+        for sub in re.split(split_pattern, p):
             sub = clean_wiki_text(sub)
-            if sub and not any(noise in sub for noise in ['商品名', '注意', '植物学', '参见', '原研']):
+            if _is_valid_alias_token(sub):
                 items.append(sub)
     return list(dict.fromkeys(items))
 

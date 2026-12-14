@@ -116,7 +116,12 @@ def _is_clean_alias(raw: str) -> bool:
     s = raw.strip()
     if len(s) < 2 or len(s) > 48:
         return False
-    if "'" in s:
+    if "'" in s or s.endswith("-") or "--" in s:
+        return False
+    lower_s = s.lower()
+    if lower_s in {"user", "nor", "alpha-o"} or "skeletal" in lower_s or lower_s.startswith("or "):
+        return False
+    if lower_s.endswith(("-n", "-o", "-s")):
         return False
     # 过滤纯小写拉丁拼音缩写（如 jjja / 2aj-jjjw）
     has_zh = any("\u4e00" <= ch <= "\u9fff" for ch in s)
