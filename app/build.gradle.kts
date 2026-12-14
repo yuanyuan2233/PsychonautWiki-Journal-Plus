@@ -92,7 +92,6 @@ android {
     }
     androidResources {
         ignoreAssetsPatterns += listOf(
-            "Substances.original.json",
             "substances_zh_dict.json"
         )
         noCompress += listOf("gz", "db", "sig", "bin", "param")

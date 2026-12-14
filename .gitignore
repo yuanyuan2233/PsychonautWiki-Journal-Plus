@@ -154,3 +154,7 @@ secrets/
 *.ncnn.param
 app/src/main/assets/pharma_packs/*.db.gz
 !app/src/main/assets/pharma_packs/core-pharma-v2.db
+!app/src/main/assets/PP_OCRv5_mobile_det.ncnn.bin
+!app/src/main/assets/PP_OCRv5_mobile_det.ncnn.param
+!app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.bin
+!app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.param
