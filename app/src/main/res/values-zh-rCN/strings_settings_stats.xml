@@ -31,7 +31,7 @@
     <string name="settings_export_successful">导出成功</string>
     <string name="settings_export_failed">导出失败</string>
     <string name="settings_section_feedback">反馈与支持</string>
-    <string name="settings_faq">常见问题 (FAQ)</string>
+    <string name="settings_faq">常见问题</string>
     <string name="settings_question_bug_report">提问 / 缺陷反馈</string>
     <string name="settings_donate">赞助支持</string>
     <string name="settings_section_app">关于应用</string>
@@ -54,7 +54,7 @@
 
     <!-- Settings: Donate -->
     <string name="settings_donate_title">赞助与捐赠</string>
-    <string name="settings_donate_buy_me_a_coffee">请我喝杯咖啡 (Buy Me a Coffee)</string>
+    <string name="settings_donate_buy_me_a_coffee">请我喝杯咖啡</string>
     <string name="settings_donate_paypal">通过 PayPal 捐赠</string>
 
     <!-- Settings: FAQ -->
@@ -74,20 +74,20 @@
     <string name="settings_combinations_title">相互作用组合</string>
     <string name="settings_interaction_alerts">相互作用警报</string>
     <string name="settings_interaction_alerts_desc">即使未在日记中记录下列物质，也会针对它们显示相互作用警告。</string>
-    <string name="settings_combo_substance_alcohol">酒精 (Alcohol)</string>
-    <string name="settings_combo_substance_caffeine">咖啡因 (Caffeine)</string>
-    <string name="settings_combo_substance_cannabis">大麻 (Cannabis)</string>
-    <string name="settings_combo_substance_grapefruit">西柚 / 葡萄柚 (Grapefruit)</string>
-    <string name="settings_combo_substance_hormonal_birth_control">激素类避孕药 (Hormonal birth control)</string>
-    <string name="settings_combo_substance_nicotine">尼古丁 (Nicotine)</string>
-    <string name="settings_combo_substance_lithium">锂盐 (Lithium)</string>
+    <string name="settings_combo_substance_alcohol">酒精</string>
+    <string name="settings_combo_substance_caffeine">咖啡因</string>
+    <string name="settings_combo_substance_cannabis">大麻</string>
+    <string name="settings_combo_substance_grapefruit">西柚 / 葡萄柚</string>
+    <string name="settings_combo_substance_hormonal_birth_control">激素类避孕药</string>
+    <string name="settings_combo_substance_nicotine">尼古丁</string>
+    <string name="settings_combo_substance_lithium">锂盐</string>
     <string name="settings_combo_substance_maoi">单胺氧化酶抑制剂 (MAOI)</string>
     <string name="settings_combo_substance_ssris">选择性5-羟色胺再摄取抑制剂 (SSRIs)</string>
     <string name="settings_combo_substance_snris">5-羟色胺与去甲肾上腺素再摄取抑制剂 (SNRIs)</string>
     <string name="settings_combo_substance_5htp">5-羟色氨酸 (5-HTP)</string>
     <string name="settings_combo_substance_tca">三环类抗抑郁药 (TCAs)</string>
-    <string name="settings_combo_substance_antibiotics">抗生素 (Antibiotics)</string>
-    <string name="settings_combo_substance_antihistamine">抗组胺药 (Antihistamines)</string>
+    <string name="settings_combo_substance_antibiotics">抗生素</string>
+    <string name="settings_combo_substance_antihistamine">抗组胺药</string>
 
     <!-- Settings: Custom Units -->
     <string name="settings_custom_units_title">自定义单位</string>
@@ -136,8 +136,8 @@
     <string name="settings_custom_unit_prompt_smoked_unit">例如：mg、口</string>
     <string name="settings_custom_unit_prompt_smoked_unit_plural">例如：mg、口</string>
     <string name="settings_custom_unit_prompt_insufflated_name">例如：鼻喷溶液、蓝色分装瓶</string>
-    <string name="settings_custom_unit_prompt_insufflated_unit">例如：喷、勺、匙、道 (line)</string>
-    <string name="settings_custom_unit_prompt_insufflated_unit_plural">例如：喷、勺、匙、道 (line)</string>
+    <string name="settings_custom_unit_prompt_insufflated_unit">例如：喷、勺、匙、道</string>
+    <string name="settings_custom_unit_prompt_insufflated_unit_plural">例如：喷、勺、匙、道</string>
     <string name="settings_custom_unit_prompt_brand_name">例如：品牌商品名</string>
     <string name="settings_custom_unit_prompt_buccal_unit">例如：袋、含片</string>
     <string name="settings_custom_unit_prompt_buccal_unit_plural">袋、含片</string>
@@ -219,7 +219,7 @@
     <string name="tolerance_legend_title">图例与体感自适应：</string>
     <string name="tolerance_legend_full">完全耐受 (脱敏期)</string>
     <string name="tolerance_legend_half">半耐受 (衰减中)</string>
-    <string name="tolerance_legend_today">今日 (Now)</string>
+    <string name="tolerance_legend_today">今日</string>
     <string name="tolerance_legend_recovered">结束耐受 (归零)</string>
     <string name="tolerance_legend_custom_dot">黄色小圆点：已融入您个人的主观耐受体感修正</string>
     <string name="tolerance_recovery_expected">预计耐受归零：%1$s (还剩 %2$d 天)</string>
@@ -242,9 +242,9 @@
     <!-- Tolerance Bottom Sheet -->
     <string name="tolerance_sheet_description">主观体感自适应：由于个体生理代谢及用药剂量差异，您可以自由修正您感受到的真实耐受恢复周期，无需受限于标准药代理论均值。</string>
     <string name="tolerance_sheet_mark_today">⚡ 标记为今天已完全归零 (感知已恢复基线)</string>
-    <string name="tolerance_sheet_full_days_label">完全耐受体感天数 (Full Tolerance)</string>
+    <string name="tolerance_sheet_full_days_label">完全耐受体感天数</string>
     <string name="tolerance_sheet_full_days_placeholder">例如: 2.0 (留空遵循药代基准)</string>
-    <string name="tolerance_sheet_zero_days_label">耐受完全归零体感天数 (Zero Tolerance)</string>
+    <string name="tolerance_sheet_zero_days_label">耐受完全归零体感天数</string>
     <string name="tolerance_sheet_zero_days_placeholder">例如: 5.0 (留空遵循药代基准)</string>
     <string name="tolerance_sheet_reset">恢复理论基准</string>
     <string name="tolerance_sheet_save">保存自适应</string>

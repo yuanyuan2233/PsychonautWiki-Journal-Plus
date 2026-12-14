@@ -16,7 +16,9 @@ class StringResourcesParityTest {
         "strings_memory.xml",
         "strings_prescription.xml",
         "strings_rescue_export.xml",
-        "strings_datapack_settings.xml"
+        "strings_datapack_settings.xml",
+        "strings_pk_panorama.xml",
+        "strings_i18n.xml"
     )
 
     private val localeDirs = listOf("values", "values-zh", "values-zh-rCN")

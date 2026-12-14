@@ -40,19 +40,19 @@
     <string name="medicine_box_group_action_add_box">+ 补录新盒</string>
     <string name="medicine_box_group_compound_components">含 %1$s</string>
     <string name="medicine_box_group_mixed_units_hint">组内各盒计量单位不同</string>
-    <string name="medicine_box_release_ir">普通释药 (IR)</string>
-    <string name="medicine_box_release_er">缓释制剂 (ER)</string>
-    <string name="medicine_box_release_cr">控释制剂 (CR)</string>
-    <string name="medicine_box_release_ec">肠溶制剂 (EC)</string>
-    <string name="medicine_box_release_odt">口腔崩解 (ODT)</string>
-    <string name="medicine_box_release_depot">长效储库 (DEPOT)</string>
+    <string name="medicine_box_release_ir">普通释药</string>
+    <string name="medicine_box_release_er">缓释制剂</string>
+    <string name="medicine_box_release_cr">控释制剂</string>
+    <string name="medicine_box_release_ec">肠溶制剂</string>
+    <string name="medicine_box_release_odt">口腔崩解</string>
+    <string name="medicine_box_release_depot">长效储库</string>
     <string name="medicine_box_release_other">其他剂型</string>
     <string name="medicine_box_batch_remaining_of_initial">%1$s / %2$s %3$s</string>
     <string name="medicine_box_batch_lot_label">批号 %1$s</string>
     <string name="medicine_box_batch_strength_label">%1$s %2$s / 单位</string>
 
     <!-- Inbound (OCR + Barcode + Manual) -->
-    <string name="medicine_box_inbound_mode_ocr">拍药盒 OCR</string>
+    <string name="medicine_box_inbound_mode_ocr">拍药盒识别</string>
     <string name="medicine_box_inbound_mode_barcode">扫条码 / GS1</string>
     <string name="medicine_box_inbound_mode_manual">直接手填</string>
     <string name="medicine_box_ocr_capture_primary">拍摄主信息面</string>
@@ -60,7 +60,7 @@
     <string name="medicine_box_ocr_pick_gallery">相册选图</string>
     <string name="medicine_box_ocr_face_primary_hint">对准通用名、规格与国药准字/NDC</string>
     <string name="medicine_box_ocr_face_expiry_hint">效期面模式：仅更新批号与有效期，绝不覆盖主面药名与规格</string>
-    <string name="medicine_box_ocr_model_unavailable">离线 OCR 模型包尚未就绪，可先直接手填或切换扫码入库。</string>
+    <string name="medicine_box_ocr_model_unavailable">离线文字识别模型尚未就绪，可先直接手填或切换扫码入库。</string>
     <string name="medicine_box_ocr_recognizing">正在离线识别药盒文字…</string>
     <string name="medicine_box_ocr_no_text">未识别到清晰文字，建议调整光线重拍或直接手填。</string>
     <string name="medicine_box_ocr_primary_done">已识别主信息面</string>
@@ -81,7 +81,7 @@
     <string name="medicine_box_l2_bound_hint">已绑定制剂：%1$s</string>
     <string name="medicine_box_l2_clear_selection">改为手填名称</string>
     <string name="medicine_box_field_drug_name_cn">通用名 / 药品名称</string>
-    <string name="medicine_box_field_drug_name_global">Generic / Brand 药名</string>
+    <string name="medicine_box_field_drug_name_global">通用名 / 商品名</string>
     <string name="medicine_box_field_approval_cn">国药准字 / 进口注册证号</string>
     <string name="medicine_box_field_ndc_global">NDC / 产品代码</string>
     <string name="medicine_box_field_origin">来源类型</string>
@@ -147,7 +147,7 @@
     <string name="medicine_box_policy_target_qty">目标备药数量</string>
     <string name="medicine_box_policy_low_percent">低库存百分比阈值（%）</string>
     <string name="medicine_box_policy_low_days">提前补药天数</string>
-    <string name="medicine_box_policy_lookback_days">PRN 消耗回溯窗口（天）</string>
+    <string name="medicine_box_policy_lookback_days">按需用药消耗回溯窗口（天）</string>
     <string name="medicine_box_policy_low_abs_qty">绝对低库存阈值（可选）</string>
     <string name="medicine_box_policy_expiry_warn_days">临期预警提前天数</string>
     <string name="medicine_box_policy_notify_enabled">开启补药提醒</string>

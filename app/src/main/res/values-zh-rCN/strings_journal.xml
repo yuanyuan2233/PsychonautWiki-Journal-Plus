@@ -164,10 +164,10 @@
     <string name="journal_custom_unit_alcohol_prompt">更希望记录标准杯、啤酒瓶数或红酒杯数，而非纯乙醇克数？</string>
     <string name="journal_custom_unit_caffeine_prompt">更希望记录咖啡杯数、茶或功能饮料，而非纯咖啡因毫克数？</string>
     <string name="journal_custom_unit_oral_suggestions">药片、胶囊或药粉毛重</string>
-    <string name="journal_custom_unit_smoked_suggestions">口（Hits）</string>
+    <string name="journal_custom_unit_smoked_suggestions">口</string>
     <string name="journal_custom_unit_insufflated_suggestions">喷雾、药勺、鼻吸线条或粉末毛重</string>
-    <string name="journal_custom_unit_buccal_suggestions">唇贴小袋（Pouches）</string>
-    <string name="journal_custom_unit_transdermal_suggestions">贴剂（Patches）</string>
+    <string name="journal_custom_unit_buccal_suggestions">唇贴小袋</string>
+    <string name="journal_custom_unit_transdermal_suggestions">贴剂</string>
     <string name="journal_custom_unit_other_suggestions">药片、喷雾、药勺或粉末重量</string>
     <string name="journal_custom_unit_prompt_format">更希望使用不同单位（如 %1$s）记录？</string>
     <string name="journal_create_custom_unit">创建自定义单位</string>
@@ -323,7 +323,7 @@
     <string name="journal_route_sublingual_desc">舌下吸收</string>
     <string name="journal_route_buccal_desc">牙龈与面颊间吸收</string>
     <string name="journal_route_insufflated_desc">鼻吸</string>
-    <string name="journal_route_rectal_desc">塞肛给药 (Boofing / Plugging)</string>
+    <string name="journal_route_rectal_desc">直肠塞入 / 栓剂给药</string>
     <string name="journal_route_transdermal_desc">经皮肤吸收</string>
     <string name="journal_route_subcutaneous_desc">皮下注射</string>
     <string name="journal_route_intramuscular_desc">肌肉注射</string>

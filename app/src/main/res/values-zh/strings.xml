@@ -11,7 +11,7 @@
 
     <!-- Disclaimer / Accept Conditions -->
     <string name="disclaimer_responsibility">我明确知悉并认可，我必须对自己的所有行为承担全部责任，尤其是在决定使用任何精神活性物质时。</string>
-    <string name="disclaimer_mitigate_risks">我使用本应用仅用于个人或他人物质使用的风险减害（Harm Reduction）与安全参考。</string>
+    <string name="disclaimer_mitigate_risks">我使用本应用仅用于个人或他人物质使用的风险减害与安全参考。</string>
     <string name="disclaimer_incomplete_data">我知悉本应用内包含的数据可能存在误差、局限或不完整。</string>
     <string name="disclaimer_professional_help">在尝试任何形式的自我治疗前，我应当主动寻求专业医疗人员的协助与诊断。</string>
     <string name="disclaimer_local_data_notice">您的数据始终保存在本地设备上</string>
@@ -27,7 +27,7 @@
     <string name="route_insufflated">鼻吸</string>
     <string name="route_insufflated_desc">鼻腔黏膜吸收</string>
     <string name="route_rectal">直肠给药</string>
-    <string name="route_rectal_desc">直肠塞入（Boofing / 栓剂）</string>
+    <string name="route_rectal_desc">直肠塞入 / 栓剂</string>
     <string name="route_transdermal">透皮贴剂</string>
     <string name="route_transdermal_desc">经皮肤缓慢吸收</string>
     <string name="route_subcutaneous">皮下注射</string>
