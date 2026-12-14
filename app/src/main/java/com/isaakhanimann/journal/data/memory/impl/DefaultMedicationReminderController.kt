@@ -1,8 +1,13 @@
 package com.isaakhanimann.journal.data.memory.impl
 
+import android.content.Context
+import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.i18n.UiText
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
+import com.isaakhanimann.journal.ui.utils.asString
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,7 +23,9 @@ import javax.inject.Singleton
 data class FormattedReminderNotification(
     val title: String,
     val body: String,
-    val isDiscreet: Boolean
+    val isDiscreet: Boolean,
+    val titleUiText: UiText = UiText.Literal(title),
+    val bodyUiText: UiText = UiText.Literal(body)
 )
 
 /**
@@ -33,18 +40,21 @@ data class FormattedReminderNotification(
 class DefaultMedicationReminderController private constructor(
     private val routineDao: RoutineDao,
     private val muteStore: MemoryMutePreferencesStore,
-    private val discreetStore: DiscreetPreferenceBackend
+    private val discreetStore: DiscreetPreferenceBackend,
+    private val appContext: Context? = null
 ) : MedicationReminderController {
 
     @Inject
     constructor(
+        @ApplicationContext appContext: Context,
         routineDao: RoutineDao,
         muteStore: MemoryMutePreferencesStore,
         userPreferences: UserPreferences
     ) : this(
         routineDao = routineDao,
         muteStore = muteStore,
-        discreetStore = UserPreferencesDiscreetBackend(userPreferences)
+        discreetStore = UserPreferencesDiscreetBackend(userPreferences),
+        appContext = appContext
     )
 
     /**
@@ -57,7 +67,8 @@ class DefaultMedicationReminderController private constructor(
     ) : this(
         routineDao = routineDao,
         muteStore = muteStore,
-        discreetStore = InMemoryDiscreetBackend(initialDiscreetEnabled)
+        discreetStore = InMemoryDiscreetBackend(initialDiscreetEnabled),
+        appContext = null
     )
 
     private val _stateVersion = MutableStateFlow(0L)
@@ -157,45 +168,46 @@ class DefaultMedicationReminderController private constructor(
         discreetEnabled: Boolean,
         isZh: Boolean = false
     ): FormattedReminderNotification {
+        val ctx = appContext
         if (discreetEnabled) {
-            return if (isZh) {
-                FormattedReminderNotification(
-                    title = "日程提醒",
-                    body = "您有一项待确认的个人日程，请打开应用查看详情。",
-                    isDiscreet = true
-                )
-            } else {
-                FormattedReminderNotification(
-                    title = "Schedule Reminder",
-                    body = "You have a pending personal schedule check. Open the app to view details.",
-                    isDiscreet = true
-                )
-            }
+            val titleUi = UiText.Resource(R.string.routine_discreet_title)
+            val bodyUi = UiText.Resource(R.string.routine_discreet_body)
+            return FormattedReminderNotification(
+                title = ctx?.let { titleUi.asString(it) } ?: "Schedule Reminder",
+                body = ctx?.let { bodyUi.asString(it) }
+                    ?: "You have a pending personal schedule check. Open the app to view details.",
+                isDiscreet = true,
+                titleUiText = titleUi,
+                bodyUiText = bodyUi
+            )
         }
 
-        val cleanName = substanceName.trim().ifEmpty { if (isZh) "计划用药" else "Scheduled Item" }
-        val cleanDose = doseSummary?.trim()?.takeIf { it.isNotEmpty() }
-        return if (isZh) {
-            FormattedReminderNotification(
-                title = "服药记忆核对：$cleanName",
-                body = if (cleanDose != null) {
-                    "已到计划记录时间（参考记录规格：$cleanDose），打开应用确认状态。"
-                } else {
-                    "已到计划记录时间，打开应用确认当前状态。"
-                },
-                isDiscreet = false
-            )
+        val cleanName = substanceName.trim()
+        val itemNameArg: Any = if (cleanName.isNotEmpty()) {
+            cleanName
         } else {
-            FormattedReminderNotification(
-                title = "Dose Memory Check: $cleanName",
-                body = if (cleanDose != null) {
-                    "Scheduled check time reached ($cleanDose). Open the app to update your log."
-                } else {
-                    "Scheduled check time reached. Open the app to update your log."
-                },
-                isDiscreet = false
-            )
+            UiText.Resource(R.string.memory_notif_default_item)
         }
+        val cleanDose = doseSummary?.trim()?.takeIf { it.isNotEmpty() }
+        val titleUi = UiText.Resource(R.string.memory_notif_title, listOf(itemNameArg))
+        val bodyUi = if (cleanDose != null) {
+            UiText.Resource(R.string.memory_notif_body_with_dose, listOf(cleanDose))
+        } else {
+            UiText.Resource(R.string.memory_notif_body_no_dose)
+        }
+        val fallbackName = cleanName.ifEmpty { "Scheduled Item" }
+        val fallbackBody = if (cleanDose != null) {
+            "Scheduled check time reached ($cleanDose). Open the app to update your log."
+        } else {
+            "Scheduled check time reached. Open the app to update your log."
+        }
+        return FormattedReminderNotification(
+            title = ctx?.let { titleUi.asString(it) } ?: "Dose Memory Check: $fallbackName",
+            body = ctx?.let { bodyUi.asString(it) } ?: fallbackBody,
+            isDiscreet = false,
+            titleUiText = titleUi,
+            bodyUiText = bodyUi
+        )
     }
 
     fun notifyChanged() {

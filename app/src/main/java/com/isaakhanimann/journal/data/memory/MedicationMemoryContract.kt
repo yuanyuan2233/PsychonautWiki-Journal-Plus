@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.memory
 
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
@@ -91,7 +92,8 @@ data class MedicationMemoryTransitionDecision(
     val fromState: MedicationMemoryState,
     val targetState: MedicationMemoryState,
     val rejectionReason: String? = null,
-    val lateTakeReferenceHint: LateTakeReferenceHint? = null
+    val lateTakeReferenceHint: LateTakeReferenceHint? = null,
+    val rejectionCode: DomainMessageCode? = null
 )
 
 @Serializable

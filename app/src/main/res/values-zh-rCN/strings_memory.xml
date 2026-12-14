@@ -105,4 +105,10 @@
     <string name="memory_mute_duration_8h">8小时</string>
     <string name="memory_mute_duration_24h">24小时</string>
     <string name="memory_mute_clear">取消静音</string>
+
+    <!-- System reminder notification templates -->
+    <string name="memory_notif_default_item">计划用药</string>
+    <string name="memory_notif_title">服药记忆核对：%1$s</string>
+    <string name="memory_notif_body_with_dose">已到计划记录时间（参考记录规格：%1$s），打开应用确认状态。</string>
+    <string name="memory_notif_body_no_dose">已到计划记录时间，打开应用确认当前状态。</string>
 </resources>

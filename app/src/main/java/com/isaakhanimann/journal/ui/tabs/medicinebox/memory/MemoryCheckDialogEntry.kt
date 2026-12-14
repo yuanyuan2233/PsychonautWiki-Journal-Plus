@@ -43,7 +43,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.MedicationMemoryPendingItem
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
@@ -465,8 +465,9 @@ private fun ClinicalSafetyReferenceCard(
             }
 
             if (safety != null) {
+                val isZh = SubstanceLocalizationHelper.isChinese()
                 for (summary in safety.moietySummaries) {
-                    val moietyLabel = if (isSensitiveMasked) maskedToken else summary.moietyNameZh
+                    val moietyLabel = if (isSensitiveMasked) maskedToken else summary.localizedMoietyName(isZh)
                     val line = if (summary.maxDailyDoseMgRef != null) {
                         stringResource(
                             R.string.memory_dialog_safety_24h_item_with_limit,
@@ -499,7 +500,6 @@ private fun ClinicalSafetyReferenceCard(
                 }
 
                 if (!isSensitiveMasked) {
-                    val isZh = SubstanceLocalizationHelper.isChinese()
                     for (alert in safety.safetyReport.alerts) {
                         Text(
                             text = "• ${alert.localizedMessage(isZh)}",
@@ -574,18 +574,21 @@ private fun FeedbackBanner(feedback: MemoryCheckActionFeedback) {
         MemoryCheckActionFeedback.None -> Unit
         is MemoryCheckActionFeedback.Rejected -> {
             val safeMessage = when {
-                feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_CONFLICT ||
-                    feedback.reason.contains("Concurrent state update conflict", ignoreCase = true) ||
-                    feedback.reason.contains("记录状态已变更") ->
+                feedback.code == DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT ||
+                    feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_CONFLICT ||
+                    feedback.reason.contains("Concurrent state update conflict", ignoreCase = true) ->
                     stringResource(R.string.memory_dialog_err_conflict)
-                feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_ILLEGAL_TRANSITION ||
+                feedback.code == DomainMessageCode.MEMORY_GRACE_PERIOD_EXPIRED ||
+                    feedback.reason.contains("grace window expired", ignoreCase = true) ->
+                    stringResource(R.string.memory_dialog_err_grace_expired)
+                feedback.code == DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION ||
+                    feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_ILLEGAL_TRANSITION ||
                     feedback.reason.contains("Illegal transition", ignoreCase = true) ->
                     stringResource(R.string.memory_dialog_err_transition)
-                feedback.reason.contains("已超出准点宽限期") ->
-                    stringResource(R.string.memory_dialog_err_grace_expired)
                 feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_HIGH_RISK_ACK ->
                     stringResource(R.string.memory_dialog_high_risk_ack_required)
-                feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_NOT_FOUND ||
+                feedback.code == DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND ||
+                    feedback.reason == MemoryCheckDialogViewModel.FEEDBACK_CODE_NOT_FOUND ||
                     feedback.reason.contains("not found", ignoreCase = true) ->
                     stringResource(R.string.memory_dialog_err_not_found)
                 else -> stringResource(R.string.memory_dialog_action_rejected_safe)

@@ -8,6 +8,7 @@ import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.RevertDoseRequest
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.LateTakeReferenceHint
 import com.isaakhanimann.journal.data.memory.MEDICATION_MEMORY_TRANSITION_MATRIX
 import com.isaakhanimann.journal.data.memory.MedicationMemoryPendingItem
@@ -44,7 +45,10 @@ import javax.inject.Inject
 
 sealed interface MemoryCheckActionFeedback {
     data object None : MemoryCheckActionFeedback
-    data class Rejected(val reason: String) : MemoryCheckActionFeedback
+    data class Rejected(
+        val reason: String,
+        val code: DomainMessageCode? = null
+    ) : MemoryCheckActionFeedback
 }
 
 data class MemoryCheckDialogUiState(
@@ -644,7 +648,10 @@ class MemoryCheckDialogViewModel private constructor(
             }
 
             is CoordinatorActionResult.Rejected -> {
-                _feedback.value = MemoryCheckActionFeedback.Rejected(result.reason)
+                _feedback.value = MemoryCheckActionFeedback.Rejected(
+                    reason = result.reason,
+                    code = result.code
+                )
             }
         }
     }

@@ -2,6 +2,7 @@ package com.isaakhanimann.journal.data.coordinator
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
 import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
@@ -67,7 +68,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     override suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
             validateInboundRequest(request)?.let { error ->
-                return@withContext CoordinatorActionResult.Rejected(error)
+                return@withContext CoordinatorActionResult.Rejected(
+                    reason = error,
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
 
             try {
@@ -76,27 +80,40 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         val inserted = insertBatchAndPurchaseLocked(request)
                         CoordinatorActionResult.Success(
                             affectedRecordId = inserted.batchId,
-                            summary = "已入库 ${request.initialQty} ${request.qtyUnit.trim()}"
+                            summary = "Added ${request.initialQty} ${request.qtyUnit.trim()} to inventory",
+                            code = DomainMessageCode.COORDINATOR_INBOUND_SUCCESS
                         )
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DuplicateTraceCodeException) {
-                CoordinatorActionResult.Rejected(e.message ?: "重复追溯码")
+                CoordinatorActionResult.Rejected(
+                    reason = e.message ?: "Duplicate trace code",
+                    code = DomainMessageCode.COORDINATOR_DUPLICATE_TRACE_CODE
+                )
             } catch (e: Exception) {
-                CoordinatorActionResult.Rejected("入库失败：${e.message ?: e::class.java.simpleName}")
+                CoordinatorActionResult.Rejected(
+                    reason = "Inbound failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
         }
 
     override suspend fun inboundPrescriptionBatch(request: InboundPrescriptionRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
             if (request.items.isEmpty()) {
-                return@withContext CoordinatorActionResult.Rejected("请至少勾选 1 种要入库的药品")
+                return@withContext CoordinatorActionResult.Rejected(
+                    reason = "Select at least 1 medication item to add",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
             for (item in request.items) {
                 validateInboundRequest(item.inboundRequest)?.let { error ->
-                    return@withContext CoordinatorActionResult.Rejected(error)
+                    return@withContext CoordinatorActionResult.Rejected(
+                        reason = error,
+                        code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                    )
                 }
             }
 
@@ -199,7 +216,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             PrescriptionRecord(
                                 uid = request.prescriptionUid,
                                 profileId = request.profileId,
-                                title = request.title.trim().ifEmpty { "门诊处方" },
+                                title = request.title.trim().ifEmpty { "Prescription" },
                                 hospitalName = request.hospitalName?.trim()?.takeIf { it.isNotEmpty() },
                                 prescriptionDateEpochDay = request.prescriptionDateEpochDay,
                                 isFavorite = request.isFavorite,
@@ -216,7 +233,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
                     CoordinatorActionResult.Success(
                         affectedRecordId = recordId,
-                        summary = "已批量入库 ${request.items.size} 种药品"
+                        summary = "Added ${request.items.size} prescription items to inventory",
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
                     )
                 }
             }
@@ -231,21 +249,27 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DuplicateTraceCodeException) {
-                CoordinatorActionResult.Rejected(e.message ?: "重复追溯码")
+                CoordinatorActionResult.Rejected(
+                    reason = e.message ?: "Duplicate trace code",
+                    code = DomainMessageCode.COORDINATOR_DUPLICATE_TRACE_CODE
+                )
             } catch (e: Exception) {
-                CoordinatorActionResult.Rejected("处方批量入库失败：${e.message ?: e::class.java.simpleName}")
+                CoordinatorActionResult.Rejected(
+                    reason = "Prescription batch inbound failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
         }
 
     private fun validateInboundRequest(request: InboundBatchRequest): String? {
         if (request.groupKey.isBlank()) {
-            return "缺少药品分组标识（groupKey）"
+            return "Missing medication group key (groupKey)"
         }
         if (!request.initialQty.isFinite() || request.initialQty <= 0.0) {
-            return "入库数量必须大于 0"
+            return "Initial quantity must be greater than 0"
         }
         if (request.qtyUnit.isBlank()) {
-            return "缺少数量单位"
+            return "Missing quantity unit"
         }
         return null
     }
@@ -267,7 +291,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 traceCode = trimmedTrace
             )
             if (duplicate != null && !duplicate.isArchived) {
-                throw DuplicateTraceCodeException("该 20 位药品追溯码已在药箱活跃库存中，请勿重复扫码入库")
+                throw DuplicateTraceCodeException("This 20-digit drug trace code already exists in active inventory")
             }
         }
 
@@ -420,9 +444,15 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 val result = appDatabase.withTransaction {
                     val occurrences = routineDao.getOccurrencesForSchedule(scheduleId)
                     val occurrence = occurrences.firstOrNull { it.id == occurrenceId }
-                        ?: return@withTransaction CoordinatorActionResult.Rejected("未找到对应的用药记录节点（#$occurrenceId）")
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication occurrence not found (#$occurrenceId)",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
                     val schedule = routineDao.getSchedule(scheduleId)
-                        ?: return@withTransaction CoordinatorActionResult.Rejected("未找到对应的用药计划（#$scheduleId）")
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication schedule not found (#$scheduleId)",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
 
                     val nextScheduled = occurrences
                         .firstOrNull { it.scheduledEpochMillis > occurrence.scheduledEpochMillis }
@@ -438,7 +468,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     )
                     if (!decision.allowed) {
                         return@withTransaction CoordinatorActionResult.Rejected(
-                            decision.rejectionReason ?: "当前状态不允许执行该操作（${occurrence.memoryState} → $targetState）"
+                            reason = decision.rejectionReason ?: "Transition not allowed (${occurrence.memoryState} -> $targetState)",
+                            code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
                         )
                     }
 
@@ -488,7 +519,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         handledAt = actionTime
                     )
                     if (updatedRows == 0) {
-                        throw OptimisticLockConflictException("记录状态已变更，请刷新后重试")
+                        throw OptimisticLockConflictException("Concurrent state update conflict")
                     }
                     routineDao.updateOccurrenceStatus(
                         id = occurrence.id,
@@ -536,13 +567,18 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     cancelSlotId = occurrence.slotId
 
                     val summary = if (deduction.deductedQty > 0.0) {
-                        "已确认服药并自动扣减库存 ${formatQty(deduction.deductedQty)}"
+                        "Dose confirmed; deducted ${formatQty(deduction.deductedQty)} from inventory"
                     } else {
-                        "已确认服药"
+                        "Dose confirmed"
                     }
                     CoordinatorActionResult.Success(
                         affectedRecordId = ingestionId.toLong(),
-                        summary = summary
+                        summary = summary,
+                        code = if (targetState == MedicationMemoryState.LATE_TAKEN) {
+                            DomainMessageCode.COORDINATOR_LATE_TAKE_SUCCESS
+                        } else {
+                            DomainMessageCode.COORDINATOR_DEDUCT_SUCCESS
+                        }
                     )
                 }
                 if (result is CoordinatorActionResult.Success && cancelScheduledMillis != null && cancelSlotId != null) {
@@ -557,9 +593,15 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: OptimisticLockConflictException) {
-            CoordinatorActionResult.Rejected(e.reason)
+            CoordinatorActionResult.Rejected(
+                reason = e.reason,
+                code = DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT
+            )
         } catch (e: Exception) {
-            CoordinatorActionResult.Rejected("确认服药失败：${e.message ?: e::class.java.simpleName}")
+            CoordinatorActionResult.Rejected(
+                reason = "Dose confirmation failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
         }
     }
 
@@ -569,7 +611,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 schedulerManager.runWithSyncLock(reconcileAfter = false) {
                     appDatabase.withTransaction {
                         val occurrence = routineDao.getOccurrenceById(request.occurrenceId)
-                            ?: return@withTransaction CoordinatorActionResult.Rejected("未找到待撤回的记录（#${request.occurrenceId}）")
+                            ?: return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Occurrence to revert not found (#${request.occurrenceId})",
+                                code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                            )
 
                         val fromState = occurrence.memoryState
                         val targetState = MedicationMemoryState.DUE
@@ -583,7 +628,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         )
                         if (!decision.allowed) {
                             return@withTransaction CoordinatorActionResult.Rejected(
-                                decision.rejectionReason ?: "当前状态不支持撤回（$fromState）"
+                                reason = decision.rejectionReason ?: "Revert not allowed in current state ($fromState)",
+                                code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
                             )
                         }
 
@@ -663,38 +709,51 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
                         val summary = buildString {
                             if (totalRevertedQty > 0.0) {
-                                append("已撤回确认并冲销回补库存 ${formatQty(totalRevertedQty)}")
+                                append("Dose reverted and restored ${formatQty(totalRevertedQty)} to inventory")
                             } else {
-                                append("已撤回服药确认")
+                                append("Dose confirmation reverted")
                             }
                             if (skippedDeletedBatchCount > 0) {
-                                append("（有 $skippedDeletedBatchCount 个关联药盒批次已不存在，未能回补）")
+                                append(" ($skippedDeletedBatchCount linked batch(es) no longer exist)")
                             }
                         }
                         CoordinatorActionResult.Success(
                             affectedRecordId = occurrence.id.toLong(),
-                            summary = summary
+                            summary = summary,
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
                         )
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: OptimisticLockConflictException) {
-                CoordinatorActionResult.Rejected(e.reason)
+                CoordinatorActionResult.Rejected(
+                    reason = e.reason,
+                    code = DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT
+                )
             } catch (e: Exception) {
-                CoordinatorActionResult.Rejected("撤回失败：${e.message ?: e::class.java.simpleName}")
+                CoordinatorActionResult.Rejected(
+                    reason = "Revert failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
         }
 
     override suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
             if (!request.targetCurrentQty.isFinite() || request.targetCurrentQty < 0.0) {
-                return@withContext CoordinatorActionResult.Rejected("校准后的余量不能小于 0")
+                return@withContext CoordinatorActionResult.Rejected(
+                    reason = "Adjusted remaining quantity cannot be negative",
+                    code = DomainMessageCode.COORDINATOR_NEGATIVE_QTY
+                )
             }
             try {
                 appDatabase.withTransaction {
                     val batch = inventoryDao.getBatchById(request.batchId)
-                        ?: return@withTransaction CoordinatorActionResult.Rejected("未找到指定药盒批次（#${request.batchId}）")
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication batch not found (#${request.batchId})",
+                            code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
+                        )
                     val delta = request.targetCurrentQty - batch.currentQty
                     val nowMillis = request.actionTime.toEpochMilli()
                     val shouldArchive = request.targetCurrentQty <= EPSILON
@@ -719,13 +778,17 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     )
                     CoordinatorActionResult.Success(
                         affectedRecordId = txId,
-                        summary = "已校准余量为 ${formatQty(request.targetCurrentQty)} ${batch.qtyUnit}"
+                        summary = "Adjusted remaining quantity to ${formatQty(request.targetCurrentQty)} ${batch.qtyUnit}",
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                CoordinatorActionResult.Rejected("盘点校准失败：${e.message ?: e::class.java.simpleName}")
+                CoordinatorActionResult.Rejected(
+                    reason = "Batch adjustment failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
         }
 
@@ -734,7 +797,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             try {
                 appDatabase.withTransaction {
                     val batch = inventoryDao.getBatchById(request.batchId)
-                        ?: return@withTransaction CoordinatorActionResult.Rejected("未找到指定药盒批次（#${request.batchId}）")
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication batch not found (#${request.batchId})",
+                            code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
+                        )
                     val nowMillis = request.actionTime.toEpochMilli()
                     val discardedQty = batch.currentQty.coerceAtLeast(0.0)
                     inventoryDao.updateBatchQty(
@@ -758,13 +824,17 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     )
                     CoordinatorActionResult.Success(
                         affectedRecordId = txId,
-                        summary = "已报废归档该批次（清零 ${formatQty(discardedQty)} ${batch.qtyUnit}）"
+                        summary = "Discarded and archived batch (cleared ${formatQty(discardedQty)} ${batch.qtyUnit})",
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                CoordinatorActionResult.Rejected("报废操作失败：${e.message ?: e::class.java.simpleName}")
+                CoordinatorActionResult.Rejected(
+                    reason = "Batch discard failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
             }
         }
 
