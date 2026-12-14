@@ -134,8 +134,21 @@ class AnonymousOutboxViewModel @Inject constructor(
                                 isError = true
                             )
                         }
+                        val sanitized = current.filter { item ->
+                            val audit = OutboxPrivacyHelper.auditPayloadPrivacy(item.payloadJson)
+                            if (!audit.isClean) {
+                                Log.w(TAG, "Blocked outbox item ${item.uid} with sensitive keys: ${audit.matchedSensitiveKeys}")
+                            }
+                            audit.isClean
+                        }
+                        if (sanitized.isEmpty()) {
+                            return@withContext OutboxStatusFeedback(
+                                messageRes = R.string.settings_outbox_export_empty,
+                                isError = true
+                            )
+                        }
                         val payload = json.encodeToString(
-                            current.map {
+                            sanitized.map {
                                 OutboxExportItem(
                                     uid = it.uid,
                                     reportType = it.reportType.name,
@@ -151,7 +164,7 @@ class AnonymousOutboxViewModel @Inject constructor(
                         } ?: error("Output stream unavailable")
                         OutboxStatusFeedback(
                             messageRes = R.string.settings_outbox_export_success,
-                            countArg = current.size,
+                            countArg = sanitized.size,
                             isError = false
                         )
                     }

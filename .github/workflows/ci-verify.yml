@@ -1,0 +1,44 @@
+name: CI Verify
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Unit tests, Lint & Offline asset check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Required Offline Assets
+        run: |
+          for asset in \
+            "app/src/main/assets/PP_OCRv5_mobile_det.ncnn.bin" \
+            "app/src/main/assets/PP_OCRv5_mobile_det.ncnn.param" \
+            "app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.bin" \
+            "app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.param" \
+            "app/src/main/assets/Substances.json" \
+            "app/src/main/assets/Substances.original.json" \
+            "app/src/main/assets/pharma_packs/core-pharma-v2.db" \
+            "app/src/main/assets/pharma_packs/manifest.json"; do
+            if [ ! -s "$asset" ]; then
+              echo "::error::Missing or empty required offline asset: $asset"
+              exit 1
+            fi
+          done
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "zulu"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: Run Unit Tests and Android Lint
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon

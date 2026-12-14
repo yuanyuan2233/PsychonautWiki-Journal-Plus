@@ -39,6 +39,26 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
 
+      - name: Verify Required Offline Assets
+        run: |
+          for asset in \
+            "app/src/main/assets/PP_OCRv5_mobile_det.ncnn.bin" \
+            "app/src/main/assets/PP_OCRv5_mobile_det.ncnn.param" \
+            "app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.bin" \
+            "app/src/main/assets/PP_OCRv5_mobile_rec.ncnn.param" \
+            "app/src/main/assets/Substances.json" \
+            "app/src/main/assets/Substances.original.json" \
+            "app/src/main/assets/pharma_packs/core-pharma-v2.db" \
+            "app/src/main/assets/pharma_packs/manifest.json"; do
+            if [ ! -s "$asset" ]; then
+              echo "::error::Missing or empty required offline asset: $asset"
+              exit 1
+            fi
+          done
+
+      - name: Run Unit Tests and Android Lint Gate
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon
+
       - name: Setup Signing Keystore
         if: ${{ secrets.KEYSTORE != '' }}
         env:
