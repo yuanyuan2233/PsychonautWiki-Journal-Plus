@@ -349,7 +349,7 @@ class LivePkTimelineAssembler private constructor(
         ) ?: if (extra.equals("Grapefruit", ignoreCase = true)) {
             Substance(
                 name = "Grapefruit",
-                commonNames = listOf("葡萄柚", "西柚", "Grapefruit juice"),
+                commonNames = EnzymaticDdiModifier.GRAPEFRUIT_COMMON_NAMES,
                 url = "",
                 isApproved = false,
                 tolerance = null,

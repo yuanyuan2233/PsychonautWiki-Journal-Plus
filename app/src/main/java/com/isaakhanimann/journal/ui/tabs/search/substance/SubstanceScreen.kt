@@ -80,6 +80,8 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.utils.titleRes
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
@@ -260,7 +262,16 @@ fun SubstanceScreen(
                             }
                         },
                     ) {
-                        Text(stringResource(R.string.drugs_article))
+                        val articleLabel = stringResource(R.string.drugs_article)
+                        val displayLabel = if (
+                            !SubstanceLocalizationHelper.isChinese() &&
+                            UnitAndProfileLocalization.isChineseReferenceUrl(substance.url)
+                        ) {
+                            "$articleLabel (CN)"
+                        } else {
+                            articleLabel
+                        }
+                        Text(displayLabel)
                     }
                 }
             )

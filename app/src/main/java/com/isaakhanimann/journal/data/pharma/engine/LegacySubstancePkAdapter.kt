@@ -82,7 +82,15 @@ object LegacySubstancePkAdapter {
         "几乎无镇痛益处",
         "致癌毒性",
         "心源性猝死",
-        "心肌钠通道阻塞"
+        "心肌钠通道阻塞",
+        "no central sedative benefit",
+        "negligible analgesic benefit",
+        "carcinogenic",
+        "sudden cardiac death",
+        "cardiac sodium channel block",
+        "toxic metabolite only",
+        "neurotoxic only",
+        "cardiotoxic only",
     )
 
     private val DEPOT_ELIGIBLE_ROUTES = setOf(

@@ -20,6 +20,7 @@ package com.isaakhanimann.journal.data.substances.repositories
 
 import android.content.Context
 import android.util.Log
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.classes.Category
 import com.isaakhanimann.journal.data.substances.classes.Substance
 import com.isaakhanimann.journal.data.substances.classes.SubstanceFile
@@ -91,40 +92,59 @@ class SubstanceRepository @Inject constructor(
         return appContext.assets.open(fileName).bufferedReader().use { it.readText() }
     }
 
-    private fun mergeEnglishOverlay(
-        baseFile: SubstanceFile,
-        englishOriginal: SubstanceFile,
-    ): SubstanceFile {
-        val enCategories = baseFile.categories.map { baseCategory ->
-            val key = SubstanceFile.normalizeCategoryKey(baseCategory.name)
-            val enMatch = englishOriginal.categoriesByKey[key]
-            if (enMatch != null && enMatch.description.isNotBlank()) {
-                baseCategory.copy(description = enMatch.description)
-            } else {
-                baseCategory
+    companion object {
+        private const val TAG = "SubstanceRepository"
+        private val CJK_REGEX = Regex("[\u4E00-\u9FFF]")
+
+        internal fun mergeEnglishOverlay(
+            baseFile: SubstanceFile,
+            englishOriginal: SubstanceFile,
+        ): SubstanceFile {
+            val enCategories = baseFile.categories.map { baseCategory ->
+                val key = SubstanceFile.normalizeCategoryKey(baseCategory.name)
+                val enMatch = englishOriginal.categoriesByKey[key]
+                if (enMatch != null && enMatch.description.isNotBlank()) {
+                    baseCategory.copy(description = enMatch.description)
+                } else {
+                    baseCategory
+                }
             }
-        }
-        val enSubstances = baseFile.substances.map { baseSub ->
-            val enMatch = englishOriginal.substancesMap[baseSub.name]
-                ?: englishOriginal.substancesLowerMap[baseSub.name.lowercase(Locale.ROOT)]
-            if (enMatch != null) {
-                baseSub.copy(
-                    summary = enMatch.summary ?: baseSub.summary,
-                    effectsSummary = enMatch.effectsSummary ?: baseSub.effectsSummary,
-                    dosageRemark = enMatch.dosageRemark ?: baseSub.dosageRemark,
-                    generalRisks = enMatch.generalRisks ?: baseSub.generalRisks,
-                    longtermRisks = enMatch.longtermRisks ?: baseSub.longtermRisks,
-                    saferUse = enMatch.saferUse.ifEmpty { baseSub.saferUse },
-                    addictionPotential = enMatch.addictionPotential ?: baseSub.addictionPotential,
-                    toxicities = enMatch.toxicities.ifEmpty { baseSub.toxicities },
-                    tolerance = enMatch.tolerance ?: baseSub.tolerance,
-                    pharmacokinetics = enMatch.pharmacokinetics ?: baseSub.pharmacokinetics,
-                )
-            } else {
-                baseSub
+            val enSubstances = baseFile.substances.map { baseSub ->
+                val enMatch = englishOriginal.substancesMap[baseSub.name]
+                    ?: englishOriginal.substancesLowerMap[baseSub.name.lowercase(Locale.ROOT)]
+                if (enMatch != null) {
+                    val localizedRoas = baseSub.roas.map { baseRoa ->
+                        val baseDose = baseRoa.roaDose
+                        val units = baseDose?.units
+                        if (baseDose != null && !units.isNullOrBlank() && CJK_REGEX.containsMatchIn(units)) {
+                            val enUnits = enMatch.getRoa(baseRoa.route)?.roaDose?.units
+                                ?.takeIf { it.isNotBlank() && !CJK_REGEX.containsMatchIn(it) }
+                                ?: UnitAndProfileLocalization.localizeUnit(units, isZh = false)
+                            baseRoa.copy(roaDose = baseDose.copy(units = enUnits))
+                        } else {
+                            baseRoa
+                        }
+                    }
+                    baseSub.copy(
+                        summary = enMatch.summary ?: baseSub.summary,
+                        effectsSummary = enMatch.effectsSummary ?: baseSub.effectsSummary,
+                        dosageRemark = enMatch.dosageRemark ?: baseSub.dosageRemark,
+                        generalRisks = enMatch.generalRisks ?: baseSub.generalRisks,
+                        longtermRisks = enMatch.longtermRisks ?: baseSub.longtermRisks,
+                        saferUse = enMatch.saferUse.ifEmpty { baseSub.saferUse },
+                        addictionPotential = enMatch.addictionPotential ?: baseSub.addictionPotential,
+                        toxicities = enMatch.toxicities.ifEmpty { baseSub.toxicities },
+                        tolerance = enMatch.tolerance ?: baseSub.tolerance,
+                        interactions = enMatch.interactions ?: baseSub.interactions,
+                        pharmacokinetics = enMatch.pharmacokinetics ?: baseSub.pharmacokinetics,
+                        roas = localizedRoas,
+                    )
+                } else {
+                    baseSub
+                }
             }
+            return SubstanceFile(categories = enCategories, substances = enSubstances)
         }
-        return SubstanceFile(categories = enCategories, substances = enSubstances)
     }
 
     suspend fun awaitLoaded() {
@@ -194,9 +214,5 @@ class SubstanceRepository @Inject constructor(
         } catch (_: RuntimeException) {
             System.err.println("$TAG: $message (${throwable.message})")
         }
-    }
-
-    private companion object {
-        const val TAG = "SubstanceRepository"
     }
 }

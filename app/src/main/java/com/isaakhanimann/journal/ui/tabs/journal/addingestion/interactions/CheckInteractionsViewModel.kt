@@ -33,6 +33,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.CustomSubstance
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.routine.SmartExperienceSelector
 import com.isaakhanimann.journal.data.substances.EnzymaticDdiFinding
+import com.isaakhanimann.journal.data.substances.EnzymaticDdiModifier
 import com.isaakhanimann.journal.data.substances.UnifiedSubstanceResolver
 import com.isaakhanimann.journal.data.substances.classes.InteractionType
 import com.isaakhanimann.journal.data.substances.classes.Substance
@@ -218,7 +219,7 @@ class CheckInteractionsViewModel @Inject constructor(
                 customSubstances = allCustomSubstances,
             ) ?: if (extra.equals("Grapefruit", ignoreCase = true)) {
                 createFallbackSubstance("Grapefruit").copy(
-                    commonNames = listOf("葡萄柚", "西柚", "Grapefruit juice")
+                    commonNames = EnzymaticDdiModifier.GRAPEFRUIT_COMMON_NAMES
                 )
             } else {
                 null

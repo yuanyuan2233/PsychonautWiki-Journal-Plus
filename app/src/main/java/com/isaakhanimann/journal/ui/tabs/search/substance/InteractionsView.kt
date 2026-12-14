@@ -50,8 +50,10 @@ import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.classes.InteractionType
 import com.isaakhanimann.journal.data.substances.classes.Interactions
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
 import com.isaakhanimann.journal.ui.utils.getInteractionExplanationURLForSubstance
 
@@ -126,7 +128,16 @@ fun InteractionExplanationButton(substanceURL: String) {
             contentDescription = stringResource(R.string.drugs_open_link)
         )
         Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-        Text(stringResource(R.string.drugs_interactions_explanations))
+        val baseLabel = stringResource(R.string.drugs_interactions_explanations)
+        val displayLabel = if (
+            !SubstanceLocalizationHelper.isChinese() &&
+            UnitAndProfileLocalization.isChineseReferenceUrl(substanceURL)
+        ) {
+            "$baseLabel (CN)"
+        } else {
+            baseLabel
+        }
+        Text(displayLabel)
     }
 }
 

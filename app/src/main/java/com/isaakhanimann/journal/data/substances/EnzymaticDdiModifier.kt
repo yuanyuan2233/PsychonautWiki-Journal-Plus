@@ -37,6 +37,8 @@ data class EnzymaticDdiFinding(
 
 object EnzymaticDdiModifier {
 
+    val GRAPEFRUIT_COMMON_NAMES: List<String> = listOf("葡萄柚", "西柚", "Grapefruit juice")
+
     private enum class Strength(
         val rank: Int,
         val inhibitionHalfLifeMult: Double,
@@ -574,8 +576,16 @@ object EnzymaticDdiModifier {
                 lower.contains("完全不经") ||
                 lower.contains("不抑制/诱导") ||
                 lower.contains("not metabolized by cyp") ||
+                lower.contains("not primarily metabolized by cyp") ||
+                lower.contains("does not rely on cyp") ||
+                lower.contains("independent of cyp") ||
+                lower.contains("independent of hepatic") ||
+                lower.contains("minimal cyp") ||
+                lower.contains("non-cyp") ||
+                lower.contains("no significant cyp") ||
+                lower.contains("does not inhibit or induce") ||
                 lower.contains("no cyp")
-            ) && !lower.contains("部分经 cyp")
+            ) && !lower.contains("部分经 cyp") && !lower.contains("partially metabolized by cyp")
         if (hasGlobalNegation) return
 
         for (clause in splitTopLevelClauses(trimmed)) {
@@ -610,6 +620,10 @@ object EnzymaticDdiModifier {
             lower.contains("bypass") ||
             lower.contains("极少") ||
             lower.contains("极微") ||
+            lower.contains("negligible") ||
+            lower.contains("minimal") ||
+            lower.contains("trace") ||
+            lower.contains("insignificant") ||
             lower.contains("<5%") ||
             lower.contains("< 5%") ||
             lower.contains("<10%") ||
@@ -629,8 +643,14 @@ object EnzymaticDdiModifier {
 
         val isInhibitor = lower.contains("抑制") || lower.contains("inhibit")
         val isInducer = lower.contains("诱导") || lower.contains("induc")
-        val explicitlyNoInhibit = lower.contains("不抑制") || lower.contains("non-inhibitor")
-        val explicitlyNoInduce = lower.contains("不诱导") || lower.contains("non-inducer")
+        val explicitlyNoInhibit = lower.contains("不抑制") ||
+            lower.contains("non-inhibitor") ||
+            lower.contains("does not inhibit") ||
+            lower.contains("not an inhibitor")
+        val explicitlyNoInduce = lower.contains("不诱导") ||
+            lower.contains("non-inducer") ||
+            lower.contains("does not induce") ||
+            lower.contains("not an inducer")
 
         if (isInhibitor && !explicitlyNoInhibit) {
             if (!isWeak) {
@@ -639,7 +659,10 @@ object EnzymaticDdiModifier {
                     lower.contains("strong") ||
                     lower.contains("potent") ||
                     lower.contains("不可逆") ||
-                    lower.contains("自杀")
+                    lower.contains("irreversible") ||
+                    lower.contains("mechanism-based") ||
+                    lower.contains("自杀") ||
+                    lower.contains("suicide")
                 ) {
                     Strength.STRONG
                 } else {
@@ -701,7 +724,11 @@ object EnzymaticDdiModifier {
             lowerClause.contains("主代谢") ||
             lowerClause.contains("消除") ||
             lowerClause.contains("自体") ||
-            lowerClause.contains("自身")
+            lowerClause.contains("自身") ||
+            lowerClause.contains("metabolized by") ||
+            lowerClause.contains("clearance") ||
+            lowerClause.contains("auto-") ||
+            lowerClause.contains("self-")
     }
 
     private fun extractCypNames(text: String): Set<String> {
