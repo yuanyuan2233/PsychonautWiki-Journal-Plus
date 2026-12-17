@@ -160,12 +160,12 @@ object PharmsolAnalyticalKernels {
 
         val sumK = ke + kcp + kpc
         val disc = sumK * sumK - 4.0 * ke * kpc
-        require(disc >= 0.0) { "二室解析解特征方程判别式小于 0（虚根）：disc=$disc" }
+        require(disc >= 0.0) { "Two-compartment analytical characteristic discriminant is negative (complex roots): disc=$disc" }
         val sqrtDisc = sqrt(disc)
         val l1 = (sumK + sqrtDisc) / 2.0
         val l2 = (sumK - sqrtDisc) / 2.0
         val lDiff = l1 - l2
-        require(abs(lDiff) >= SINGULARITY_EPS) { "二室解析解特征根重合：l1=$l1, l2=$l2" }
+        require(abs(lDiff) >= SINGULARITY_EPS) { "Two-compartment analytical eigenvalues coincide: l1=$l1, l2=$l2" }
 
         val expL1T = exp(-l1 * t)
         val expL2T = exp(-l2 * t)
@@ -221,12 +221,12 @@ object PharmsolAnalyticalKernels {
 
         val sumK = ke + kcp + kpc
         val disc = sumK * sumK - 4.0 * ke * kpc
-        require(disc >= 0.0) { "二室吸收解析解特征方程判别式小于 0（虚根）：disc=$disc" }
+        require(disc >= 0.0) { "Two-compartment absorption characteristic discriminant is negative (complex roots): disc=$disc" }
         val sqrtDisc = sqrt(disc)
         val l1 = (sumK + sqrtDisc) / 2.0
         val l2 = (sumK - sqrtDisc) / 2.0
         val lDiff = l1 - l2
-        require(abs(lDiff) >= SINGULARITY_EPS) { "二室吸收解析解特征根重合：l1=$l1, l2=$l2" }
+        require(abs(lDiff) >= SINGULARITY_EPS) { "Two-compartment absorption eigenvalues coincide: l1=$l1, l2=$l2" }
 
         val expL1T = exp(-l1 * t)
         val expL2T = exp(-l2 * t)
@@ -302,7 +302,7 @@ object PharmsolAnalyticalKernels {
         val m = (3.0 * b - a * a) / 3.0
         val n = (2.0 * a * a * a - 9.0 * a * b + 27.0 * cTerm) / 27.0
         val q = (n * n) / 4.0 + (m * m * m) / 27.0
-        require(q <= 0.0) { "三室解析解特征方程出现虚根：q=$q" }
+        require(q <= 0.0) { "Three-compartment analytical characteristic equation has complex roots: q=$q" }
 
         val alpha = sqrt(-q)
         val beta = -n / 2.0

@@ -158,18 +158,18 @@ object PharmsolScheduler {
         val infusions = ArrayList<PreparedInfusion>()
 
         for (event in events) {
-            require(event.time.isFinite()) { "事件时间必须为有限数值：${event.time}" }
+            require(event.time.isFinite()) { "Event time must be finite: ${event.time}" }
             when (event) {
                 is PharmsolEvent.Bolus -> {
                     require(event.input in 0 until nInputs) {
-                        "Bolus input=${event.input} 超出范围 [0, $nInputs)"
+                        "Bolus input=${event.input} out of range [0, $nInputs)"
                     }
-                    require(event.amount.isFinite()) { "Bolus 给药量必须为有限数值：${event.amount}" }
+                    require(event.amount.isFinite()) { "Bolus amount must be finite: ${event.amount}" }
                     val lagTime = lag(event.input, event.time, params)
-                    require(lagTime.isFinite() && lagTime >= 0.0) { "lag 时间非法：$lagTime" }
+                    require(lagTime.isFinite() && lagTime >= 0.0) { "Invalid lag time: $lagTime" }
                     val laggedTime = event.time + lagTime
                     val fa = bioavailability(event.input, laggedTime, params)
-                    require(fa.isFinite() && fa >= 0.0) { "生物利用度 fa 非法：$fa" }
+                    require(fa.isFinite() && fa >= 0.0) { "Invalid bioavailability fa: $fa" }
                     steps += PreparedStep.Bolus(
                         time = laggedTime,
                         input = event.input,
@@ -179,17 +179,17 @@ object PharmsolScheduler {
 
                 is PharmsolEvent.Infusion -> {
                     require(event.input in 0 until nInputs) {
-                        "Infusion input=${event.input} 超出范围 [0, $nInputs)"
+                        "Infusion input=${event.input} out of range [0, $nInputs)"
                     }
-                    require(event.amount.isFinite()) { "Infusion 给药量必须为有限数值：${event.amount}" }
+                    require(event.amount.isFinite()) { "Infusion amount must be finite: ${event.amount}" }
                     require(event.duration.isFinite() && event.duration > 0.0) {
-                        "Infusion duration 必须为正有限数：${event.duration}"
+                        "Infusion duration must be positive and finite: ${event.duration}"
                     }
                     val lagTime = lag(event.input, event.time, params)
-                    require(lagTime.isFinite() && lagTime >= 0.0) { "Infusion lag 时间非法：$lagTime" }
+                    require(lagTime.isFinite() && lagTime >= 0.0) { "Invalid infusion lag time: $lagTime" }
                     val laggedTime = event.time + lagTime
                     val fa = bioavailability(event.input, laggedTime, params)
-                    require(fa.isFinite() && fa >= 0.0) { "Infusion fa 非法：$fa" }
+                    require(fa.isFinite() && fa >= 0.0) { "Invalid infusion bioavailability fa: $fa" }
                     val dose = PreparedInfusion(
                         time = laggedTime,
                         duration = event.duration,
@@ -202,7 +202,7 @@ object PharmsolScheduler {
 
                 is PharmsolEvent.Observation -> {
                     require(event.outeq in 0 until nOutputs) {
-                        "Observation outeq=${event.outeq} 超出范围 [0, $nOutputs)"
+                        "Observation outeq=${event.outeq} out of range [0, $nOutputs)"
                     }
                     steps += PreparedStep.Observation(time = event.time, outeq = event.outeq)
                 }

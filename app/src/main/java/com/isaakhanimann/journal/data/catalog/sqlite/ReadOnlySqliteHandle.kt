@@ -43,7 +43,7 @@ internal class ReadOnlySqliteHandle(
             return try {
                 block(fastDb)
             } catch (e: SQLiteException) {
-                onWarning("只读库查询异常（$targetPath）：${e.message}")
+                onWarning("Read-only SQLite query error ($targetPath): ${e.message}")
                 null
             } finally {
                 readLock.unlock()
@@ -67,7 +67,7 @@ internal class ReadOnlySqliteHandle(
                 val opened = try {
                     SQLiteDatabase.openDatabase(targetPath, null, SQLiteDatabase.OPEN_READONLY)
                 } catch (e: SQLiteException) {
-                    onWarning("只读库打开失败（$targetPath）：${e.message}")
+                    onWarning("Failed to open read-only SQLite database ($targetPath): ${e.message}")
                     return null
                 }
                 cachedPath = targetPath
@@ -81,7 +81,7 @@ internal class ReadOnlySqliteHandle(
             return try {
                 block(dbToUse)
             } catch (e: SQLiteException) {
-                onWarning("只读库查询异常（$targetPath）：${e.message}")
+                onWarning("Read-only SQLite query error ($targetPath): ${e.message}")
                 null
             }
         } finally {
@@ -124,7 +124,7 @@ internal class ReadOnlySqliteHandle(
                 db.close()
             }
         } catch (e: SQLiteException) {
-            onWarning("关闭只读库连接异常：${e.message}")
+            onWarning("Error closing read-only SQLite database: ${e.message}")
         }
     }
 }
