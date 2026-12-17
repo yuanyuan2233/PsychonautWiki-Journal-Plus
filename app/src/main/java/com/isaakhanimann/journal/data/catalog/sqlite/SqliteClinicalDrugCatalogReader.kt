@@ -55,15 +55,58 @@ class SqliteClinicalDrugCatalogReader private constructor(
         onDiagnosticWarning = onDiagnosticWarning
     )
 
+    private data class CachedTableColumns(
+        val lastModifiedMillis: Long,
+        val length: Long,
+        val columns: Set<String>
+    )
+
     private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
-    private val tableColumnsCache = ConcurrentHashMap<String, Set<String>>()
+    private val tableColumnsCache = ConcurrentHashMap<String, CachedTableColumns>()
 
     private fun resolveActiveFiles(): List<File> {
         val valid = dbFilesProvider.resolve().filter { it.isFile && it.length() > 0L }
             .distinctBy { it.absolutePath }
+        val activePaths = valid.mapTo(HashSet(valid.size)) { it.absolutePath }
         pool.retainActiveFiles(valid)
+        pruneTableColumnsCache(activePaths)
         return valid
     }
+
+    internal fun pruneTableColumnsCache(activePaths: Set<String>) {
+        for (key in tableColumnsCache.keys) {
+            val path = key.substringBeforeLast('|')
+            if (path !in activePaths) {
+                tableColumnsCache.remove(key)
+            }
+        }
+    }
+
+    internal fun getOrComputeTableColumns(
+        path: String,
+        lastModifiedMillis: Long,
+        length: Long,
+        table: String,
+        loader: () -> Set<String>
+    ): Set<String> {
+        val cacheKey = "$path|$table"
+        val existing = tableColumnsCache[cacheKey]
+        if (existing != null && existing.lastModifiedMillis == lastModifiedMillis && existing.length == length) {
+            return existing.columns
+        }
+        val loaded = loader()
+        val updated = CachedTableColumns(lastModifiedMillis, length, loaded)
+        tableColumnsCache.compute(cacheKey) { _, current ->
+            if (current != null && current.lastModifiedMillis == lastModifiedMillis && current.length == length) {
+                current
+            } else {
+                updated
+            }
+        }
+        return loaded
+    }
+
+    internal fun tableColumnsCacheSize(): Int = tableColumnsCache.size
 
     override fun close() {
         tableColumnsCache.clear()
@@ -333,27 +376,28 @@ class SqliteClinicalDrugCatalogReader private constructor(
             val tombstonedVariantIds = HashSet<String>()
             val formulationAliveCache = HashMap<String, Boolean>()
             for (file in files) {
-                pool.withDatabase(file) { db ->
-                    if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase
+                val layerVars = pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) return@withDatabase emptyList()
                     val varCols = buildVariantSelectColumns(getTableColumns(db, "manufactured_product_variant"))
-                    val vars = queryVariants(
+                    queryVariants(
                         db,
                         "SELECT $varCols FROM manufactured_product_variant " +
                             "WHERE approval_number_normalized = ? ORDER BY variant_id ASC",
                         arrayOf(norm)
                     )
-                    for (v in vars) {
-                        if (v.deprecatedAt != null) {
-                            if (v.variantId !in merged) tombstonedVariantIds += v.variantId
-                            continue
-                        }
-                        if (v.variantId in tombstonedVariantIds || v.variantId in merged) continue
-                        val formAlive = formulationAliveCache.getOrPut(v.formulationId) {
-                            isFormulationAlive(files, v.formulationId)
-                        }
-                        if (formAlive) {
-                            merged[v.variantId] = v
-                        }
+                }.orEmpty()
+                // 在释放当前文件读锁后再跨层查询制剂存活状态，避免读写锁嵌套重入死锁与跨句柄 AB-BA 死锁
+                for (v in layerVars) {
+                    if (v.deprecatedAt != null) {
+                        if (v.variantId !in merged) tombstonedVariantIds += v.variantId
+                        continue
+                    }
+                    if (v.variantId in tombstonedVariantIds || v.variantId in merged) continue
+                    val formAlive = formulationAliveCache.getOrPut(v.formulationId) {
+                        isFormulationAlive(files, v.formulationId)
+                    }
+                    if (formAlive) {
+                        merged[v.variantId] = v
                     }
                 }
             }
@@ -888,16 +932,26 @@ class SqliteClinicalDrugCatalogReader private constructor(
     }
 
     private fun getTableColumns(db: SQLiteDatabase, table: String): Set<String> {
-        val cacheKey = "${db.path}|$table"
-        return tableColumnsCache.computeIfAbsent(cacheKey) {
-            val cols = LinkedHashSet<String>()
-            db.rawQuery("PRAGMA table_info($table)", null).use { c ->
-                while (c.moveToNext()) {
-                    cols += c.getString(1).lowercase(Locale.ROOT)
-                }
-            }
-            cols
+        val path = db.path ?: return queryTableColumnsUncached(db, table)
+        val file = File(path)
+        return getOrComputeTableColumns(
+            path = path,
+            lastModifiedMillis = file.lastModified(),
+            length = file.length(),
+            table = table
+        ) {
+            queryTableColumnsUncached(db, table)
         }
+    }
+
+    private fun queryTableColumnsUncached(db: SQLiteDatabase, table: String): Set<String> {
+        val cols = LinkedHashSet<String>()
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            while (c.moveToNext()) {
+                cols += c.getString(1).lowercase(Locale.ROOT)
+            }
+        }
+        return cols
     }
 
     private fun Cursor.getStringOrNull(idx: Int): String? = if (isNull(idx)) null else getString(idx)

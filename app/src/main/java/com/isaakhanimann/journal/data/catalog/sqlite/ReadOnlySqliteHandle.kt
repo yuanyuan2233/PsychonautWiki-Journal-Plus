@@ -138,39 +138,63 @@ internal class ReadOnlySqlitePool(
 
     private val mapLock = Any()
     private val handles = LinkedHashMap<String, ReadOnlySqliteHandle>()
+    private var retainedPaths: Set<String>? = null
 
     fun <T> withDatabase(file: File?, block: (SQLiteDatabase) -> T): T? {
         if (file == null || !file.isFile || file.length() == 0L) return null
         val path = file.absolutePath
-        val handle = synchronized(mapLock) {
-            handles.getOrPut(path) { ReadOnlySqliteHandle(onWarning) }
+        val pooledHandle = synchronized(mapLock) {
+            val active = retainedPaths
+            if (active != null && path !in active) {
+                null
+            } else {
+                handles.getOrPut(path) { ReadOnlySqliteHandle(onWarning) }
+            }
         }
-        return handle.withDatabase(file, block)
+        if (pooledHandle != null) {
+            return pooledHandle.withDatabase(file, block)
+        }
+        // Concurrently retired file path: use an ephemeral handle so in-flight queries finish
+        // without re-inserting an orphaned entry into the pool.
+        val ephemeral = ReadOnlySqliteHandle(onWarning)
+        return try {
+            ephemeral.withDatabase(file, block)
+        } finally {
+            ephemeral.close()
+        }
     }
 
     /**
      * 清理不在当前活跃集合内的旧路径句柄，避免切换分片包版本后泄漏文件描述符。
+     * 返回被淘汰的路径集合，供上层同步清理关联元数据缓存。
      */
-    fun retainActiveFiles(activeFiles: List<File>) {
+    fun retainActiveFiles(activeFiles: List<File>): Set<String> {
         val activePaths = activeFiles.mapTo(HashSet(activeFiles.size)) { it.absolutePath }
         val toClose = ArrayList<ReadOnlySqliteHandle>()
+        val evictedPaths = LinkedHashSet<String>()
         synchronized(mapLock) {
+            retainedPaths = activePaths
             val iter = handles.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
                 if (entry.key !in activePaths) {
+                    evictedPaths += entry.key
                     toClose += entry.value
                     iter.remove()
                 }
             }
         }
         toClose.forEach { it.close() }
+        return evictedPaths
     }
+
+    internal fun activeHandleCount(): Int = synchronized(mapLock) { handles.size }
 
     override fun close() {
         val all = synchronized(mapLock) {
             val copy = handles.values.toList()
             handles.clear()
+            retainedPaths = null
             copy
         }
         all.forEach { it.close() }

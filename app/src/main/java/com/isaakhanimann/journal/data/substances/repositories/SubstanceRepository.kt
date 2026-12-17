@@ -69,9 +69,9 @@ class SubstanceRepository @Inject constructor(
                     logError("Failed to load Substances.original.json English overlay", e)
                     zhParsed
                 }
-                substanceFilesDeferred.complete(
-                    LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
-                )
+                val loaded = LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
+                cachedSubstanceFiles = loaded
+                substanceFilesDeferred.complete(loaded)
             } catch (e: CancellationException) {
                 substanceFilesDeferred.cancel(e)
                 throw e
@@ -81,9 +81,9 @@ class SubstanceRepository @Inject constructor(
                     categories = emptyList(),
                     substances = emptyList()
                 )
-                substanceFilesDeferred.complete(
-                    LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
-                )
+                val emptyFiles = LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
+                cachedSubstanceFiles = emptyFiles
+                substanceFilesDeferred.complete(emptyFiles)
             }
         }
     }
@@ -149,14 +149,13 @@ class SubstanceRepository @Inject constructor(
 
     suspend fun awaitLoaded() {
         if (cachedSubstanceFiles != null) return
-        cachedSubstanceFiles = substanceFilesDeferred.await()
+        substanceFilesDeferred.await()
     }
 
     private fun getSubstanceFile(): SubstanceFile {
         val files = cachedSubstanceFiles ?: runBlocking {
             substanceFilesDeferred.await()
-        }.also {
-            cachedSubstanceFiles = it
+            cachedSubstanceFiles ?: substanceFilesDeferred.await()
         }
         return if (SubstanceLocalizationHelper.isChinese()) files.zhFile else files.enFile
     }
