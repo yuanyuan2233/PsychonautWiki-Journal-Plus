@@ -105,4 +105,10 @@
     <string name="memory_mute_duration_8h">8h</string>
     <string name="memory_mute_duration_24h">24h</string>
     <string name="memory_mute_clear">Unmute</string>
+
+    <!-- System reminder notification templates -->
+    <string name="memory_notif_default_item">Scheduled Item</string>
+    <string name="memory_notif_title">Dose Memory Check: %1$s</string>
+    <string name="memory_notif_body_with_dose">Scheduled check time reached (%1$s). Open the app to update your log.</string>
+    <string name="memory_notif_body_no_dose">Scheduled check time reached. Open the app to update your log.</string>
 </resources>

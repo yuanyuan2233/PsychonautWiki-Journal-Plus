@@ -126,7 +126,7 @@ class DefaultMedicationMemoryEngineTest {
         assertEquals(4.0, hint.minIntervalHoursRef!!, 1e-6)
         assertTrue(hint.isBelowMinIntervalRef)
         assertTrue(hint.isCloseToNextDose)
-        assertTrue(hint.summaryMessage!!.contains("不构成用药指令"))
+        assertTrue(hint.summaryMessage!!.contains("not a dosing instruction", ignoreCase = true))
     }
 
     @Test

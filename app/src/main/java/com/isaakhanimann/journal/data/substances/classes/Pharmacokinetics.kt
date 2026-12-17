@@ -4,6 +4,7 @@
 
 package com.isaakhanimann.journal.data.substances.classes
 
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import com.isaakhanimann.journal.data.substances.classes.roa.DurationRange
 import com.isaakhanimann.journal.data.substances.classes.roa.DurationUnits
@@ -228,26 +229,12 @@ data class Pharmacokinetics(
         private val BIO_RANGE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*%?\s*[-–~]\s*(\d+(?:\.\d+)?)\s*%""")
         private val BIO_SINGLE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*%""")
 
-        private val ROUTE_KEYWORDS: Map<AdministrationRoute, List<String>> = mapOf(
-            AdministrationRoute.ORAL to listOf("口服", "oral"),
-            AdministrationRoute.SUBLINGUAL to listOf("舌下", "sublingual"),
-            AdministrationRoute.BUCCAL to listOf("颊", "口腔黏膜", "口腔粘膜", "buccal"),
-            AdministrationRoute.INSUFFLATED to listOf("鼻吸", "鼻腔", "鼻用", "snort", "insufflat"),
-            AdministrationRoute.RECTAL to listOf("直肠", "塞肛", "肛门", "rectal"),
-            AdministrationRoute.TRANSDERMAL to listOf("透皮", "经皮", "贴剂", "transdermal"),
-            AdministrationRoute.SUBCUTANEOUS to listOf("皮下", "subcutaneous"),
-            AdministrationRoute.INTRAMUSCULAR to listOf("肌注", "肌内", "intramuscular"),
-            AdministrationRoute.INTRAVENOUS to listOf("静脉", "intravenous"),
-            AdministrationRoute.SMOKED to listOf("抽吸", "烟吸", "吸食", "雾化", "smok", "vapor"),
-            AdministrationRoute.INHALED to listOf("吸入", "inhal"),
-        )
-
         private fun parseTopLevelBioavailability(raw: String?, route: AdministrationRoute?): Double? {
             val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             val lower = text.lowercase(Locale.ROOT)
 
             if (route != null) {
-                val keywords = ROUTE_KEYWORDS[route].orEmpty()
+                val keywords = UnitAndProfileLocalization.routeBioavailabilityKeywords(route)
                 val clauses = text.split(';', '；')
                 for (clause in clauses) {
                     val lowerClause = clause.lowercase(Locale.ROOT)
@@ -261,8 +248,10 @@ data class Pharmacokinetics(
                 }
 
                 // 若原文只注明了其他具体途径（如仅写“口服 36%”），不将其套用到无关途径（如肌注/鼻吸）
-                val mentionsAnyOtherRoute = ROUTE_KEYWORDS.entries.any { (otherRoute, kws) ->
-                    otherRoute != route && kws.any { kw -> lower.contains(kw) }
+                val mentionsAnyOtherRoute = AdministrationRoute.entries.any { otherRoute ->
+                    otherRoute != route &&
+                        UnitAndProfileLocalization.routeBioavailabilityKeywords(otherRoute)
+                            .any { kw -> lower.contains(kw) }
                 }
                 if (mentionsAnyOtherRoute) {
                     return null

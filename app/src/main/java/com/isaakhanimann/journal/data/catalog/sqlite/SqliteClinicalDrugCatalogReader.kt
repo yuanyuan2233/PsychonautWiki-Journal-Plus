@@ -1138,7 +1138,7 @@ class SqliteClinicalDrugCatalogReader private constructor(
         return try {
             enumValueOf<T>(normalized)
         } catch (_: IllegalArgumentException) {
-            onDiagnosticWarning("只读库遇到未知枚举 ${T::class.java.simpleName}='$raw'，已回退为 ${fallback.name}")
+            onDiagnosticWarning("Read-only DB encountered unknown enum ${T::class.java.simpleName}='$raw'; falling back to ${fallback.name}")
             fallback
         }
     }

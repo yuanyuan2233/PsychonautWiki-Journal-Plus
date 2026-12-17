@@ -245,4 +245,17 @@
     <string name="domain_memory_late_take_reference_hint">For non-prescriptive reference only: review your schedule interval before taking a missed dose.</string>
     <string name="domain_memory_replenishment_alert">Low inventory alert: consider planning a refill soon.</string>
     <string name="domain_memory_reminder_channel_title">Medication Memory Reminders</string>
+
+    <!-- Clinical interaction & safety guard templates -->
+    <string name="clinical_cyp_strong_inhibitor">%1$s strongly inhibits %2$s; may affect %3$s clearance (non-prescriptive reference)</string>
+    <string name="clinical_cyp_moderate_inhibitor">%1$s moderately inhibits %2$s; may affect %3$s clearance (non-prescriptive reference)</string>
+    <string name="clinical_cyp_strong_inducer">%1$s strongly induces %2$s; may affect %3$s clearance (non-prescriptive reference)</string>
+    <string name="clinical_cyp_moderate_inducer">%1$s moderately induces %2$s; may affect %3$s clearance (non-prescriptive reference)</string>
+    <string name="clinical_safety_invalid_time">%1$s has an invalid dosing timestamp; safety window calculation skipped (non-prescriptive reference)</string>
+    <string name="clinical_safety_invalid_dose">%1$s has an invalid dose input; please verify before logging (non-prescriptive reference)</string>
+    <string name="clinical_safety_unconvertible_unit">%1$s component unit \'%2$s\' cannot be auto-converted to mg and was excluded from mg ceiling totals (non-prescriptive reference)</string>
+    <string name="clinical_safety_min_interval">%1$s is only %2$s h from an adjacent dose with the same active moiety, below the %3$s h reference minimum interval (non-prescriptive reference)</string>
+    <string name="clinical_safety_single_dose_exceeded">%1$s single dose (%2$s mg) exceeds the %3$s mg reference limit (non-prescriptive reference)</string>
+    <string name="clinical_safety_duplicate_moiety">Multiple formulations taken within 24h share active moiety \'%1$s\'; check for duplicate dosing (non-prescriptive reference)</string>
+    <string name="clinical_safety_daily_cumulative_exceeded">24h cumulative \'%1$s\' (%2$s mg) exceeds the %3$s mg daily reference ceiling (non-prescriptive reference)</string>
 </resources>

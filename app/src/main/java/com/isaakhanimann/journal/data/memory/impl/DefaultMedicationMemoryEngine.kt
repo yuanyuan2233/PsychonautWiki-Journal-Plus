@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.memory.impl
 
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.LateTakeReferenceHint
 import com.isaakhanimann.journal.data.memory.MEDICATION_MEMORY_TRANSITION_MATRIX
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
@@ -74,7 +75,8 @@ class DefaultMedicationMemoryEngine private constructor(
                 fromState = fromState,
                 targetState = targetState,
                 rejectionReason = "Illegal transition: $fromState -> $targetState (allowed: $legalTargets)",
-                lateTakeReferenceHint = null
+                lateTakeReferenceHint = null,
+                rejectionCode = DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
             )
         }
 
@@ -86,8 +88,9 @@ class DefaultMedicationMemoryEngine private constructor(
                 allowed = false,
                 fromState = fromState,
                 targetState = targetState,
-                rejectionReason = "已超出准点宽限期，请使用补服记录",
-                lateTakeReferenceHint = null
+                rejectionReason = "On-time grace window expired; please record as a late dose",
+                lateTakeReferenceHint = null,
+                rejectionCode = DomainMessageCode.MEMORY_GRACE_PERIOD_EXPIRED
             )
         }
 
@@ -387,22 +390,22 @@ class DefaultMedicationMemoryEngine private constructor(
             (minutesUntilNext <= CLOSE_TO_NEXT_DOSE_THRESHOLD_MINUTES || isBelowMinInterval)
 
         val summary = buildString {
-            append("客观时间参考：距原计划已过 ")
+            append("Objective timing reference: ")
             append(minutesPast)
-            append(" 分钟")
+            append(" min past scheduled time")
             if (minutesUntilNext != null) {
-                append("，距下一次计划约 ")
+                append(", ~")
                 append(minutesUntilNext)
-                append(" 分钟")
+                append(" min until next scheduled time")
             }
             if (isBelowMinInterval && validMinInterval != null) {
-                append("（短于参考最短间隔 ")
+                append(" (shorter than reference minimum interval ")
                 append(formatCompactHours(validMinInterval))
-                append(" 小时）")
+                append(" h)")
             } else if (isCloseToNext) {
-                append("（已较接近下一次计划时间）")
+                append(" (close to next scheduled time)")
             }
-            append("。本提示仅供个人记录参考，不构成用药指令，具体安排请以药品说明书或医师/药师意见为准。")
+            append(". For personal record reference only; not a dosing instruction. Follow medication labeling or clinician/pharmacist guidance.")
         }
 
         return LateTakeReferenceHint(

@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.i18n
 
+import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import java.util.Locale
 
 /**
@@ -9,6 +10,8 @@ import java.util.Locale
  * 不破坏旧数据库与旧备份数据。
  */
 object UnitAndProfileLocalization {
+
+    const val DEFAULT_PROFILE_STORAGE_NAME = "本人"
 
     private data class UnitPair(
         val code: String,
@@ -29,6 +32,10 @@ object UnitAndProfileLocalization {
         UnitPair("pill", "丸", "pill", setOf("丸", "pill", "pills")),
         UnitPair("spray", "喷", "spray", setOf("喷", "按", "spray", "sprays", "puff", "puffs")),
         UnitPair("mL", "毫升", "mL", setOf("毫升", "ml", "mL")),
+        UnitPair("L", "升", "L", setOf("升", "l", "L", "liter", "liters")),
+        UnitPair("IU", "国际单位", "IU", setOf("国际单位", "iu", "IU")),
+        UnitPair("blister", "板", "blister", setOf("板", "blister", "blisters")),
+        UnitPair("pack", "盒", "pack", setOf("pack", "packs")),
         UnitPair("mg", "毫克", "mg", setOf("毫克", "mg")),
         UnitPair("mcg", "微克", "mcg", setOf("微克", "mcg", "µg", "μg", "ug")),
         UnitPair("g", "克", "g", setOf("克", "g", "gram", "grams")),
@@ -93,6 +100,23 @@ object UnitAndProfileLocalization {
             trimmed
         }
     }
+
+    private val ROUTE_BIOAVAILABILITY_KEYWORDS: Map<AdministrationRoute, List<String>> = mapOf(
+        AdministrationRoute.ORAL to listOf("口服", "oral"),
+        AdministrationRoute.SUBLINGUAL to listOf("舌下", "sublingual"),
+        AdministrationRoute.BUCCAL to listOf("颊", "口腔黏膜", "口腔粘膜", "buccal"),
+        AdministrationRoute.INSUFFLATED to listOf("鼻吸", "鼻腔", "鼻用", "snort", "insufflat"),
+        AdministrationRoute.RECTAL to listOf("直肠", "塞肛", "肛门", "rectal"),
+        AdministrationRoute.TRANSDERMAL to listOf("透皮", "经皮", "贴剂", "transdermal"),
+        AdministrationRoute.SUBCUTANEOUS to listOf("皮下", "subcutaneous"),
+        AdministrationRoute.INTRAMUSCULAR to listOf("肌注", "肌内", "intramuscular"),
+        AdministrationRoute.INTRAVENOUS to listOf("静脉", "intravenous"),
+        AdministrationRoute.SMOKED to listOf("抽吸", "烟吸", "吸食", "雾化", "smok", "vapor"),
+        AdministrationRoute.INHALED to listOf("吸入", "inhal"),
+    )
+
+    fun routeBioavailabilityKeywords(route: AdministrationRoute): List<String> =
+        ROUTE_BIOAVAILABILITY_KEYWORDS[route].orEmpty()
 
     /**
      * 判断外部参考链接是否指向中文源（含汉字、UTF-8 百分号编码中文路径或 FreeODwiki 域名）。

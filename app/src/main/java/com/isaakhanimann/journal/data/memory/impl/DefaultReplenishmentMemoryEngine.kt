@@ -2,6 +2,7 @@ package com.isaakhanimann.journal.data.memory.impl
 
 import com.isaakhanimann.journal.data.memory.ConsumptionRateMode
 import com.isaakhanimann.journal.data.memory.ReplenishmentAlertDto
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.memory.ReplenishmentAlertLevel
 import com.isaakhanimann.journal.data.memory.ReplenishmentEvaluationInput
 import com.isaakhanimann.journal.data.memory.ReplenishmentMemoryEngine
@@ -469,10 +470,10 @@ class DefaultReplenishmentMemoryEngine private constructor(
     }
 
     private fun convertToMgOrNull(value: Double, normalizedUnit: String): Double? {
-        return when (normalizedUnit) {
-            "mg", "毫克" -> value
-            "g", "克" -> value * 1000.0
-            "mcg", "ug", "µg", "μg", "微克" -> value / 1000.0
+        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit)) {
+            "mg" -> value
+            "g" -> value * 1000.0
+            "mcg" -> value / 1000.0
             else -> null
         }
     }

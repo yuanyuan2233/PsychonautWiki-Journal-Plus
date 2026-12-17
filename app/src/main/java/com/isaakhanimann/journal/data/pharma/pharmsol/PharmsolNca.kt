@@ -237,7 +237,7 @@ object PharmsolNca {
         isIvBolus: Boolean = false
     ): NcaResult {
         val sorted = observations.sortedBy { it.time }
-        require(sorted.isNotEmpty()) { "NCA 观测点不能为空" }
+        require(sorted.isNotEmpty()) { "NCA observations must not be empty" }
 
         var cmaxPoint = sorted[0]
         for (pt in sorted) {

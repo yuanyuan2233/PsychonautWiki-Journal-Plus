@@ -115,8 +115,8 @@ object ClinicalPkSimulator {
      * 若 `tMax * ke > 1`，翻转型（flip-flop，如长效肌注 Depot）分支 `0 < ka < ke`。
      */
     fun solveKaFromTmaxAndKe(tMaxHours: Double, keHoursInv: Double): Double {
-        require(tMaxHours > 0.0 && tMaxHours.isFinite()) { "tMaxHours 必须为正有限数：$tMaxHours" }
-        require(keHoursInv > 0.0 && keHoursInv.isFinite()) { "keHoursInv 必须为正有限数：$keHoursInv" }
+        require(tMaxHours > 0.0 && tMaxHours.isFinite()) { "tMaxHours must be positive and finite: $tMaxHours" }
+        require(keHoursInv > 0.0 && keHoursInv.isFinite()) { "keHoursInv must be positive and finite: $keHoursInv" }
 
         val product = keHoursInv * tMaxHours
         if (abs(product - 1.0) < 1e-8) {

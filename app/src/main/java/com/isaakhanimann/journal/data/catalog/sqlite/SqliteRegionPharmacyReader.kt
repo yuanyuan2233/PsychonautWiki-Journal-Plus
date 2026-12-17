@@ -116,13 +116,13 @@ class SqliteRegionPharmacyReader(
             db.rawQuery(sql, args.toTypedArray()).use { c ->
                 while (c.moveToNext()) {
                     if (c.isNull(5) || c.isNull(6)) {
-                        onDiagnosticWarning("跳过缺失经纬度的药房记录：${c.getString(0)}")
+                        onDiagnosticWarning("Skipping pharmacy record with missing coordinates: ${c.getString(0)}")
                         continue
                     }
                     val lat = c.getDouble(5)
                     val lng = c.getDouble(6)
                     if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
-                        onDiagnosticWarning("跳过非法经纬度的药房记录：${c.getString(0)} ($lat, $lng)")
+                        onDiagnosticWarning("Skipping pharmacy record with invalid coordinates: ${c.getString(0)} ($lat, $lng)")
                         continue
                     }
                     out += PharmacyPoiDto(

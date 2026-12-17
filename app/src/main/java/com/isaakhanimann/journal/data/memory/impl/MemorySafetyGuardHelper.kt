@@ -4,6 +4,7 @@ import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalInteractionAndSafetyEngine
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalSafetyGuardReport
 import com.isaakhanimann.journal.data.pharma.engine.HistoricalExposureRecord
@@ -28,8 +29,12 @@ data class MoietyCumulativeSummary(
     val moietyNameZh: String,
     val cumulative24hMg: Double,
     val maxDailyDoseMgRef: Double? = null,
-    val exceedsDailyLimit: Boolean = false
-)
+    val exceedsDailyLimit: Boolean = false,
+    val moietyNameEn: String? = null
+) {
+    fun localizedMoietyName(isZh: Boolean): String =
+        if (isZh) moietyNameZh else moietyNameEn?.takeIf { it.isNotBlank() } ?: moietyNameZh
+}
 
 /**
  * 核对抽屉使用的临床安全守卫与相互作用综合参考结果（严格非指令，不阻断用户操作）。
@@ -259,15 +264,16 @@ class MemorySafetyGuardHelper private constructor(
         }
 
         val moietySummaries = safetyReport.cumulative24hMgByMoiety.map { (moietyId, totalMg) ->
-            val nameZh = interactionMoieties[moietyId]?.canonicalNameZh
-                ?: candidateDetail.moieties.firstOrNull { it.moietyId == moietyId }?.canonicalNameZh
-                ?: moietyId
+            val moietyObj = interactionMoieties[moietyId]
+                ?: candidateDetail.moieties.firstOrNull { it.moietyId == moietyId }
+            val nameZh = moietyObj?.canonicalNameZh ?: moietyId
             MoietyCumulativeSummary(
                 moietyId = moietyId,
                 moietyNameZh = nameZh,
                 cumulative24hMg = totalMg,
                 maxDailyDoseMgRef = dailyLimitByMoiety[moietyId],
-                exceedsDailyLimit = moietyId in exceededDailyMoietyIds
+                exceedsDailyLimit = moietyId in exceededDailyMoietyIds,
+                moietyNameEn = moietyObj?.canonicalNameEn
             )
         }
 
@@ -372,10 +378,10 @@ class MemorySafetyGuardHelper private constructor(
     }
 
     private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
-        return when (normalizedUnit) {
-            "mg", "毫克" -> value
-            "g", "克" -> value * 1000.0
-            "mcg", "ug", "µg", "μg", "微克" -> value / 1000.0
+        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit)) {
+            "mg" -> value
+            "g" -> value * 1000.0
+            "mcg" -> value / 1000.0
             else -> null
         }
     }

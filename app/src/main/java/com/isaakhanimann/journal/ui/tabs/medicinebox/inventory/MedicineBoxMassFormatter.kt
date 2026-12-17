@@ -1,6 +1,7 @@
 package com.isaakhanimann.journal.ui.tabs.medicinebox.inventory
 
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -42,14 +43,14 @@ object MedicineBoxMassFormatter {
 
     fun toBaseUnit(value: Double, unit: String?): Pair<Double, PhysicalDimension>? {
         if (!value.isFinite() || value <= 0.0) return null
-        val normalized = unit?.trim()?.lowercase(Locale.ROOT) ?: return null
-        return when (normalized) {
-            "mcg", "μg", "µg", "ug", "微克" -> (value / 1000.0) to PhysicalDimension.MASS_MG
-            "mg", "毫克" -> value to PhysicalDimension.MASS_MG
-            "g", "克" -> (value * 1000.0) to PhysicalDimension.MASS_MG
-            "ml", "毫升" -> value to PhysicalDimension.VOLUME_ML
-            "l", "升" -> (value * 1000.0) to PhysicalDimension.VOLUME_ML
-            "iu", "国际单位" -> value to PhysicalDimension.IU
+        val normalized = unit?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (UnitAndProfileLocalization.normalizeUnitCode(normalized)) {
+            "mcg" -> (value / 1000.0) to PhysicalDimension.MASS_MG
+            "mg" -> value to PhysicalDimension.MASS_MG
+            "g" -> (value * 1000.0) to PhysicalDimension.MASS_MG
+            "mL" -> value to PhysicalDimension.VOLUME_ML
+            "L" -> (value * 1000.0) to PhysicalDimension.VOLUME_ML
+            "IU" -> value to PhysicalDimension.IU
             else -> null
         }
     }

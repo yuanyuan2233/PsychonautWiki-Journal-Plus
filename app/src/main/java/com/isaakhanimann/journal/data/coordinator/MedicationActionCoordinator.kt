@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.coordinator
 
+import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import com.isaakhanimann.journal.data.room.v2.ExpirySource
@@ -102,10 +103,14 @@ data class DiscardBatchRequest(
 sealed interface CoordinatorActionResult {
     data class Success(
         val affectedRecordId: Long? = null,
-        val summary: String? = null
+        val summary: String? = null,
+        val code: DomainMessageCode? = null
     ) : CoordinatorActionResult
 
-    data class Rejected(val reason: String) : CoordinatorActionResult
+    data class Rejected(
+        val reason: String,
+        val code: DomainMessageCode? = null
+    ) : CoordinatorActionResult
 }
 
 /**

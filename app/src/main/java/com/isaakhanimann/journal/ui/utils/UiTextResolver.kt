@@ -64,6 +64,12 @@ fun DomainMessageCode.toStringRes(): Int = when (this) {
     DomainMessageCode.COORDINATOR_LATE_TAKE_SUCCESS -> R.string.domain_coordinator_late_take_success
     DomainMessageCode.COORDINATOR_BATCH_SUCCESS -> R.string.domain_coordinator_batch_success
     DomainMessageCode.COORDINATOR_VALIDATION_FAILED -> R.string.domain_coordinator_validation_failed
+    DomainMessageCode.COORDINATOR_DUPLICATE_TRACE_CODE -> R.string.medicine_box_err_duplicate_trace
+    DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND -> R.string.medicine_box_err_batch_not_found
+    DomainMessageCode.COORDINATOR_NEGATIVE_QTY -> R.string.medicine_box_err_negative_qty
+    DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT -> R.string.memory_dialog_err_conflict
+    DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION -> R.string.memory_dialog_err_transition
+    DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND -> R.string.memory_dialog_err_not_found
 
     // Memory & reminders
     DomainMessageCode.MEMORY_GRACE_PERIOD_EXPIRED -> R.string.domain_memory_grace_period_expired
