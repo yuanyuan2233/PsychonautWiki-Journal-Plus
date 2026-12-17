@@ -248,8 +248,10 @@ data class Pharmacokinetics(
                 }
 
                 // 若原文只注明了其他具体途径（如仅写“口服 36%”），不将其套用到无关途径（如肌注/鼻吸）
-                val mentionsAnyOtherRoute = ROUTE_KEYWORDS.entries.any { (otherRoute, kws) ->
-                    otherRoute != route && kws.any { kw -> lower.contains(kw) }
+                val mentionsAnyOtherRoute = AdministrationRoute.entries.any { otherRoute ->
+                    otherRoute != route &&
+                        UnitAndProfileLocalization.routeBioavailabilityKeywords(otherRoute)
+                            .any { kw -> lower.contains(kw) }
                 }
                 if (mentionsAnyOtherRoute) {
                     return null
