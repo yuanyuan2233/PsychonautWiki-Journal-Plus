@@ -26,7 +26,7 @@ import javax.inject.Singleton
 
 @Singleton
 class SearchRepository @Inject constructor(
-    val substanceRepo: SubstanceRepository
+    val substanceRepo: SubstanceRepositoryInterface
 ) : SearchRepositoryInterface {
 
     private class IndexedSubstance(
@@ -44,6 +44,8 @@ class SearchRepository @Inject constructor(
         val entries: List<IndexedSubstance>,
         val entriesByName: Map<String, IndexedSubstance>,
     )
+
+    private val indexBuildLock = Any()
 
     @Volatile
     private var cachedIndex: SearchIndexCache? = null
@@ -65,46 +67,56 @@ class SearchRepository @Inject constructor(
             return current
         }
 
-        val entries = ArrayList<IndexedSubstance>(allItems.size)
-        val byName = HashMap<String, IndexedSubstance>(allItems.size * 2)
-        for (item in allItems) {
-            val sub = item.substance
-            val localized = SubstanceLocalizationHelper.getSubstanceDisplayName(sub.name, sub.commonNames)
-            val strippedMain = stripAndLower(sub.name)
-            val strippedLocalized = stripAndLower(localized)
-
-            val seenNames = LinkedHashSet<String>(sub.commonNames.size + 2)
-            for (alias in sub.commonNames) {
-                val stripped = stripAndLower(alias)
-                if (stripped.isNotEmpty()) seenNames.add(stripped)
-            }
-            if (strippedMain.isNotEmpty()) seenNames.add(strippedMain)
-            if (strippedLocalized.isNotEmpty()) seenNames.add(strippedLocalized)
-
-            val catKeys = HashSet<String>(sub.categories.size * 2)
-            for (cat in sub.categories) {
-                catKeys.add(normalizeCategoryKey(cat))
+        // 双重检查锁串行构建搜索索引，防止热刷新时多 ViewModel 并发重复建索引及慢线程用旧快照覆写新索引
+        return synchronized(indexBuildLock) {
+            val latestItems = substanceRepo.getAllSubstancesWithCategories()
+            val latestIsZh = SubstanceLocalizationHelper.isChinese()
+            val lockedCurrent = cachedIndex
+            if (lockedCurrent != null && lockedCurrent.sourceList === latestItems && lockedCurrent.isChinese == latestIsZh) {
+                return@synchronized lockedCurrent
             }
 
-            val indexed = IndexedSubstance(
-                item = item,
-                categoryKeys = catKeys,
-                strippedMainLower = strippedMain,
-                strippedLocalizedLower = strippedLocalized,
-                strippedAllNamesLower = seenNames.toList(),
-                isCommon = item.categories.any { cat -> cat.name == "common" }
-            )
-            entries.add(indexed)
-            byName[sub.name] = indexed
-        }
+            val entries = ArrayList<IndexedSubstance>(latestItems.size)
+            val byName = HashMap<String, IndexedSubstance>(latestItems.size * 2)
+            for (item in latestItems) {
+                val sub = item.substance
+                val localized = SubstanceLocalizationHelper.getSubstanceDisplayName(sub.name, sub.commonNames)
+                val strippedMain = stripAndLower(sub.name)
+                val strippedLocalized = stripAndLower(localized)
 
-        return SearchIndexCache(
-            sourceList = allItems,
-            isChinese = isZh,
-            entries = entries,
-            entriesByName = byName,
-        ).also {
-            cachedIndex = it
+                val seenNames = LinkedHashSet<String>(sub.commonNames.size + 2)
+                for (alias in sub.commonNames) {
+                    val stripped = stripAndLower(alias)
+                    if (stripped.isNotEmpty()) seenNames.add(stripped)
+                }
+                if (strippedMain.isNotEmpty()) seenNames.add(strippedMain)
+                if (strippedLocalized.isNotEmpty()) seenNames.add(strippedLocalized)
+
+                val catKeys = HashSet<String>(sub.categories.size * 2)
+                for (cat in sub.categories) {
+                    catKeys.add(normalizeCategoryKey(cat))
+                }
+
+                val indexed = IndexedSubstance(
+                    item = item,
+                    categoryKeys = catKeys,
+                    strippedMainLower = strippedMain,
+                    strippedLocalizedLower = strippedLocalized,
+                    strippedAllNamesLower = seenNames.toList(),
+                    isCommon = item.categories.any { cat -> cat.name == "common" }
+                )
+                entries.add(indexed)
+                byName[sub.name] = indexed
+            }
+
+            SearchIndexCache(
+                sourceList = latestItems,
+                isChinese = latestIsZh,
+                entries = entries,
+                entriesByName = byName,
+            ).also {
+                cachedIndex = it
+            }
         }
     }
 

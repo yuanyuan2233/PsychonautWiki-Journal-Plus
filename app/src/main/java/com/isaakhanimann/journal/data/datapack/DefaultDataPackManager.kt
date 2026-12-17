@@ -37,6 +37,7 @@ import java.nio.file.StandardCopyOption
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 import javax.inject.Inject
@@ -176,7 +177,7 @@ class DefaultDataPackManager @Inject constructor(
             }
 
             val stagingDir = File(rootDir, "staging").apply { mkdirs() }
-            val stagedInput = File(stagingDir, "uri_src_${System.currentTimeMillis()}.tmp")
+            val stagedInput = File(stagingDir, "uri_src_${UUID.randomUUID()}.tmp")
             try {
                 val inputStream = appContext.contentResolver.openInputStream(uri)
                     ?: return@withLock DataPackSyncResult.Failed(
@@ -225,8 +226,8 @@ class DefaultDataPackManager @Inject constructor(
         allowUnsignedForDebug: Boolean
     ): DataPackSyncResult {
         val stagingDir = File(rootDir, "staging").apply { mkdirs() }
-        val tempDb = File(stagingDir, "import_${System.currentTimeMillis()}.db.tmp")
-        val tempZipArtifact = File(stagingDir, "zip_artifact_${System.currentTimeMillis()}.tmp")
+        val tempDb = File(stagingDir, "import_${UUID.randomUUID()}.db.tmp")
+        val tempZipArtifact = File(stagingDir, "zip_artifact_${UUID.randomUUID()}.tmp")
         return try {
             var artifactFile = source
             var manifestText = explicitManifestJson
@@ -373,7 +374,6 @@ class DefaultDataPackManager @Inject constructor(
             val targetFile = File(targetDir, immutableName)
             atomicMove(tempDb, targetFile)
             writeSha256Marker(targetFile, dbSha256)
-            cleanupOlderVersionFiles(targetDir, keepDbFile = targetFile)
 
             val record = ActivePackRecord(
                 packId = packId,
@@ -389,6 +389,8 @@ class DefaultDataPackManager @Inject constructor(
                 activePackFiles[packId] = record
             }
             publishInstalledStates()
+            // 先切换活跃指针并发布状态，再清理旧版本文件，防止并发读取方命中刚被删除的旧路径
+            cleanupOlderVersionFiles(targetDir, keepDbFile = targetFile)
             DataPackSyncResult.Success(listOf(packId))
         } catch (e: CancellationException) {
             throw e
@@ -407,17 +409,34 @@ class DefaultDataPackManager @Inject constructor(
     override suspend fun removePack(packId: String): Boolean = withContext(Dispatchers.IO) {
         ensureBootstrappedSync()
         syncMutex.withLock {
-            val current = synchronized(activePacksLock) { activePackFiles[packId] } ?: return@withLock false
-            if (current.isBuiltInFallback) {
-                return@withLock false
+            val removedRecord: ActivePackRecord = synchronized(bootstrapLock) {
+                val current = synchronized(activePacksLock) { activePackFiles[packId] }
+                    ?: return@withLock false
+                if (current.isBuiltInFallback) {
+                    return@withLock false
+                }
+                // 先在磁盘上准备好内置兜底包记录，再在单次锁内原子替换或移除，消除并发读取真空期
+                val builtInFallbacks = runCatching { prepareBuiltInFallbackRecords() }.getOrElse { e ->
+                    Log.e(TAG, "Failed to prepare built-in fallback packs while removing $packId", e)
+                    emptyMap()
+                }
+                val fallback = builtInFallbacks[packId]
+                synchronized(activePacksLock) {
+                    if (fallback != null) {
+                        activePackFiles[packId] = fallback
+                    } else {
+                        activePackFiles.remove(packId)
+                    }
+                    for ((builtInId, builtInRecord) in builtInFallbacks) {
+                        activePackFiles.putIfAbsent(builtInId, builtInRecord)
+                    }
+                }
+                builtInBootstrapped = builtInFallbacks.isNotEmpty()
+                publishInstalledStates()
+                current
             }
-            val deleted = current.dbFile.delete()
-            sha256MarkerFile(current.dbFile).delete()
-            synchronized(activePacksLock) {
-                activePackFiles.remove(packId)
-            }
-            builtInBootstrapped = false
-            ensureBootstrappedSync()
+            val deleted = removedRecord.dbFile.delete()
+            sha256MarkerFile(removedRecord.dbFile).delete()
             deleted
         }
     }
@@ -501,6 +520,17 @@ class DefaultDataPackManager @Inject constructor(
     }
 
     private fun bootstrapBuiltInAssets(): Boolean {
+        val builtInRecords = prepareBuiltInFallbackRecords()
+        if (builtInRecords.isEmpty()) return false
+        synchronized(activePacksLock) {
+            for ((packId, record) in builtInRecords) {
+                activePackFiles.putIfAbsent(packId, record)
+            }
+        }
+        return true
+    }
+
+    private fun prepareBuiltInFallbackRecords(): Map<String, ActivePackRecord> {
         val manifestText = appContext.assets.open(BUILT_IN_MANIFEST_ASSET).bufferedReader(Charsets.UTF_8).use {
             it.readText()
         }
@@ -519,7 +549,7 @@ class DefaultDataPackManager @Inject constructor(
             is ManifestVerifyResult.Invalid -> {
                 if (!BuildConfig.DEBUG) {
                     Log.e(TAG, "Built-in manifest verification failed in release build: ${prodResult.reason}")
-                    return false
+                    return emptyMap()
                 }
                 // 仅 Debug 构建允许回退兼容本地 Demo 测试公钥
                 val compatVerifier = ManifestEnvelopeVerifier(
@@ -536,14 +566,14 @@ class DefaultDataPackManager @Inject constructor(
                     }
                     is ManifestVerifyResult.Invalid -> {
                         Log.e(TAG, "Built-in manifest verification failed: ${compatResult.reason}")
-                        return false
+                        return emptyMap()
                     }
                 }
             }
         }
 
         val builtInDir = File(rootDir, "builtin").apply { mkdirs() }
-        var activatedCount = 0
+        val resolved = LinkedHashMap<String, ActivePackRecord>()
         for (descriptor in parsed.packs) {
             val packType = parsePackType(descriptor.packType) ?: continue
             val artifact = descriptor.artifacts.firstOrNull { it.url.startsWith(ASSET_URL_PREFIX) } ?: continue
@@ -566,25 +596,19 @@ class DefaultDataPackManager @Inject constructor(
             }
 
             if (targetDb.isFile && targetDb.length() > 0L) {
-                activatedCount++
-                synchronized(activePacksLock) {
-                    activePackFiles.putIfAbsent(
-                        descriptor.packId,
-                        ActivePackRecord(
-                            packId = descriptor.packId,
-                            packType = packType,
-                            displayName = buildDisplayName(descriptor.packId, packType, descriptor.cityCode),
-                            cityCode = descriptor.cityCode,
-                            version = descriptor.dataVersion,
-                            dbFile = targetDb,
-                            isBuiltInFallback = true,
-                            updatedAtMillis = targetDb.lastModified()
-                        )
-                    )
-                }
+                resolved[descriptor.packId] = ActivePackRecord(
+                    packId = descriptor.packId,
+                    packType = packType,
+                    displayName = buildDisplayName(descriptor.packId, packType, descriptor.cityCode),
+                    cityCode = descriptor.cityCode,
+                    version = descriptor.dataVersion,
+                    dbFile = targetDb,
+                    isBuiltInFallback = true,
+                    updatedAtMillis = targetDb.lastModified()
+                )
             }
         }
-        return activatedCount > 0
+        return resolved
     }
 
     private fun extractAndVerifyBuiltInAsset(

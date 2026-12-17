@@ -152,9 +152,6 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.zxing.cpp.android)
     implementation(libs.ncnn.android.ppocr)
-    implementation(libs.androidx.work.runtime.ktx)
-    implementation(libs.androidx.hilt.work)
-    ksp(libs.androidx.hilt.compiler)
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
