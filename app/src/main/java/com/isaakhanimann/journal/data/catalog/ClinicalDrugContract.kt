@@ -318,10 +318,40 @@ data class ClinicalFormulationDetailDto(
 )
 
 /**
+ * 临床库多语言规范别名记录（来自 legacy_name_alias）。
+ */
+@Serializable
+data class ClinicalCatalogAliasDto(
+    val targetType: String,
+    val targetId: String,
+    val displayAlias: String,
+    val locale: String
+)
+
+/**
+ * 临床只读分片库全量只读投影快照（按分层优先级叠读合并后供主药典与记服药使用）。
+ */
+@Serializable
+data class ClinicalCatalogSnapshot(
+    val moieties: List<ActiveMoietyDto> = emptyList(),
+    val metabolites: List<ActiveMetaboliteDto> = emptyList(),
+    val formulations: List<ClinicalFormulationDto> = emptyList(),
+    val components: List<FormulationComponentDto> = emptyList(),
+    val interactionRules: List<DrugInteractionRuleDto> = emptyList(),
+    val aliases: List<ClinicalCatalogAliasDto> = emptyList(),
+    val brandNamesByFormulationId: Map<String, List<String>> = emptyMap()
+) {
+    companion object {
+        val EMPTY = ClinicalCatalogSnapshot()
+    }
+}
+
+/**
  * 四层临床药理只读分片库检索契约接口。
  */
 interface ClinicalDrugCatalogReader {
     suspend fun isReady(): Boolean
+    suspend fun loadCatalogSnapshot(): ClinicalCatalogSnapshot = ClinicalCatalogSnapshot.EMPTY
     suspend fun searchFormulations(query: String, limit: Int = 30): List<ClinicalFormulationDto>
     suspend fun getFormulationDetail(formulationId: String): ClinicalFormulationDetailDto?
     suspend fun getVariantById(variantId: String): ManufacturedProductVariantDto?

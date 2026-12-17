@@ -61,21 +61,23 @@ class SearchViewModel @Inject constructor(
 
     private val isShowingCustomSubstancesFlow = MutableStateFlow(false)
 
-    val chipCategoriesFlow: StateFlow<List<CategoryChipModel>> = filtersFlow.map { filters ->
-        substanceRepo.getAllCategories().map { category ->
+    val chipCategoriesFlow: StateFlow<List<CategoryChipModel>> = combine(
+        filtersFlow,
+        isShowingCustomSubstancesFlow,
+        substanceRepo.catalogRevisionFlow
+    ) { filters, isShowingCustom, _ ->
+        val chips = substanceRepo.getAllCategories().map { category ->
             val isActive = filters.contains(category.name)
             CategoryChipModel(
                 chipName = category.name, color = category.color, isActive = isActive
             )
-        }
-    }.combine(isShowingCustomSubstancesFlow) { chips, isShowingCustom ->
-        val newChips = chips.toMutableList()
-        newChips.add(
+        }.toMutableList()
+        chips.add(
             0, CategoryChipModel(
                 chipName = customChipName, color = customColor, isActive = isShowingCustom
             )
         )
-        return@combine newChips
+        return@combine chips
     }.flowOn(Dispatchers.Default)
         .stateIn(
         initialValue = emptyList(),
@@ -83,7 +85,12 @@ class SearchViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000)
     )
 
-    val filteredSubstancesFlow = combine(searchTextFlow, filtersFlow, experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200)) { searchText, filters, recents ->
+    val filteredSubstancesFlow = combine(
+        searchTextFlow,
+        filtersFlow,
+        experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200),
+        substanceRepo.catalogRevisionFlow
+    ) { searchText, filters, recents, _ ->
         return@combine searchRepository.getMatchingSubstances(searchText = searchText, filterCategories = filters, recentlyUsedSubstanceNamesSorted = recents).map { it.toSubstanceModel() }
     }.flowOn(Dispatchers.Default)
         .stateIn(

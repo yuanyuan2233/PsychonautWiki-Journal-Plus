@@ -63,8 +63,9 @@ class AddIngestionSearchViewModel @Inject constructor(
 
     val filteredSubstancesFlow = combine(
         searchTextFlow,
-        experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200)
-    ) { searchText, recents ->
+        experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200),
+        substanceRepo.catalogRevisionFlow
+    ) { searchText, recents, _ ->
         return@combine searchRepo.getMatchingSubstances(
             searchText = searchText,
             filterCategories = emptyList(),

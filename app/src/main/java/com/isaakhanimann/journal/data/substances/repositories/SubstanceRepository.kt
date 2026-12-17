@@ -20,6 +20,10 @@ package com.isaakhanimann.journal.data.substances.repositories
 
 import android.content.Context
 import android.util.Log
+import com.isaakhanimann.journal.data.catalog.ClinicalCatalogSnapshot
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.datapack.DataPackManager
+import com.isaakhanimann.journal.data.datapack.DataPackType
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.classes.Category
 import com.isaakhanimann.journal.data.substances.classes.Substance
@@ -33,6 +37,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.util.Locale
@@ -43,6 +52,8 @@ import javax.inject.Singleton
 class SubstanceRepository @Inject constructor(
     @ApplicationContext private val appContext: Context,
     substanceParser: SubstanceParserInterface,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
+    private val dataPackManager: DataPackManager,
 ) : SubstanceRepositoryInterface {
 
     private data class LocalizedSubstanceFiles(
@@ -54,7 +65,13 @@ class SubstanceRepository @Inject constructor(
     private val substanceFilesDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
 
     @Volatile
+    private var baseSubstanceFiles: LocalizedSubstanceFiles? = null
+
+    @Volatile
     private var cachedSubstanceFiles: LocalizedSubstanceFiles? = null
+
+    private val _catalogRevisionFlow = MutableStateFlow(0L)
+    val catalogRevisionFlow: StateFlow<Long> = _catalogRevisionFlow.asStateFlow()
 
     init {
         loadScope.launch {
@@ -69,9 +86,15 @@ class SubstanceRepository @Inject constructor(
                     logError("Failed to load Substances.original.json English overlay", e)
                     zhParsed
                 }
-                substanceFilesDeferred.complete(
-                    LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
-                )
+                val baseFiles = LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
+                baseSubstanceFiles = baseFiles
+
+                val mergedFiles = mergeWithClinicalCatalog(baseFiles)
+                cachedSubstanceFiles = mergedFiles
+                substanceFilesDeferred.complete(mergedFiles)
+                _catalogRevisionFlow.value = _catalogRevisionFlow.value + 1L
+
+                observeInstalledPharmaPacks()
             } catch (e: CancellationException) {
                 substanceFilesDeferred.cancel(e)
                 throw e
@@ -81,10 +104,55 @@ class SubstanceRepository @Inject constructor(
                     categories = emptyList(),
                     substances = emptyList()
                 )
-                substanceFilesDeferred.complete(
-                    LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
-                )
+                val emptyFiles = LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
+                baseSubstanceFiles = emptyFiles
+                cachedSubstanceFiles = emptyFiles
+                substanceFilesDeferred.complete(emptyFiles)
             }
+        }
+    }
+
+    private suspend fun mergeWithClinicalCatalog(
+        baseFiles: LocalizedSubstanceFiles
+    ): LocalizedSubstanceFiles {
+        val snapshot = runCatching {
+            clinicalCatalogReader.loadCatalogSnapshot()
+        }.getOrElse { e ->
+            logError("Failed to load clinical catalog snapshot for main encyclopedia", e)
+            ClinicalCatalogSnapshot.EMPTY
+        }
+        if (snapshot.moieties.isEmpty() && snapshot.formulations.isEmpty()) {
+            return baseFiles
+        }
+        return LocalizedSubstanceFiles(
+            zhFile = ClinicalCatalogSubstanceAdapter.merge(baseFiles.zhFile, snapshot, isZh = true),
+            enFile = ClinicalCatalogSubstanceAdapter.merge(baseFiles.enFile, snapshot, isZh = false),
+        )
+    }
+
+    private fun observeInstalledPharmaPacks() {
+        loadScope.launch {
+            var initialized = false
+            dataPackManager.installedPacksFlow
+                .map { packs ->
+                    packs.filter {
+                        it.packType == DataPackType.CORE_PHARMA ||
+                            it.packType == DataPackType.PHARMA_EXTENSION ||
+                            it.packType == DataPackType.PHARMA_OVERLAY
+                    }.map { Triple(it.packId, it.installedVersion, it.lastUpdatedEpochMillis) }
+                        .sortedBy { it.first }
+                }
+                .distinctUntilChanged()
+                .collect { signature ->
+                    if (!initialized) {
+                        initialized = true
+                        if (signature.isEmpty()) return@collect
+                    }
+                    val base = baseSubstanceFiles ?: return@collect
+                    val refreshed = mergeWithClinicalCatalog(base)
+                    cachedSubstanceFiles = refreshed
+                    _catalogRevisionFlow.value = _catalogRevisionFlow.value + 1L
+                }
         }
     }
 

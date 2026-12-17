@@ -59,7 +59,26 @@ private val EXTRA_CATEGORY_ZH_NAMES = mapOf(
     "sedative" to "镇静剂",
     "tca" to "三环类抗抑郁药 (TCA)",
     "wakefulness" to "促觉醒剂",
-    "z-drug" to "Z 类催眠药"
+    "z-drug" to "Z 类催眠药",
+    "clinical" to "临床药物",
+    "cardiovascular" to "心血管用药",
+    "anticoagulant" to "抗凝血药",
+    "antiplatelet" to "抗血小板药",
+    "lipid-lowering" to "调脂降脂药",
+    "antidiabetic" to "降糖药",
+    "antibiotic" to "抗菌药",
+    "antifungal" to "抗真菌药",
+    "anti-inflammatory" to "抗炎药",
+    "gastrointestinal" to "消化系统用药",
+    "respiratory" to "呼吸系统用药",
+    "endocrine" to "内分泌用药",
+    "immunosuppressant" to "免疫抑制剂",
+    "antimigraine" to "抗偏头痛药",
+    "muscle-relaxant" to "肌松药",
+    "urologic" to "泌尿生殖用药",
+    "anesthetic" to "麻醉用药",
+    "vitamin-supplement" to "维生素与补剂",
+    "tcm-compound" to "中成药"
 )
 
 private val EXTRA_CATEGORY_EN_NAMES = mapOf(
@@ -96,7 +115,26 @@ private val EXTRA_CATEGORY_EN_NAMES = mapOf(
     "sedative" to "Sedative",
     "tca" to "Tricyclic Antidepressant (TCA)",
     "wakefulness" to "Wakefulness-Promoting Agent",
-    "z-drug" to "Z-Drug Hypnotic"
+    "z-drug" to "Z-Drug Hypnotic",
+    "clinical" to "Clinical Medications",
+    "cardiovascular" to "Cardiovascular",
+    "anticoagulant" to "Anticoagulant",
+    "antiplatelet" to "Antiplatelet",
+    "lipid-lowering" to "Lipid-Lowering",
+    "antidiabetic" to "Antidiabetic",
+    "antibiotic" to "Antibiotic",
+    "antifungal" to "Antifungal",
+    "anti-inflammatory" to "Anti-Inflammatory",
+    "gastrointestinal" to "Gastrointestinal",
+    "respiratory" to "Respiratory",
+    "endocrine" to "Endocrine",
+    "immunosuppressant" to "Immunosuppressant",
+    "antimigraine" to "Antimigraine",
+    "muscle-relaxant" to "Muscle Relaxant",
+    "urologic" to "Urologic",
+    "anesthetic" to "Anesthetic",
+    "vitamin-supplement" to "Vitamins & Supplements",
+    "tcm-compound" to "Traditional Patent Medicine"
 )
 
 @StringRes

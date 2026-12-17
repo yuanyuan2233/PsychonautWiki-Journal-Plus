@@ -4,6 +4,8 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import com.isaakhanimann.journal.data.catalog.ActiveMetaboliteDto
 import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
+import com.isaakhanimann.journal.data.catalog.ClinicalCatalogAliasDto
+import com.isaakhanimann.journal.data.catalog.ClinicalCatalogSnapshot
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
@@ -76,6 +78,232 @@ class SqliteClinicalDrugCatalogReader private constructor(
             pool.withDatabase(file) { db -> db.isOpen } == true
         }
     }
+
+    override suspend fun loadCatalogSnapshot(): ClinicalCatalogSnapshot = withContext(Dispatchers.IO) {
+        val files = resolveActiveFiles()
+        if (files.isEmpty()) return@withContext ClinicalCatalogSnapshot.EMPTY
+
+        val moietiesById = LinkedHashMap<String, ActiveMoietyDto>()
+        val tombstonedMoietyIds = HashSet<String>()
+
+        val metabolitesById = LinkedHashMap<String, ActiveMetaboliteDto>()
+
+        val formulationsById = LinkedHashMap<String, ClinicalFormulationDto>()
+        val tombstonedFormulationIds = HashSet<String>()
+
+        val componentsByFormulationId = LinkedHashMap<String, MutableList<FormulationComponentDto>>()
+        val rulesById = LinkedHashMap<String, DrugInteractionRuleDto>()
+        val aliasesDedup = LinkedHashMap<Triple<String, String, String>, ClinicalCatalogAliasDto>()
+        val brandsByFormulationId = LinkedHashMap<String, LinkedHashSet<String>>()
+        val tombstonedVariantIds = HashSet<String>()
+        val seenVariantIds = HashSet<String>()
+
+        for (file in files) {
+            pool.withDatabase(file) { db ->
+                if (SqliteReadOnlyUtils.hasTable(db, "active_moiety")) {
+                    val cols = buildMoietySelectColumns(getTableColumns(db, "active_moiety"))
+                    db.rawQuery("SELECT $cols FROM active_moiety ORDER BY moiety_id ASC", null).use { c ->
+                        while (c.moveToNext()) {
+                            val item = readMoietyRow(c)
+                            if (item.deprecatedAt != null) {
+                                if (item.moietyId !in moietiesById) tombstonedMoietyIds += item.moietyId
+                            } else if (item.moietyId !in tombstonedMoietyIds) {
+                                moietiesById.putIfAbsent(item.moietyId, item)
+                            }
+                        }
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "active_metabolite")) {
+                    db.rawQuery(
+                        "SELECT metabolite_id, parent_moiety_id, name_zh, name_en, pathway_enzyme, " +
+                            "formation_fraction, half_life_hours, tmax_hours, exposure_ratio, " +
+                            "potency_weight, pharmacological_role " +
+                            "FROM active_metabolite ORDER BY metabolite_id ASC",
+                        null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val met = ActiveMetaboliteDto(
+                                metaboliteId = c.getString(0),
+                                parentMoietyId = c.getString(1),
+                                nameZh = c.getString(2),
+                                nameEn = c.getStringOrNull(3),
+                                pathwayEnzyme = c.getStringOrNull(4),
+                                formationFraction = c.getDouble(5),
+                                halfLifeHours = c.getDouble(6),
+                                tmaxHours = c.getDoubleOrNull(7),
+                                exposureRatio = c.getDouble(8),
+                                potencyWeight = c.getDoubleOrNull(9),
+                                pharmacologicalRole = parseEnum(c.getString(10), MetaboliteRole.ACTIVE_METABOLITE)
+                            )
+                            if (met.parentMoietyId !in tombstonedMoietyIds) {
+                                metabolitesById.putIfAbsent(met.metaboliteId, met)
+                            }
+                        }
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")) {
+                    val cols = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"))
+                    for (item in queryFormulations(db, "SELECT $cols FROM clinical_formulation ORDER BY formulation_id ASC", emptyArray())) {
+                        if (item.deprecatedAt != null) {
+                            if (item.formulationId !in formulationsById) tombstonedFormulationIds += item.formulationId
+                        } else if (item.formulationId !in tombstonedFormulationIds) {
+                            formulationsById.putIfAbsent(item.formulationId, item)
+                        }
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "formulation_component")) {
+                    val layerComponents = LinkedHashMap<String, MutableList<FormulationComponentDto>>()
+                    db.rawQuery(
+                        "SELECT formulation_id, moiety_id, strength_value, strength_unit, strength_mg_equivalent, sort_order " +
+                            "FROM formulation_component ORDER BY formulation_id ASC, sort_order ASC",
+                        null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val fid = c.getString(0)
+                            val mid = c.getString(1)
+                            if (fid in tombstonedFormulationIds || mid in tombstonedMoietyIds) continue
+                            layerComponents.getOrPut(fid) { ArrayList() }.add(
+                                FormulationComponentDto(
+                                    formulationId = fid,
+                                    moietyId = mid,
+                                    strengthValue = c.getDoubleOrNull(2),
+                                    strengthUnit = c.getStringOrNull(3),
+                                    strengthMgEquivalent = c.getDoubleOrNull(4),
+                                    sortOrder = c.getInt(5)
+                                )
+                            )
+                        }
+                    }
+                    for ((fid, list) in layerComponents) {
+                        componentsByFormulationId.putIfAbsent(fid, list)
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "drug_interaction_rule")) {
+                    val ruleCols = buildInteractionRuleSelectColumns(getTableColumns(db, "drug_interaction_rule"))
+                    db.rawQuery("SELECT $ruleCols FROM drug_interaction_rule ORDER BY rule_id ASC", null).use { c ->
+                        while (c.moveToNext()) {
+                            val ruleId = c.getString(0)
+                            if (ruleId in rulesById) continue
+                            rulesById[ruleId] = DrugInteractionRuleDto(
+                                ruleId = ruleId,
+                                subjectType = parseEnum(c.getString(1), InteractionTargetType.MOIETY),
+                                subjectId = c.getString(2),
+                                objectType = parseEnum(c.getString(3), InteractionTargetType.MOIETY),
+                                objectId = c.getString(4),
+                                mechanismType = parseEnum(c.getString(5), InteractionMechanismType.OTHER),
+                                enzymeCode = c.getStringOrNull(6),
+                                halfLifeMultiplier = c.getDoubleOrNull(7),
+                                activeMetaboliteMultiplier = c.getDoubleOrNull(8),
+                                isProdrugBlocked = c.getInt(9) == 1,
+                                severityLevel = parseEnum(c.getString(10), InteractionSeverityLevel.INFO),
+                                summaryZh = c.getString(11),
+                                detailZh = c.getStringOrNull(12),
+                                summaryEn = c.getStringOrNull(13),
+                                detailEn = c.getStringOrNull(14),
+                                sourceRef = c.getStringOrNull(15),
+                                subjectRoute = c.getStringOrNull(16)
+                            )
+                        }
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "legacy_name_alias")) {
+                    db.rawQuery(
+                        "SELECT target_type, target_id, display_alias, locale FROM legacy_name_alias",
+                        null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val targetType = c.getString(0)
+                            val targetId = c.getString(1)
+                            val displayAlias = c.getString(2)?.trim().orEmpty()
+                            val locale = c.getStringOrNull(3) ?: "zh"
+                            if (displayAlias.isEmpty()) continue
+                            if (targetType == "MOIETY" && targetId in tombstonedMoietyIds) continue
+                            if (targetType == "FORMULATION" && targetId in tombstonedFormulationIds) continue
+                            val key = Triple(targetType, targetId, displayAlias.lowercase(Locale.ROOT))
+                            aliasesDedup.putIfAbsent(
+                                key,
+                                ClinicalCatalogAliasDto(
+                                    targetType = targetType,
+                                    targetId = targetId,
+                                    displayAlias = displayAlias,
+                                    locale = locale
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (SqliteReadOnlyUtils.hasTable(db, "manufactured_product_variant")) {
+                    val cols = getTableColumns(db, "manufactured_product_variant")
+                    val brandEnExpr = optionalColExpr(cols, "brand_name_en")
+                    db.rawQuery(
+                        "SELECT variant_id, formulation_id, brand_name_zh, $brandEnExpr, deprecated_at " +
+                            "FROM manufactured_product_variant",
+                        null
+                    ).use { c ->
+                        while (c.moveToNext()) {
+                            val vid = c.getString(0)
+                            val fid = c.getString(1)
+                            val dep = c.getLongOrNull(4)
+                            if (dep != null) {
+                                if (vid !in seenVariantIds) tombstonedVariantIds += vid
+                                continue
+                            }
+                            if (vid in tombstonedVariantIds || !seenVariantIds.add(vid)) continue
+                            if (fid in tombstonedFormulationIds) continue
+                            val set = brandsByFormulationId.getOrPut(fid) { LinkedHashSet() }
+                            c.getStringOrNull(2)?.trim()?.takeIf { it.isNotEmpty() }?.let { set.add(it) }
+                            c.getStringOrNull(3)?.trim()?.takeIf { it.isNotEmpty() }?.let { set.add(it) }
+                        }
+                    }
+                }
+            }
+        }
+
+        val activeFormulationIds = formulationsById.keys
+        val activeMoietyIds = moietiesById.keys
+        ClinicalCatalogSnapshot(
+            moieties = moietiesById.values.toList(),
+            metabolites = metabolitesById.values.filter { it.parentMoietyId in activeMoietyIds },
+            formulations = formulationsById.values.toList(),
+            components = componentsByFormulationId
+                .filterKeys { it in activeFormulationIds }
+                .values
+                .flatten()
+                .filter { it.moietyId in activeMoietyIds },
+            interactionRules = rulesById.values.toList(),
+            aliases = aliasesDedup.values.toList(),
+            brandNamesByFormulationId = brandsByFormulationId
+                .filterKeys { it in activeFormulationIds }
+                .mapValues { (_, set) -> set.toList() }
+        )
+    }
+
+    private fun readMoietyRow(c: Cursor): ActiveMoietyDto = ActiveMoietyDto(
+        moietyId = c.getString(0),
+        canonicalNameZh = c.getString(1),
+        canonicalNameEn = c.getStringOrNull(2),
+        innName = c.getStringOrNull(3),
+        atcCode = c.getStringOrNull(4),
+        pharmaClassCodesJson = c.getString(5),
+        receptorProfileJson = c.getString(6),
+        cyp450ProfileJson = c.getString(7),
+        referenceHalfLifeHours = c.getDoubleOrNull(8),
+        defaultWashoutHours = c.getDoubleOrNull(9),
+        pregnancyLactationWarningZh = c.getStringOrNull(10),
+        hepaticRenalWarningZh = c.getStringOrNull(11),
+        contraindicationSummaryZh = c.getStringOrNull(12),
+        deprecatedAt = c.getLongOrNull(13),
+        replacedById = c.getStringOrNull(14),
+        pregnancyLactationWarningEn = c.getStringOrNull(15),
+        hepaticRenalWarningEn = c.getStringOrNull(16),
+        contraindicationSummaryEn = c.getStringOrNull(17)
+    )
 
     override suspend fun searchFormulations(query: String, limit: Int): List<ClinicalFormulationDto> =
         withContext(Dispatchers.IO) {
