@@ -2,8 +2,6 @@
 <resources>
     <!-- Unlocalized UI & enum labels -->
     <string name="journal_more_than_heavy_doses">超过 %1$d 倍极重剂量</string>
-    <string name="settings_outbox_type_pharmacy_stock">药房在售目击记录</string>
-    <string name="settings_outbox_type_drug_spec">药品规格纠错</string>
     <string name="settings_share_app_text">Journal+ (v%1$s)：\n%2$s</string>
     <string name="prescription_unnamed_drug">未命名药品</string>
 
@@ -55,7 +53,6 @@
     <string name="tolerance_date_pattern_same_year">M月d日</string>
     <string name="tolerance_date_pattern_multi_year">yy/M/d</string>
     <string name="tolerance_date_pattern_sheet_full">yyyy年M月d日</string>
-    <string name="tolerance_adaptive_note">用户体感自适应</string>
 
     <!-- Custom Substance PK Form -->
     <string name="custom_pk_section_title">药代动力学与时程参数（可选）</string>

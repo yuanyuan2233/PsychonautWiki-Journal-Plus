@@ -113,7 +113,7 @@
     <string name="journal_shulgin_minus_long">在定性效力标尺（-, ±, +, ++, +++）上，未观察到任何可感知效应。</string>
     <string name="journal_shulgin_plus_minus_long">指示物质处于阈值活性的起效水平。如果更高剂量产生了更强的反应，则此临界（±）评分有效；若更高剂量仍无反应，则本次为假阳性。</string>
     <string name="journal_shulgin_plus_long">该物质无疑已经起效。其药效时间进程已可较为准确地测定，但药效的具体特征尚不明确。</string>
-    <string name="journal_shulgin_two_plus_long">物质作用的时间进程与效应特征均已清晰明了。但你仍可选择是全身心投入这段体验，还是继续日常计划（前提是你是有经验的探索者）。你可以让药效主导感官，也可以通过理性克制将其置于次要地位。</string>
+    <string name="journal_shulgin_two_plus_long">物质作用的时间进程与效应特征均已清晰明了。但您仍可选择是全身心投入这段体验，还是继续日常计划（前提是您是有经验的探索者）。您可以让药效主导感官，也可以通过理性克制将其置于次要地位。</string>
     <string name="journal_shulgin_three_plus_long">不仅药效的时间进程与特征极为清晰，而且已经完全无法忽略其作用。无论体验是好是坏，体验者已完全沉浸其中。</string>
     <string name="journal_shulgin_four_plus_long">极其罕见且珍贵的超验神秘状态，在不同文化中被称为“高峰体验”、“宗教体验”、“神圣转变”或“三摩地境界”。它与衡量药物强度的 +1、+2、+3 级无关，是一种狂喜、神秘参与感、以及与内外宇宙融为一体的状态；它发生于服用致幻剂之后，但再次服用相同药物未必能重现。若有朝一日发现某种能让人人稳定体验到 ++++ 的物质或方法，那或将标志着人类进化实验的终极形态乃至终结。</string>
     <string name="journal_timed_note_not_in_timeline">(不显示在时间线)</string>
@@ -187,7 +187,7 @@
     <string name="journal_dose_common_desc">常规剂量是指物质的效应和特征变得相当清晰明确的剂量。它是对该物质有一定经验的使用者通常采用的剂量水平，往往引起感知、认知和情绪的显著改变，伴随明显的身体反应。</string>
     <string name="journal_dose_strong_desc">强效剂量会导致使用者大部分情况下失去正常行动、交流或清晰逻辑思考的能力，并可能带来深刻的心理挑战。它会引起感官感知、思维认知和情绪的强烈剧烈改变，可能导致强烈的视听幻觉、剧烈的情绪起伏以及与现实的解离感。强效剂量的生理反应通常也相当强烈。</string>
     <string name="journal_dose_heavy_desc">极重剂量代表该物质所能产生的精神活性效应的上限区间，具有极高危险性甚至危及生命。它往往引发极端感官扭曲、严重认知障碍和意识形态的深刻剧变，可能导致恐慌、被害妄想以及与现实彻底断连解离。极重剂量引起的身体毒副反应同样极其剧烈，甚至有致命危险。</string>
-    <string name="journal_alcohol_dosage_disclaimer">剂量以纯乙醇毫克数计。</string>
+    <string name="journal_alcohol_dosage_disclaimer">剂量以纯乙醇克数（g）计。</string>
     <string name="journal_purity">纯度</string>
     <string name="journal_purity_error" formatted="false">纯度必须在 1% 至 100% 之间</string>
     <string name="journal_impure_dose">粗制/未提纯剂量</string>
@@ -243,11 +243,8 @@
     <string name="journal_other_dose">其他剂量</string>
     <string name="journal_action_edit_color">编辑颜色</string>
     <string name="journal_pick_color">选取颜色</string>
-    <string name="journal_color_no_unused">无可用未选颜色</string>
-    <string name="journal_color_not_used">未使用的颜色</string>
     <string name="journal_color_already_used">已使用的颜色</string>
     <string name="journal_color_select_hue">请选择主色相以查看混色</string>
-    <string name="journal_color_select_shade">请选择具体混色梯度</string>
     <string name="journal_color_back_to_hues">返回主色相</string>
     <string name="journal_color_family_red">红色系</string>
     <string name="journal_color_family_orange">橙色系</string>
@@ -281,17 +278,17 @@
     <string name="journal_timeline_assumptions_intro_2">\u0020简化假设：</string>
     <string name="journal_timeline_assumption_1">例如现在服用 x 剂量与稍后服用 x 剂量效果相同，假设不存在急性耐受。</string>
     <string name="journal_timeline_assumption_2">服用双倍剂量将产生双倍效果（线性假设）。</string>
-    <string name="journal_timeline_assumption_3">PsychonautWiki 的时长范围适用于所有剂量级别。</string>
+    <string name="journal_timeline_assumption_3">参考药效时长范围统一适用于各剂量级别。</string>
     <string name="journal_timeline_assumption_4">口服给药均默认为空腹状态，因此不会产生延迟（饱腹可能延迟长达 4 小时）。</string>
     <string name="journal_timeline_understanding_title">解读时间线</string>
-    <string name="journal_timeline_understanding_1">时间线基于 PsychonautWiki 记录的起效期、爬升期、峰值期和退去期（有时包括总时长）进行绘制。</string>
+    <string name="journal_timeline_understanding_1">主观药效时间线基于参考的起效期、爬升期、峰值期和退去期（或总时长）绘制；若物质具备药代动力学参数，还可切换或联动查看血药浓度（PK）实况曲线。</string>
     <string name="journal_timeline_understanding_2">在理想情况下，4 个阶段时长均有明确记录，完整时间线绘制为：平均起效期 -&gt; 平均爬升期 -&gt; 加权峰值期 -&gt; 加权退去期。其中“加权”是指根据剂量在参考区间内进行线性插值（阈值剂量取下限，极重剂量取上限，中间剂量线性过渡）。</string>
     <string name="journal_timeline_understanding_3">相同物质且相同给药途径、且 4 个阶段时长均完整记录的多次服用，将通过曲线叠加合并为累积时间线；若缺少任一阶段时长则不进行曲线叠加。</string>
-    <string name="journal_timeline_understanding_4">不同给药途径即使属于同一种物质也始终作为独立时间线分开绘制。它们均占满画布高度，高度并不与剂量或效应大小成正比。</string>
-    <string name="journal_timeline_understanding_5">如果 4 个阶段中有缺失但提供了总时长，则在遇到缺失阶段时会使用总时长推算终点并绘制虚线至结束；若总时长也未提供则直接截断。若时间线部分缺失，说明 PsychonautWiki 缺少对应数据；补充数据后将在下次更新中显示完整曲线。</string>
+    <string name="journal_timeline_understanding_4">不同给药途径即使属于同一种物质也作为独立主观时间线分别绘制。若在设置中开启「物质高度独立」，各途径均占满画布高度；关闭后则按平均常规剂量折算相对高度。</string>
+    <string name="journal_timeline_understanding_5">若 4 个阶段时长有缺失但提供了总时长，曲线会按总时长推算终点并以虚线衔接；若总时长也未定义则在此截断。如需补充缺失时程，可创建自定义物质或通过 GitHub Issues 反馈。</string>
     <string name="journal_timeline_understanding_6">虚线部分的纵向走势未知。虚线表示药效在此时间段内的具体发展趋势尚不明确，仅明确其结束时间点。</string>
     <string name="journal_timeline_understanding_7">如果服用记录为一个时间范围且该途径数据完整，应用假设剂量在此时段内均匀摄入，并通过微元卷积计算累积效应曲线。</string>
-    <string name="journal_timeline_pw_durations_title">PsychonautWiki 药效时长定义</string>
+    <string name="journal_timeline_pw_durations_title">药效时长阶段定义</string>
     <string name="journal_timeline_pw_durations_desc">药效时长是指精神活性物质主观效应显现并持续的时间长度。\n时长通常分为 6 个阶段：(1) 总时长 (2) 起效期 (3) 爬升期 (4) 峰值期 (5) 退去期 和 (6) 后效期。各阶段依物质特性连续演进。</string>
     <string name="journal_phase_total">总时长</string>
     <string name="journal_phase_total_desc">从首次给药开始，直至物质的主观效应完全消退恢复清醒所需的全部时间。</string>

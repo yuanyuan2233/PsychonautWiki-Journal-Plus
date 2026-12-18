@@ -3,7 +3,7 @@
     <string name="pk_panorama_entry_button">血药浓度</string>
     <string name="pk_panorama_title">血药浓度</string>
     <string name="pk_panorama_subtitle_anchored">已锚定当前体验</string>
-    <string name="pk_panorama_consumer_you">你</string>
+    <string name="pk_panorama_consumer_you">您</string>
     <string name="pk_panorama_consumer_cd">切换服用人</string>
     <string name="pk_panorama_options_cd">视图与口径设置</string>
     <string name="pk_panorama_options_layout">视图模式</string>
@@ -36,10 +36,8 @@
     <string name="pk_panorama_legend_primary_metabolite">虚线为主活性代谢物</string>
     <string name="pk_panorama_legend_pending_dose">空心点为待确认日程</string>
     <string name="pk_panorama_methodology_header">模型口径与免责声明</string>
-    <string name="pk_panorama_cursor_label">游标时刻</string>
     <string name="pk_panorama_cursor_now">此刻</string>
     <string name="pk_panorama_cursor_reset_now">回到此刻</string>
-    <string name="pk_panorama_zoom_label">横向缩放 %1$s×</string>
 
     <string name="pk_panorama_section_substances">全部药物血药明细 (%1$d)</string>
     <string name="pk_panorama_expand_all">全部展开</string>
@@ -57,8 +55,6 @@
     <string name="pk_panorama_unmodeled_desc">以下物质在当前时间窗内有给药记录，但缺少半衰期或有效血药参数，暂无法计算血药浓度曲线：</string>
     <string name="pk_panorama_unmodeled_item_count">%1$s · %2$d 次记录</string>
 
-    <string name="pk_panorama_empty_title">当前窗口暂无可绘制的血药浓度</string>
-    <string name="pk_panorama_empty_desc">所选时间窗及历史洗脱回溯范围内没有包含有效药代参数的给药记录。</string>
     <string name="pk_panorama_note_carryover">注：按各药实际洗脱期自动追溯历史未排空剂量进行多剂次卷积推算（右侧阴影区为未来衰减预测）；仅供参考，个体代谢存在差异。</string>
     <string name="pk_panorama_note_window_only">注：当前仅基于所选时间窗内的给药记录推算（已排除窗外历史残留；右侧阴影区为未来衰减预测），仅供参考。</string>
 </resources>

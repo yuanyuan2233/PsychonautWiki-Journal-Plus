@@ -4,7 +4,6 @@
     <string name="medicine_box_inbound_title">Add Medication Box</string>
     <string name="medicine_box_batch_detail_title">Batch Details</string>
     <string name="medicine_box_policy_title">Refill Policy</string>
-    <string name="medicine_box_action_add">Add Box</string>
 
     <!-- Main list & navigation -->
     <string name="medicine_box_action_back">Back</string>
@@ -106,7 +105,6 @@
 
     <!-- Expiry Year-Month Picker -->
     <string name="medicine_box_expiry_picker_title">Select Expiry Month</string>
-    <string name="medicine_box_expiry_picker_year">Year</string>
     <string name="medicine_box_expiry_picker_exact_day">Exact day (optional, defaults to end of month)</string>
     <string name="medicine_box_expiry_picker_preview">Expires on %1$s</string>
     <string name="medicine_box_expiry_picker_confirm">Confirm</string>

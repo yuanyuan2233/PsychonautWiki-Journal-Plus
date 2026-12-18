@@ -74,7 +74,7 @@
     <string name="drugs_safer_sniffing_care_nose_title">呵护鼻腔</string>
     <string name="drugs_safer_sniffing_care_nose_text">鼻吸前及使用约 10 分钟后请擤净鼻涕！鼻中隔、鼻黏膜和嗅觉细胞会因鼻吸而受到严重刺激和脱水干燥，这可能引发炎症、脓肿，甚至导致鼻中隔组织坏死。因此，使用后或最迟在次日应冲洗鼻腔，并涂抹保湿或滋润药膏进行护理。</string>
     <string name="drugs_safer_sniffing_rinsing_title">鼻腔冲洗</string>
-    <string name="drugs_safer_sniffing_rinsing_text">冲洗时需要 2.5 克洗鼻盐（药店有售；纯海盐亦可，2.5 克约半茶匙——如果不确定，宁多勿少，冲洗时不应产生刺痛感！），将其溶解在 2.5 分升（250毫升）温水中。也可以在药房购买现成的海盐鼻腔喷雾剂——切勿使用感冒用减充血鼻喷剂，因为它们会导致鼻黏膜进一步干燥。可以使用洗鼻器，或者从杯中/掌心将盐水吸入鼻孔后再自然流出。最佳方式是从一侧鼻孔注入，从另一侧鼻孔流出。</string>
+    <string name="drugs_safer_sniffing_rinsing_text" formatted="false">冲洗时需要约 2.25～2.5 克无碘洗鼻盐（药店有售；约半茶匙，配成约 0.9% 等渗生理盐水，切勿过浓，冲洗时不应产生刺痛感），将其溶解在 250 毫升洁净温水中。也可以在药房购买现成的海盐鼻腔喷雾剂——切勿使用感冒用减充血鼻喷剂，因为它们会导致鼻黏膜进一步干燥。可以使用洗鼻器，或者从杯中/掌心将盐水轻缓吸入鼻孔后再自然流出，最佳方式是从一侧鼻孔注入、从另一侧鼻孔流出。</string>
 
     <!-- 中枢兴奋剂安全使用指南 -->
     <string name="drugs_safer_stimulant_use_title">中枢兴奋剂安全使用指南</string>
@@ -90,7 +90,7 @@
     <string name="drugs_info">信息</string>
     <string name="drugs_volumetric_dosing">容积法微量配液</string>
     <string name="drugs_dosage_classification">剂量分级</string>
-    <string name="drugs_tolerance">耐受性</string>
+    <string name="drugs_tolerance">耐受</string>
     <string name="drugs_toxicity">毒性</string>
     <string name="drugs_duration">持续时间</string>
     <string name="drugs_start">开始时间：</string>

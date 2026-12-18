@@ -95,7 +95,7 @@ fun DataPackManageEntry(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRemovePack = null }) {
-                    Text(stringResource(R.string.settings_outbox_cancel_btn))
+                    Text(stringResource(R.string.settings_cancel))
                 }
             }
         )

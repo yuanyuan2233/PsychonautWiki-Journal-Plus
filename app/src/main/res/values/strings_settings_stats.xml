@@ -22,7 +22,7 @@
     <string name="settings_import_btn">Import</string>
     <string name="settings_delete_everything">Delete everything</string>
     <string name="settings_delete_everything_dialog_title">Delete everything?</string>
-    <string name="settings_delete_everything_dialog_text">This will delete all your experiences, ingestions and custom substances.</string>
+    <string name="settings_delete_everything_dialog_text">This will permanently delete all your experiences, ingestions, routine schedules, medicine box inventory, encrypted prescriptions and photos, custom substances, custom units, and custom tolerance/PK settings.</string>
     <string name="settings_delete_btn">Delete</string>
     <string name="settings_deleted_everything_snackbar">Deleted everything</string>
     <string name="settings_file_not_found">File not found</string>
@@ -33,7 +33,6 @@
     <string name="settings_section_feedback">Feedback</string>
     <string name="settings_faq">FAQ</string>
     <string name="settings_question_bug_report">Question, bug report</string>
-    <string name="settings_donate">Donate</string>
     <string name="settings_section_app">App</string>
     <string name="settings_source_code">Source Code</string>
     <string name="settings_share">Share</string>
@@ -52,21 +51,16 @@
     <string name="settings_update_ok">Got it</string>
     <string name="settings_version">Version %1$s</string>
 
-    <!-- Settings: Donate -->
-    <string name="settings_donate_title">Donate</string>
-    <string name="settings_donate_buy_me_a_coffee">Buy me a coffee</string>
-    <string name="settings_donate_paypal">Paypal donate</string>
-
     <!-- Settings: FAQ -->
     <string name="settings_faq_title">FAQ</string>
     <string name="settings_faq_q_sources">Where does the information come from?</string>
-    <string name="settings_faq_a_sources">Dosages, durations, interactions, tolerance, common names, psychoactive classes, toxicity and addiction potential come from PsychonautWiki. Substance summaries and additional categories come from Tripsit. Effects, dosage remarks, general &amp; long term risks and safer use come from the DIZ (drug information center of Zurich).</string>
+    <string name="settings_faq_a_sources">Built-in clinical pharmacology and formulation data (core-pharma-v2) is compiled from authoritative sources including DrugBank, FDA DailyMed, EMA, Health Canada DPD, PubChem, CPIC, and national pharmacopoeias. Harm-reduction dosage, duration, tolerance, and interaction references incorporate PsychonautWiki, TripSit, FreeODwiki, and the Zurich Drug Information Center (DIZ).</string>
     <string name="settings_faq_q_interactions">When does the app detect interactions?</string>
-    <string name="settings_faq_a_interactions">If there is an interaction with a substance you ingested less than 2 days ago. It checks interaction both ways and checks if a substance is indirectly mentioned through its psychoactive class.</string>
+    <string name="settings_faq_a_interactions">Interactions are checked automatically across each drug\'s active clinical washout window—including past experiences and routine medication schedules—rather than only a fixed 2-day cutoff. The app performs bidirectional substance and psychoactive-class checks, flags CYP450 enzyme inhibition/induction effects, and runs 24-hour cumulative dose and minimum-interval clinical safety checks.</string>
     <string name="settings_faq_q_edit_info">How can the information be changed or added?</string>
-    <string name="settings_faq_a_edit_info">Edit the article in PsychonautWiki so your edit might get approved by one of the PsychonautWiki moderators, especially if you can reference good sources. The changed information will come in the next update of the app. If the information to be changed comes from another source than PsychonautWiki contact support.</string>
-    <string name="settings_faq_q_timeline_independent">Why does the timeline treat every ingestion independently?</string>
-    <string name="settings_faq_a_timeline_independent">Because the information on tolerance and cross tolerance does not yet allow to do this reliably.</string>
+    <string name="settings_faq_a_edit_info">You can add custom substances (with full pharmacokinetic and duration parameters), override PK parameters for built-in substances directly inside the app, or import signed local data packs. To report errors or request additions to the built-in catalog, please open an issue on the PsychonautWiki Journal Plus GitHub repository.</string>
+    <string name="settings_faq_q_timeline_independent">How do the subjective timeline and blood-level (PK) curve differ?</string>
+    <string name="settings_faq_a_timeline_independent">The subjective timeline estimates perceived effect phases (onset, comeup, peak, offset) from reference duration tables and does not dynamically model acute tolerance. The blood-level (PK) curve uses compartmental pharmacokinetic convolution across recent active doses—including active metabolites and CYP450 DDI adjustments—for non-directive pharmacokinetic reference.</string>
     <string name="settings_faq_q_dots_meaning">What do the dots next to the dose of the ingestion mean?</string>
     <string name="settings_faq_a_dots_meaning">0 dots means that the dose is less than threshold, 1: light, 2: common, 3: strong, 4: heavy. More than 4 dots means that the heavy dose is subtracted and the remainder is again classified in terms of light, common and strong.</string>
 
@@ -212,8 +206,6 @@
     <string name="tolerance_tracked_substances_title">Tracked Substances · Subjective Adjustment:</string>
     <string name="tolerance_customized_badge">✓ Custom</string>
     <string name="tolerance_missing_full_chip">No Full Tolerance</string>
-    <string name="tolerance_missing_full_badge">[No Full Tolerance]</string>
-    <string name="tolerance_missing_data_badge">[No Tolerance Data]</string>
     <string name="tolerance_recovery_expected_half_only">Expected reset: %1$s (%2$d days left · half-decay only)</string>
     <string name="tolerance_adjust_button">Adjust ➔</string>
     <string name="tolerance_legend_title">Legend &amp; Subjective Adaptation:</string>
@@ -224,9 +216,8 @@
     <string name="tolerance_legend_custom_dot">Yellow dot: customized with personal perception</string>
     <string name="tolerance_recovery_expected">Expected reset: %1$s (%2$d days left)</string>
     <string name="tolerance_recovery_completed">Tolerance fully reset (baseline)</string>
-    <string name="tolerance_reset_badge">Reset</string>
     <string name="tolerance_harm_reduction_title">💡 Harm Reduction Notice</string>
-    <string name="tolerance_harm_reduction_desc">This model estimates recovery timelines based on PsychonautWiki pharmacokinetic data, assuming full tolerance develops immediately. Because of individual metabolic differences, you can tap any substance card below to adjust recovery days or mark tolerance as reset.</string>
+    <string name="tolerance_harm_reduction_desc">This model estimates recovery timelines based on published tolerance-window references, assuming full tolerance develops after a single dose. Because individual physiology and dosing vary, tap any substance card below to adjust recovery days or mark tolerance as reset.</string>
     <string name="tolerance_dialog_about_title">About Tolerance Model</string>
     <string name="tolerance_dialog_section1_title">1. Theoretical Model Limitations</string>
     <string name="tolerance_dialog_section1_desc">This chart illustrates the theoretical population timeline from full tolerance to half and zero baseline. It does not account for exact ingested doses or multi-substance cross tolerance.</string>

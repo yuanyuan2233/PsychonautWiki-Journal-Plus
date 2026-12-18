@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="memory_pending_section_title">Medication &amp; Refill Check</string>
-    <string name="memory_check_dialog_title">Verify Dose Memory</string>
     <string name="memory_timeline_title">Memory State Timeline</string>
     <string name="memory_discreet_notification_title">Hide medication names on lock screen</string>
-    <string name="memory_discreet_notification_desc">Show generic reminder text in system notifications until you open the app.</string>
     <string name="memory_non_directive_disclaimer">For personal tracking reference only. Consult your clinician or pharmacist before adjusting any schedule.</string>
 
     <!-- 8-state medication memory labels -->
@@ -43,7 +41,6 @@
 
     <!-- ModalBottomSheet verification drawer -->
     <string name="memory_dialog_loading">Loading dose record…</string>
-    <string name="memory_dialog_not_found">Dose occurrence record was not found.</string>
     <string name="memory_dialog_scheduled_time">Scheduled: %1$s</string>
     <string name="memory_dialog_next_scheduled_time">Next scheduled: %1$s</string>
     <string name="memory_dialog_snoozed_until">Snoozed until %1$s</string>

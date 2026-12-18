@@ -30,7 +30,6 @@
     <string name="prescription_items_section">Medications (%1$d selected)</string>
     <string name="prescription_add_manual_item">+ Add Drug Manually</string>
     <string name="prescription_needs_review_badge">Verify quantity / pack size</string>
-    <string name="prescription_pack_converted_hint">Auto-converted: %1$s × %2$s = %3$s %4$s</string>
     <string name="prescription_total_qty_and_mass">%1$s %2$s · Total %3$s</string>
     <string name="prescription_total_qty_only">%1$s %2$s</string>
     <string name="prescription_sig_label">Directions / Sig</string>
@@ -38,7 +37,6 @@
     <string name="prescription_create_routine_toggle">Also create daily reminder schedule</string>
     <string name="prescription_existing_routine_hint">An active schedule already exists for this drug</string>
     <string name="prescription_submit_batch">Add %1$d Drug(s) to Box</string>
-    <string name="prescription_submit_disabled_hint">Select at least one drug with a valid name and quantity</string>
 
     <string name="prescription_vault_search_hint">Search title, hospital, or drug…</string>
     <string name="prescription_vault_filter_all">All %1$d</string>

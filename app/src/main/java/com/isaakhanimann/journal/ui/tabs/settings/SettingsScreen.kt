@@ -51,7 +51,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.QuestionAnswer
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.VolunteerActivism
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -110,7 +109,6 @@ fun SettingsPreview() {
         navigateToComboSettings = {},
         navigateToSubstanceColors = {},
         navigateToCustomUnits = {},
-        navigateToDonate = {},
         importFile = {},
         exportFile = { _, _, _ -> },
         snackbarHostState = remember { SnackbarHostState() },
@@ -132,7 +130,6 @@ fun SettingsScreen(
     navigateToComboSettings: () -> Unit,
     navigateToSubstanceColors: () -> Unit,
     navigateToCustomUnits: () -> Unit,
-    navigateToDonate: () -> Unit,
     navigateToRoutineSchedules: () -> Unit = {},
     navigateToSaferUse: () -> Unit = {},
     navigateToDataPackManage: () -> Unit = {},
@@ -152,7 +149,6 @@ fun SettingsScreen(
         navigateToComboSettings = navigateToComboSettings,
         navigateToSubstanceColors = navigateToSubstanceColors,
         navigateToCustomUnits = navigateToCustomUnits,
-        navigateToDonate = navigateToDonate,
         navigateToRoutineSchedules = navigateToRoutineSchedules,
         navigateToSaferUse = navigateToSaferUse,
         navigateToDataPackManage = navigateToDataPackManage,
@@ -186,7 +182,6 @@ fun SettingsScreen(
     navigateToComboSettings: () -> Unit,
     navigateToSubstanceColors: () -> Unit,
     navigateToCustomUnits: () -> Unit,
-    navigateToDonate: () -> Unit,
     deleteEverything: () -> Unit,
     importFile: (uri: Uri) -> Unit,
     exportFile: (uri: Uri, passphrase: String?, includePrescriptions: Boolean) -> Unit,
@@ -519,7 +514,7 @@ fun SettingsScreen(
                                     isShowingExportDialog = false
                                     try {
                                         launcherExport.launch(
-                                            "Journal ${
+                                            "Journal+ ${
                                                 Instant.now().getStringOfPattern("dd MMM yyyy")
                                             }.json"
                                         )

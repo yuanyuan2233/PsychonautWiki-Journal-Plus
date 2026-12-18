@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="memory_pending_section_title">服药核对与补药提醒</string>
-    <string name="memory_check_dialog_title">核对服药记忆</string>
     <string name="memory_timeline_title">状态流转时间线</string>
     <string name="memory_discreet_notification_title">锁屏通知隐藏具体药名</string>
-    <string name="memory_discreet_notification_desc">开启后系统提醒仅显示通用日程文案，点进应用才查看具体药名。</string>
     <string name="memory_non_directive_disclaimer">仅供个人记录与药代参考，不构成诊疗或用药建议，调整方案请遵医嘱。</string>
 
     <!-- 8 态服药记忆状态 -->
@@ -43,7 +41,6 @@
 
     <!-- ModalBottomSheet 核对抽屉 -->
     <string name="memory_dialog_loading">正在加载服药记录…</string>
-    <string name="memory_dialog_not_found">未找到对应的服药计划实例。</string>
     <string name="memory_dialog_scheduled_time">计划时间：%1$s</string>
     <string name="memory_dialog_next_scheduled_time">下次计划：%1$s</string>
     <string name="memory_dialog_snoozed_until">已推迟至 %1$s</string>

@@ -95,9 +95,7 @@
     <string name="routine_toggle_enabled">启用此计划</string>
     <string name="routine_toggle_notify">到点弹出通知提醒</string>
     <string name="routine_toggle_notify_hint">关闭后到点只会在后台静默自动记录为未确认状态</string>
-    <string name="routine_start_date_label">开始日期</string>
     <string name="routine_start_date_now">从保存时刻起</string>
-    <string name="routine_end_date_label">结束日期</string>
     <string name="routine_end_date_none">长期有效（不限）</string>
     <string name="routine_max_occurrences_label">总次数上限（可选，留空不限）</string>
     <string name="routine_half_life_override_label">自定义半衰期小时数（可选，影响跨时段并入体验）</string>
@@ -122,7 +120,6 @@
     <!-- 快捷入口与设置 -->
     <string name="routine_quick_create_cta">设为规律服药提醒</string>
     <string name="routine_settings_item_title">规律服药管理</string>
-    <string name="routine_settings_item_subtitle">配置定时自动记录、弹窗提醒与未确认标识</string>
     <string name="routine_weekday_mon">周一</string>
     <string name="routine_weekday_tue">周二</string>
     <string name="routine_weekday_wed">周三</string>

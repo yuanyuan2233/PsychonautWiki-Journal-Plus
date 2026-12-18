@@ -25,7 +25,6 @@ import com.isaakhanimann.journal.ui.main.navigation.composableWithTransitions
 import com.isaakhanimann.journal.ui.main.navigation.SettingsTopLevelRoute
 import com.isaakhanimann.journal.ui.tabs.journal.routine.EditRoutineScheduleScreen
 import com.isaakhanimann.journal.ui.tabs.journal.routine.RoutineSchedulesScreen
-import com.isaakhanimann.journal.ui.tabs.settings.DonateScreen
 import com.isaakhanimann.journal.ui.tabs.settings.FAQScreen
 import com.isaakhanimann.journal.ui.tabs.settings.SettingsScreen
 import com.isaakhanimann.journal.ui.tabs.settings.colors.SubstanceColorsScreen
@@ -54,9 +53,6 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
                 navigateToCustomUnits = {
                     navController.navigate(CustomUnitsRoute)
                 },
-                navigateToDonate = {
-                    navController.navigate(DonateRoute)
-                },
                 navigateToRoutineSchedules = {
                     navController.navigate(RoutineSchedulesRoute)
                 },
@@ -69,7 +65,6 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
             )
         }
         composableWithTransitions<FAQRoute> { FAQScreen(navigateBack = navController::popBackStack) }
-        composableWithTransitions<DonateRoute> { DonateScreen(navigateBack = navController::popBackStack) }
         composableWithTransitions<CombinationSettingsRoute> { CombinationSettingsScreen(navigateBack = navController::popBackStack) }
         composableWithTransitions<SubstanceColorsRoute> { SubstanceColorsScreen(navigateBack = navController::popBackStack) }
         composableWithTransitions<CustomUnitArchiveRoute> {
@@ -139,9 +134,6 @@ object SettingsScreenRoute
 
 @Serializable
 object FAQRoute
-
-@Serializable
-object DonateRoute
 
 @Serializable
 object CombinationSettingsRoute

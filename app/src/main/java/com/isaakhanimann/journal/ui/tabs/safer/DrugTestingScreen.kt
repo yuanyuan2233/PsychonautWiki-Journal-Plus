@@ -59,6 +59,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.IconButton
 import androidx.compose.ui.unit.dp
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.ui.tabs.settings.GITHUB_ISSUES_URL
 import com.isaakhanimann.journal.ui.theme.horizontalPadding
 import com.isaakhanimann.journal.ui.theme.minimumTouchTargetHeight
 
@@ -276,7 +277,7 @@ fun DrugTestingScreen(navigateBack: () -> Unit = {}) {
             val reportServiceText = stringResource(R.string.safer_drug_testing_report_missing)
             TextButton(
                 onClick = {
-                    openUriSafely(context, uriHandler, "https://t.me/isaakhanimann")
+                    openUriSafely(context, uriHandler, GITHUB_ISSUES_URL)
                 },
                 modifier = Modifier.semantics {
                     contentDescription = reportServiceText

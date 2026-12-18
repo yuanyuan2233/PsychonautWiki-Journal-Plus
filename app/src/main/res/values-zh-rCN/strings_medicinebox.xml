@@ -4,7 +4,6 @@
     <string name="medicine_box_inbound_title">药盒入库</string>
     <string name="medicine_box_batch_detail_title">批次明细</string>
     <string name="medicine_box_policy_title">补药策略</string>
-    <string name="medicine_box_action_add">入库</string>
 
     <!-- Main list & navigation -->
     <string name="medicine_box_action_back">返回</string>
@@ -106,7 +105,6 @@
 
     <!-- Expiry Year-Month Picker -->
     <string name="medicine_box_expiry_picker_title">选择有效期年月</string>
-    <string name="medicine_box_expiry_picker_year">年份</string>
     <string name="medicine_box_expiry_picker_exact_day">精确到日（可选，默认取该月最后一天）</string>
     <string name="medicine_box_expiry_picker_preview">有效期至：%1$s</string>
     <string name="medicine_box_expiry_picker_confirm">确定</string>

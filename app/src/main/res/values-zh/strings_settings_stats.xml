@@ -22,7 +22,7 @@
     <string name="settings_import_btn">导入</string>
     <string name="settings_delete_everything">清空所有数据</string>
     <string name="settings_delete_everything_dialog_title">清空所有数据？</string>
-    <string name="settings_delete_everything_dialog_text">这将永久删除您所有的用药记录、摄入记录以及自定义物质。</string>
+    <string name="settings_delete_everything_dialog_text">这将永久删除您所有的用药记录、服用记录、规律服药计划、药箱库存与流水、加密处方及照片、自定义物质、自定义单位以及自定义耐受与药代参数。</string>
     <string name="settings_delete_btn">删除</string>
     <string name="settings_deleted_everything_snackbar">已清空所有数据</string>
     <string name="settings_file_not_found">未找到文件</string>
@@ -33,7 +33,6 @@
     <string name="settings_section_feedback">反馈与支持</string>
     <string name="settings_faq">常见问题</string>
     <string name="settings_question_bug_report">提问 / 缺陷反馈</string>
-    <string name="settings_donate">赞助支持</string>
     <string name="settings_section_app">关于应用</string>
     <string name="settings_source_code">源代码</string>
     <string name="settings_share">分享应用</string>
@@ -52,21 +51,16 @@
     <string name="settings_update_ok">了解</string>
     <string name="settings_version">版本 %1$s</string>
 
-    <!-- Settings: Donate -->
-    <string name="settings_donate_title">赞助与捐赠</string>
-    <string name="settings_donate_buy_me_a_coffee">请我喝杯咖啡</string>
-    <string name="settings_donate_paypal">通过 PayPal 捐赠</string>
-
     <!-- Settings: FAQ -->
     <string name="settings_faq_title">常见问题</string>
     <string name="settings_faq_q_sources">应用中的信息来源于何处？</string>
-    <string name="settings_faq_a_sources">剂量、持续时间、药物相互作用、耐受性、常用别名、精神活性分类、毒性与成瘾潜力数据均来源于 PsychonautWiki。物质概述与额外分类信息来源于 TripSit。效应表现、剂量注意事项、普遍与长期风险以及减害安全指南来源于苏黎世药物信息中心（DIZ）。</string>
+    <string name="settings_faq_a_sources">内置临床药理与制剂数据包（core-pharma-v2）整理自 DrugBank、FDA DailyMed、EMA、加拿大卫生部 DPD、PubChem、CPIC 及国家药典等权威资料；减害剂量区间、主观时程、耐受参考与相互作用资料同时整合了 PsychonautWiki、TripSit、FreeODwiki 与苏黎世药物信息中心（DIZ）。</string>
     <string name="settings_faq_q_interactions">应用在何时会检测药物相互作用？</string>
-    <string name="settings_faq_a_interactions">当您摄入某种物质，且距上一次摄入其他物质不足 2 天时，如果二者存在已知相互作用，应用便会发出警报。相互作用为双向检测，并会自动检查物质是否通过其所属的精神活性分类间接发生相互作用。</string>
+    <string name="settings_faq_a_interactions">应用会根据各药物的实际临床洗脱期自动回溯历史记录与规律服药计划，不再局限于固定的 2 天窗口。检测支持物质与分类的双向相互作用预警、CYP450 代谢酶抑制/诱导联动提示，以及 24 小时同成分累计剂量与最短间隔安全参考校验。</string>
     <string name="settings_faq_q_edit_info">如何修改或新增物质信息？</string>
-    <string name="settings_faq_a_edit_info">您可以在 PsychonautWiki 上直接编辑对应词条；若能提供可靠的参考文献，修改将更容易通过词条审核员的批准。更新后的数据将在本应用的下一次版本更新中同步。如果需要修改的信息来自 PsychonautWiki 以外的其他数据源，请直接联系开发者支持。</string>
-    <string name="settings_faq_q_timeline_independent">为什么时间线将每一次摄入都独立计算？</string>
-    <string name="settings_faq_a_timeline_independent">因为目前的耐受性与交叉耐受性科学数据尚不足以可靠、精确地模拟复杂的重叠药效动力学曲线。</string>
+    <string name="settings_faq_a_edit_info">您可以直接在应用内创建自定义物质（支持填写完整半衰期、达峰、剂型角色与时程参数）、为内置药物配置个体化药代覆盖，或导入已签名的本地药理数据包。如需纠错或补充内置药典数据，欢迎通过 PsychonautWiki Journal Plus 的 GitHub Issues 提交反馈。</string>
+    <string name="settings_faq_q_timeline_independent">主观药效时间线与血药浓度（PK）曲线有什么区别？</string>
+    <string name="settings_faq_a_timeline_independent">主观药效时间线基于参考时程表绘制起效、爬升、峰值与退去阶段，暂不动态模拟急性耐受；血药浓度（PK）曲线则基于房室药代动力学模型，对近期未排空的多次给药、活性代谢物及 CYP450 酶促相互作用进行卷积推算，供非指令性药理参考。</string>
     <string name="settings_faq_q_dots_meaning">摄入剂量旁边的圆点代表什么含义？</string>
     <string name="settings_faq_a_dots_meaning">0 个圆点表示剂量低于阈值；1 个点：轻度；2 个点：常规；3 个点：强效；4 个点：重度。超过 4 个点表示扣除重度剂量基准后，剩余部分再次按轻度、常规和强效继续累加分级。</string>
 
@@ -194,12 +188,12 @@
     <string name="stats_route_count">%1$s %2$d次 </string>
     <string name="stats_no_ingestions_since">自 %1$s 以来无摄入记录</string>
     <string name="stats_choose_longer_range">请选择更长的时间跨度以查看统计数据。</string>
-    <string name="stats_tolerance">耐受性</string>
+    <string name="stats_tolerance">耐受</string>
     <string name="stats_dose_unknown">剂量未知</string>
 
     <!-- Tolerance Analysis -->
-    <string name="tolerance_analysis">耐受度分析</string>
-    <string name="tolerance_chart_title">耐受度时序分析</string>
+    <string name="tolerance_analysis">耐受分析</string>
+    <string name="tolerance_chart_title">耐受时序分析</string>
     <string name="tolerance_simulate_ingestion">模拟摄入推演</string>
     <string name="tolerance_model_limitations">模型局限性说明</string>
     <string name="tolerance_range_1m">近1个月</string>
@@ -212,8 +206,6 @@
     <string name="tolerance_tracked_substances_title">已追踪物质 · 主观体感自适应调节：</string>
     <string name="tolerance_customized_badge">✓ 已自适应</string>
     <string name="tolerance_missing_full_chip">完全耐受缺失</string>
-    <string name="tolerance_missing_full_badge">[完全耐受缺失]</string>
-    <string name="tolerance_missing_data_badge">[耐受数据缺失]</string>
     <string name="tolerance_recovery_expected_half_only">预计耐受归零：%1$s (还剩 %2$d 天 · 仅半耐受衰减)</string>
     <string name="tolerance_adjust_button">调节体感 ➔</string>
     <string name="tolerance_legend_title">图例与体感自适应：</string>
@@ -224,10 +216,9 @@
     <string name="tolerance_legend_custom_dot">黄色小圆点：已融入您个人的主观耐受体感修正</string>
     <string name="tolerance_recovery_expected">预计耐受归零：%1$s (还剩 %2$d 天)</string>
     <string name="tolerance_recovery_completed">耐受已完全归零 (已恢复基线)</string>
-    <string name="tolerance_reset_badge">归零</string>
     <string name="tolerance_harm_reduction_title">💡 科学减害提示</string>
-    <string name="tolerance_harm_reduction_desc">本模型基于 PsychonautWiki 公开药代动力学阶段推算，默认单次即建立瞬时完全耐受。由于个体生理差异与剂量不计，您可点击任意物质卡片自主调整恢复天数或标记已归零。</string>
-    <string name="tolerance_dialog_about_title">关于耐受度模型</string>
+    <string name="tolerance_harm_reduction_desc">本模型基于公开耐受周期参考数据推算，默认单次即建立完全耐受。由于个体生理差异且模型未计入具体剂量，您可点击下方任意物质卡片自主调整恢复天数或标记已归零。</string>
+    <string name="tolerance_dialog_about_title">关于耐受模型</string>
     <string name="tolerance_dialog_section1_title">1. 理论模型局限性</string>
     <string name="tolerance_dialog_section1_desc">该图表反映了从完全耐受建立到减半、最终归零的群体理论时间。但未考虑实际摄入剂量及多物质交叉耐受。\n</string>
     <string name="tolerance_dialog_section2_title">2. 主观体感自由度</string>
@@ -237,15 +228,15 @@
     <string name="tolerance_sim_dialog_hint">输入物质名称，预演若在当前时刻服用，耐受窗口会被顺延到哪一天：</string>
     <string name="tolerance_sim_dialog_input_label">物质英文或中文学名 (如 LSD, Psilocybin)</string>
     <string name="tolerance_sim_dialog_add">添加推演</string>
-    <string name="tolerance_chart_empty">所选周期内暂无包含耐受药理数据的服药记录</string>
+    <string name="tolerance_chart_empty">所选周期内暂无包含耐受数据的服药记录</string>
 
     <!-- Tolerance Bottom Sheet -->
-    <string name="tolerance_sheet_description">主观体感自适应：由于个体生理代谢及用药剂量差异，您可以自由修正您感受到的真实耐受恢复周期，无需受限于标准药代理论均值。</string>
+    <string name="tolerance_sheet_description">主观体感自适应：由于个体生理代谢及用药剂量差异，您可以自由修正您感受到的真实耐受恢复周期，无需受限于标准耐受周期均值。</string>
     <string name="tolerance_sheet_mark_today">⚡ 标记为今天已完全归零 (感知已恢复基线)</string>
     <string name="tolerance_sheet_full_days_label">完全耐受体感天数</string>
-    <string name="tolerance_sheet_full_days_placeholder">例如: 2.0 (留空遵循药代基准)</string>
+    <string name="tolerance_sheet_full_days_placeholder">例如: 2.0 (留空遵循默认基准)</string>
     <string name="tolerance_sheet_zero_days_label">耐受完全归零体感天数</string>
-    <string name="tolerance_sheet_zero_days_placeholder">例如: 5.0 (留空遵循药代基准)</string>
+    <string name="tolerance_sheet_zero_days_placeholder">例如: 5.0 (留空遵循默认基准)</string>
     <string name="tolerance_sheet_reset">恢复理论基准</string>
     <string name="tolerance_sheet_save">保存自适应</string>
 </resources>

@@ -592,11 +592,12 @@ fun EditCustomUnitSections(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val isEstimateLabel = stringResource(R.string.settings_custom_unit_is_estimate)
                     Switch(
                         checked = isEstimate,
                         onCheckedChange = onChangeIsEstimate,
-                        modifier = Modifier.semantics { contentDescription = "Is an estimate" })
-                    Text(stringResource(R.string.settings_custom_unit_is_estimate), style = MaterialTheme.typography.titleMedium)
+                        modifier = Modifier.semantics { contentDescription = isEstimateLabel })
+                    Text(isEstimateLabel, style = MaterialTheme.typography.titleMedium)
                 }
                 AnimatedVisibility(visible = isEstimate) {
                     Column {
@@ -730,11 +731,12 @@ fun EditCustomUnitSections(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val archiveLabel = stringResource(R.string.settings_custom_unit_archive)
                     Switch(
                         checked = isArchived,
                         onCheckedChange = onChangeOfIsArchived,
-                        modifier = Modifier.semantics { contentDescription = "Archive this unit" })
-                    Text(stringResource(R.string.settings_custom_unit_archive), style = MaterialTheme.typography.titleMedium)
+                        modifier = Modifier.semantics { contentDescription = archiveLabel })
+                    Text(archiveLabel, style = MaterialTheme.typography.titleMedium)
                 }
                 Text(stringResource(R.string.settings_custom_unit_archive_desc))
             }

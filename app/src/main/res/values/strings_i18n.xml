@@ -2,9 +2,7 @@
 <resources>
     <!-- Unlocalized UI & enum labels -->
     <string name="journal_more_than_heavy_doses">More than %1$d heavy doses</string>
-    <string name="settings_outbox_type_pharmacy_stock">Pharmacy Stock Sighting</string>
-    <string name="settings_outbox_type_drug_spec">Drug Spec Correction</string>
-    <string name="settings_share_app_text">PsychonautWiki Journal+ (v%1$s):\n%2$s</string>
+    <string name="settings_share_app_text">Journal+ (v%1$s):\n%2$s</string>
     <string name="prescription_unnamed_drug">Unnamed Medication</string>
 
     <!-- Experience & Timeline PK modes -->
@@ -55,7 +53,6 @@
     <string name="tolerance_date_pattern_same_year">MMM d</string>
     <string name="tolerance_date_pattern_multi_year">yy/MM/dd</string>
     <string name="tolerance_date_pattern_sheet_full">MMM d, yyyy</string>
-    <string name="tolerance_adaptive_note">Subjective adaptation</string>
 
     <!-- Custom Substance PK Form -->
     <string name="custom_pk_section_title">Pharmacokinetics &amp; Duration (Optional)</string>

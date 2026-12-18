@@ -36,10 +36,8 @@
     <string name="pk_panorama_legend_primary_metabolite">Dashed = primary active metabolite</string>
     <string name="pk_panorama_legend_pending_dose">Hollow dot = pending schedule</string>
     <string name="pk_panorama_methodology_header">Model methodology &amp; disclaimer</string>
-    <string name="pk_panorama_cursor_label">Cursor</string>
     <string name="pk_panorama_cursor_now">Now</string>
     <string name="pk_panorama_cursor_reset_now">Jump to Now</string>
-    <string name="pk_panorama_zoom_label">Zoom %1$s×</string>
 
     <string name="pk_panorama_section_substances">All Substances (%1$d)</string>
     <string name="pk_panorama_expand_all">Expand All</string>
@@ -57,8 +55,6 @@
     <string name="pk_panorama_unmodeled_desc">These substances have doses in the selected window, but lack half-life or pharmacokinetic parameters required for concentration curve calculation:</string>
     <string name="pk_panorama_unmodeled_item_count">%1$s · %2$d dose(s)</string>
 
-    <string name="pk_panorama_empty_title">No Plottable Concentrations</string>
-    <string name="pk_panorama_empty_desc">No pharmacokinetic-modeled doses fall inside this time window or prior washout range.</string>
     <string name="pk_panorama_note_carryover">Note: Multi-dose Bateman convolution across unwashed prior doses by each substance\'s washout window (shaded right = projected decay). For reference only; individual clearance varies.</string>
     <string name="pk_panorama_note_window_only">Note: Simulated strictly from doses inside the selected window (prior carryover excluded; shaded right = projected decay). For reference only.</string>
 </resources>

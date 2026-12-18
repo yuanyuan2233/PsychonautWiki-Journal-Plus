@@ -30,7 +30,6 @@
     <string name="prescription_items_section">识别药品清单（已选 %1$d 种）</string>
     <string name="prescription_add_manual_item">+ 手动添加一种药品</string>
     <string name="prescription_needs_review_badge">请核对数量/每盒片数</string>
-    <string name="prescription_pack_converted_hint">已自动换算：%1$s × %2$s = %3$s %4$s</string>
     <string name="prescription_total_qty_and_mass">%1$s %2$s · 共 %3$s</string>
     <string name="prescription_total_qty_only">%1$s %2$s</string>
     <string name="prescription_sig_label">用法用量</string>
@@ -38,7 +37,6 @@
     <string name="prescription_create_routine_toggle">同步创建每日服药提醒计划</string>
     <string name="prescription_existing_routine_hint">当前药物已有启用的服药计划</string>
     <string name="prescription_submit_batch">一键入库 %1$d 种药品</string>
-    <string name="prescription_submit_disabled_hint">请至少勾选 1 种填写了药名与有效数量的药品</string>
 
     <string name="prescription_vault_search_hint">搜索处方标题、医院或药名…</string>
     <string name="prescription_vault_filter_all">全部 %1$d</string>
