@@ -74,7 +74,7 @@ object EnzymaticDdiModifier {
     private val SUPPORTED_CYP_REGEX = Regex("""CYP(1A2|2B6|2C9|2C19|2D6|3A4)""", RegexOption.IGNORE_CASE)
     private val CYP_2C9_2C19_SHORTHAND_REGEX = Regex("""CYP2C9/2C?19""", RegexOption.IGNORE_CASE)
     private val DUAL_EFFECT_CONJUNCTION_REGEX = Regex(
-        """(?:并且|以及|同时|而且|而|且|并|与|和|\band\b|\bbut\b|\bwhile\b|\bwhereas\b|&)""",
+        """(?:\s+/\s+|并且|以及|同时|而且|而|且|并|与|和|\band\b|\bbut\b|\bwhile\b|\bwhereas\b|\bwith\b|&)""",
         RegexOption.IGNORE_CASE
     )
 
