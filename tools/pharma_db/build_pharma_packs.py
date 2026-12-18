@@ -412,11 +412,13 @@ def collect_combined_clinical_catalog(
             seed_metabolites=seed_metabolites,
             seed_formulations=seed_formulations,
             seed_variants=list(PRODUCT_VARIANTS),
+            seed_rules=rules,
         )
         moieties = bundle["core_moieties"]
         metabolites = bundle["core_metabolites"]
         formulations = bundle["core_formulations"]
         variants = bundle["core_variants"]
+        rules = bundle.get("core_rules", rules)
         extra_aliases.extend(bundle["core_aliases"])
         for v in variants:
             for code_type, code_val, _qty in v.get("codes") or []:
@@ -881,7 +883,7 @@ def build_shanghai_region_db(
             for m in moieties
         }
         controlled_classes = {"OPIOID", "BENZODIAZEPINE", "Z_DRUG", "CNS_STIMULANT"}
-        disallowed_routes = {"INTRAMUSCULAR", "INTRAVENOUS", "SUBCUTANEOUS"}
+        disallowed_routes = {"INTRAMUSCULAR", "INTRAVENOUS", "SUBCUTANEOUS", "PARENTERAL"}
         valid_formulation_ids = {f["formulation_id"] for f in formulations}
         retail_formulation_ids = sorted(
             f["formulation_id"]
@@ -1097,6 +1099,8 @@ def main() -> None:
     parser.add_argument("--include-demo-region", action="store_true", help="是否同时构建并签入上海测试样例药房包（默认仅构建核心药理库）")
     parser.add_argument("--staging-dir", default=str(STAGING_DIR_DEFAULT), help="Staging 数据目录（存在时自动融合）")
     parser.add_argument("--no-staging", action="store_true", help="禁用 Staging 融合，仅构建内置种子目录")
+    parser.add_argument("--strict-release-gate", action="store_true", help="强制使用全量发版 golden_check 门禁（即使仅有 auto_* 自动化分片）")
+    parser.add_argument("--allow-partial-staging", action="store_true", help="允许不满足 golden_check 最低行数门禁的局部 Staging 调试构建")
     parser.add_argument("--build-tcm-extension-out", default=None, help="可选：构建并签名中成药扩展包（pharma-ext-tcm-common）及 SAF 导入 zip 的输出目录")
     parser.add_argument("--print-keys", action="store_true")
     args = parser.parse_args()
@@ -1178,23 +1182,33 @@ def main() -> None:
         core_artifact_name = "core-pharma-v2.db.gz"
     (out_dir / core_artifact_name).write_bytes(core_artifact_bytes)
 
-    min_rows = (
-        {
+    staging_meta = (staging_bundle or {}).get("staging_meta") or {}
+    use_full_release_gate = bool(args.strict_release_gate) or bool(staging_meta.get("has_curated_staging"))
+    if staging_bundle is not None and use_full_release_gate:
+        min_rows = {
             "active_moiety": 350,
             "active_metabolite": 50,
             "clinical_formulation": 300,
             "drug_interaction_rule": 20,
             "legacy_name_alias": 3000,
         }
-        if staging_bundle is not None
-        else {
+    elif staging_bundle is not None:
+        # 纯自动化流水线（仅含 auto_* 分片、尚未叠加人工全量精修基线）门禁：确保高于内置 Seed+Extended 且零退化
+        min_rows = {
+            "active_moiety": 78,
+            "active_metabolite": 18,
+            "clinical_formulation": 105,
+            "drug_interaction_rule": 20,
+            "legacy_name_alias": 952,
+        }
+    else:
+        min_rows = {
             "active_moiety": 70,
             "active_metabolite": 15,
             "clinical_formulation": 85,
             "drug_interaction_rule": 18,
             "legacy_name_alias": 300,
         }
-    )
 
     packs: list[dict[str, Any]] = [
         {
@@ -1231,6 +1245,24 @@ def main() -> None:
             },
         }
     ]
+
+    # 构建期自校验：确保生成的 core-pharma-v2.db 满足 manifest.json 声明的 golden_check 门禁
+    core_gc = packs[0]["golden_check"]
+    gc_failures: list[str] = []
+    for tbl, min_cnt in core_gc["min_table_rows"].items():
+        actual_cnt = core_counts.get(tbl, 0)
+        if actual_cnt < min_cnt:
+            gc_failures.append(f"{tbl}={actual_cnt} < {min_cnt}")
+    built_fids = {f["formulation_id"] for f in formulations}
+    missing_probes = [pid for pid in core_gc["required_probe_ids"] if pid not in built_fids]
+    if missing_probes:
+        gc_failures.append(f"missing_probes={missing_probes}")
+    if gc_failures:
+        msg = f"core-pharma golden_check 未通过: {'; '.join(gc_failures)}"
+        if args.allow_partial_staging:
+            print(f"[WARN] {msg}（已指定 --allow-partial-staging，继续输出调试包）")
+        else:
+            raise RuntimeError(f"{msg}（如为局部样本调试请显式传入 --allow-partial-staging）")
 
     sh_gz: bytes | None = None
     if args.include_demo_region and sh_raw is not None:

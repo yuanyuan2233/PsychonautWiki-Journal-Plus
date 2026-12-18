@@ -76,11 +76,22 @@ def _convert_moiety(m: dict[str, Any]) -> dict[str, Any]:
         "pregnancy_lactation_warning_zh": m.get("pregnancy_lactation_warning_zh"),
         "hepatic_renal_warning_zh": m.get("hepatic_renal_warning_zh"),
         "contraindication_summary_zh": m.get("contraindication_summary_zh"),
+        "pregnancy_lactation_warning_en": m.get("pregnancy_lactation_warning_en"),
+        "hepatic_renal_warning_en": m.get("hepatic_renal_warning_en"),
+        "contraindication_summary_en": m.get("contraindication_summary_en"),
     }
 
 
 def _merge_moiety(base: dict[str, Any], incoming: dict[str, Any], protect_seed_classes: bool = False) -> dict[str, Any]:
     merged = dict(base)
+    protected_warning_fields = (
+        "pregnancy_lactation_warning_zh",
+        "hepatic_renal_warning_zh",
+        "contraindication_summary_zh",
+        "pregnancy_lactation_warning_en",
+        "hepatic_renal_warning_en",
+        "contraindication_summary_en",
+    )
     for k in (
         "canonical_name_zh",
         "canonical_name_en",
@@ -88,16 +99,14 @@ def _merge_moiety(base: dict[str, Any], incoming: dict[str, Any], protect_seed_c
         "atc_code",
         "reference_half_life_hours",
         "default_washout_hours",
-        "pregnancy_lactation_warning_zh",
-        "hepatic_renal_warning_zh",
-        "contraindication_summary_zh",
+        *protected_warning_fields,
     ):
         val = incoming.get(k)
         if val is not None and (not isinstance(val, str) or val.strip()):
             if k == "default_washout_hours" and protect_seed_classes and merged.get(k) is not None:
                 # 保留基线精修过的 Depot 长洗脱期，或取较大者避免缩水
                 merged[k] = max(float(merged[k]), float(val))
-            elif protect_seed_classes and k in ("pregnancy_lactation_warning_zh", "hepatic_renal_warning_zh", "contraindication_summary_zh") and merged.get(k):
+            elif protect_seed_classes and k in protected_warning_fields and merged.get(k):
                 continue
             else:
                 merged[k] = val
@@ -182,8 +191,33 @@ def _convert_formulation(f: dict[str, Any]) -> dict[str, Any]:
         "max_daily_dose_mg": f.get("max_daily_dose_mg"),
         "min_interval_hours": f.get("min_interval_hours"),
         "risk_banner_zh": f.get("risk_banner_zh"),
+        "risk_banner_en": f.get("risk_banner_en"),
         "components": comps,
     }
+
+
+MIN_VALID_HALF_LIFE_HOURS = 0.05
+MAX_VALID_HALF_LIFE_HOURS = 2000.0
+MIN_VALID_VD_CENTRAL_L = 2.0
+
+
+def _is_poppk_physically_invalid(rec: dict[str, Any]) -> bool:
+    """拦截明显违背人体药代物理边界的自动 PopPK 记录（如 half_life=0.0 或 Vd=0.51 L）。"""
+    hl = rec.get("half_life_hours")
+    if hl is not None:
+        hl_f = float(hl)
+        if hl_f < MIN_VALID_HALF_LIFE_HOURS or hl_f > MAX_VALID_HALF_LIFE_HOURS:
+            return True
+    vd = rec.get("vd_central_l")
+    if vd is not None and float(vd) < MIN_VALID_VD_CENTRAL_L:
+        return True
+    cl = rec.get("clearance_l_per_h")
+    if cl is not None and (float(cl) <= 0.0 or float(cl) > 600.0):
+        return True
+    ke = rec.get("ke_hours_inv")
+    if ke is not None and (float(ke) <= 0.0 or float(ke) > 20.0):
+        return True
+    return False
 
 
 def _is_one_cmt_ke_inconsistent(
@@ -195,11 +229,15 @@ def _is_one_cmt_ke_inconsistent(
     pk_role: Any,
     release_mechanism: Any,
 ) -> bool:
+    if half_life_hours is not None and float(half_life_hours) < MIN_VALID_HALF_LIFE_HOURS:
+        return True
+    if vd_central_l is not None and float(vd_central_l) < MIN_VALID_VD_CENTRAL_L:
+        return True
     if int(compartment_count or 1) != 1:
         return False
     if pk_role == "DEPOT_FLIP_FLOP" or release_mechanism == "DEPOT":
         return False
-    if not half_life_hours or float(half_life_hours) <= 0:
+    if not half_life_hours:
         return False
     hl = float(half_life_hours)
     if ke_hours_inv and float(ke_hours_inv) > 0:
@@ -211,6 +249,55 @@ def _is_one_cmt_ke_inconsistent(
         if abs(hl_from_cl_vd - hl) / hl > ONE_CMT_KE_HL_MAX_REL_DIFF:
             return True
     return False
+
+
+_SEED_PROTECTED_FORMULATION_FIELDS = frozenset(
+    {
+        "generic_name_zh",
+        "generic_name_en",
+        "dosage_form",
+        "release_mechanism",
+        "route",
+        "is_compound",
+        "compartment_count",
+        "half_life_hours",
+        "tmax_hours",
+        "ka_hours_inv",
+        "ke_hours_inv",
+        "kcp_hours_inv",
+        "kpc_hours_inv",
+        "k13_hours_inv",
+        "k31_hours_inv",
+        "clearance_l_per_h",
+        "vd_central_l",
+        "lag_time_hours",
+        "release_duration_hours",
+        "bioavailability_fraction",
+        "food_effect",
+        "pk_role",
+        "max_single_dose_mg",
+        "max_daily_dose_mg",
+        "min_interval_hours",
+        "risk_banner_zh",
+        "risk_banner_en",
+    }
+)
+
+
+def _has_meaningful_formulation_val(key: str, val: Any) -> bool:
+    if val is None:
+        return False
+    if isinstance(val, str):
+        if not val.strip():
+            return False
+        if key == "food_effect" and val == "UNKNOWN":
+            return False
+        if key == "pk_role" and val == "STANDARD":
+            return False
+        return True
+    if key in ("lag_time_hours", "release_duration_hours"):
+        return float(val) > 0.0
+    return True
 
 
 def _merge_formulation(base: dict[str, Any], incoming: dict[str, Any], source_task: str, protect_seed_pk: bool = False) -> dict[str, Any]:
@@ -237,15 +324,71 @@ def _merge_formulation(base: dict[str, Any], incoming: dict[str, Any], source_ta
                 merged[k] = v
             elif k not in merged:
                 merged[k] = v
-        elif k in ("generic_name_zh", "max_single_dose_mg", "max_daily_dose_mg", "min_interval_hours", "risk_banner_zh"):
-            # Task 04 NMPA 临床边界优先于 Task 03，但保留种子/Task04已有非空值
-            if source_task == "task03_pubmed_poppk" and merged.get(k) is not None:
+            continue
+
+        cur = merged.get(k)
+        # 绝不用低信息量占位值退化已有精修字段
+        if k == "food_effect" and v == "UNKNOWN" and _has_meaningful_formulation_val(k, cur):
+            continue
+        if k == "pk_role" and v == "STANDARD" and _has_meaningful_formulation_val(k, cur):
+            continue
+        if k in ("lag_time_hours", "release_duration_hours") and (v is None or float(v) == 0.0) and _has_meaningful_formulation_val(k, cur):
+            continue
+        if k == "compartment_count" and v is not None and cur is not None and int(v) < int(cur):
+            continue
+        if isinstance(v, str) and not v.strip() and cur is not None:
+            continue
+
+        # 保护种子库精修字段：种子已有有效值时仅补缺，不覆盖
+        if protect_seed_pk and k in _SEED_PROTECTED_FORMULATION_FIELDS:
+            if k == "compartment_count":
+                if cur is not None and int(cur) > 1:
+                    continue
+                if cur is not None and source_task != "task03_pubmed_poppk":
+                    continue
+            elif _has_meaningful_formulation_val(k, cur):
                 continue
-            if v is not None:
+
+        if k in ("generic_name_zh", "generic_name_en", "max_single_dose_mg", "max_daily_dose_mg", "min_interval_hours", "risk_banner_zh", "risk_banner_en"):
+            # Task 04 NMPA 临床边界优先于 Task 03，且保留已有非空值
+            if source_task == "task03_pubmed_poppk" and _has_meaningful_formulation_val(k, cur):
+                continue
+            if v is not None and (not isinstance(v, str) or v.strip()):
                 merged[k] = v
         elif v is not None or k not in merged:
             merged[k] = v
     return merged
+
+
+def _convert_rule(r: dict[str, Any]) -> dict[str, Any]:
+    subj_type = r["subject_type"]
+    obj_type = r["object_type"]
+    subj_id = map_moiety_id(r["subject_id"]) if subj_type == "MOIETY" else r["subject_id"]
+    obj_id = map_moiety_id(r["object_id"]) if obj_type == "MOIETY" else r["object_id"]
+    return {
+        "rule_id": r["rule_id"],
+        "subject_type": subj_type,
+        "subject_id": subj_id,
+        "object_type": obj_type,
+        "object_id": obj_id,
+        "mechanism_type": r["mechanism_type"],
+        "enzyme_code": r.get("enzyme_code"),
+        "half_life_multiplier": r.get("half_life_multiplier"),
+        "active_metabolite_multiplier": r.get("active_metabolite_multiplier"),
+        "is_prodrug_blocked": int(r.get("is_prodrug_blocked") or 0),
+        "severity_level": r["severity_level"],
+        "summary_zh": r["summary_zh"],
+        "detail_zh": r.get("detail_zh"),
+        "summary_en": r.get("summary_en"),
+        "detail_en": r.get("detail_en"),
+        "source_ref": r.get("source_ref"),
+        "subject_route": r.get("subject_route"),
+    }
+
+
+def _staging_file_sort_key(path: Path) -> tuple[int, str]:
+    """确保自动流水线产物（auto_*.json）先加载，手工精修基线（如 202612_*.json）后加载并覆盖。"""
+    return (0 if path.name.startswith("auto_") else 1, path.name)
 
 
 def load_staging_bundle(
@@ -254,12 +397,15 @@ def load_staging_bundle(
     seed_metabolites: list[dict[str, Any]],
     seed_formulations: list[dict[str, Any]],
     seed_variants: list[dict[str, Any]],
+    seed_rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
-    加载 work/staging/task01..task06，并与 seed/extended 目录数据做分层融合，
+    加载 work/staging/task01..task07，并与 seed/extended 目录数据做分层融合，
     返回供 core-pharma 与 pharma-ext-tcm-common 构建使用的结构化字典。
     """
     task_files: dict[str, list[Path]] = {}
+    auto_file_count = 0
+    curated_file_count = 0
     for tname in (
         "task01_intl_baseline",
         "task02_fda_ema_pk",
@@ -267,9 +413,16 @@ def load_staging_bundle(
         "task04_nmpa_formulations",
         "task05_nmpa_l3_variants",
         "task06_l3_package_codes",
+        "task07_ddi_rules",
     ):
         tdir = staging_dir / tname
-        task_files[tname] = sorted(tdir.glob("*.json")) if tdir.is_dir() else []
+        files = sorted(tdir.glob("*.json"), key=_staging_file_sort_key) if tdir.is_dir() else []
+        task_files[tname] = files
+        for jf in files:
+            if jf.name.startswith("auto_"):
+                auto_file_count += 1
+            else:
+                curated_file_count += 1
 
     # 1. 收集并融合 L1 (seed -> task01 -> task02 -> task04)
     seed_m_ids = {m["moiety_id"] for m in seed_moieties}
@@ -287,7 +440,7 @@ def load_staging_bundle(
                     continue
                 conv = _convert_moiety(m)
                 mid = conv["moiety_id"]
-                if jf.name == "202612_task04_tcm_ext_001.json":
+                if "tcm_ext" in jf.name:
                     tcm_only_l1_ids.add(mid)
                 staging_l1_raw_by_task.append((tname, jf.name, conv))
                 if mid in l1_all:
@@ -312,6 +465,9 @@ def load_staging_bundle(
                 if raw_fid.startswith("frm:sub_"):
                     continue
                 conv = _convert_formulation(f)
+                if tname == "task03_pubmed_poppk" and _is_poppk_physically_invalid(conv):
+                    # 拒绝明显违背物理边界的自动 PopPK 记录（无论新建还是合并）
+                    continue
                 fid = conv["formulation_id"]
                 l2_sources_map[fid].append(tname)
                 if fid in l2_all:
@@ -319,7 +475,7 @@ def load_staging_bundle(
                         l2_all[fid],
                         conv,
                         source_task=tname,
-                        protect_seed_pk=(fid in seed_f_ids and tname in ("task02_fda_ema_pk", "task04_nmpa_formulations")),
+                        protect_seed_pk=(fid in seed_f_ids),
                     )
                 else:
                     l2_all[fid] = conv
@@ -349,7 +505,7 @@ def load_staging_bundle(
     raw_non_sub_ids: set[str] = set(seed_m_ids)
     for tname in ("task01_intl_baseline", "task02_fda_ema_pk", "task04_nmpa_formulations"):
         for jf in task_files[tname]:
-            if jf.name == "202612_task04_tcm_ext_001.json":
+            if "tcm_ext" in jf.name:
                 continue
             d = json.loads(jf.read_text(encoding="utf-8"))
             for m in d.get("active_moieties", []):
@@ -364,15 +520,9 @@ def load_staging_bundle(
         is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in raw_non_sub_ids) and (mid not in used_in_western_l2)
         if is_tcm_exclusive:
             continue
-        keep = (
-            (mid in raw_non_sub_ids)
-            or bool(m.get("atc_code"))
-            or (mid in used_in_western_l2)
-            or (mid in used_in_mets)
-        )
-        if keep:
-            core_l1.append(m)
-            core_l1_ids.add(mid)
+        # 保留全部非 TCM 独占成分（包括娱乐/研究化学品与临床活性成分），不丢弃娱乐用药
+        core_l1.append(m)
+        core_l1_ids.add(mid)
 
     core_mets = [m for m in sorted(met_all.values(), key=lambda x: x["metabolite_id"]) if m["parent_moiety_id"] in core_l1_ids]
 
@@ -461,14 +611,39 @@ def load_staging_bundle(
                     if raw_tid in tcm_v_ids:
                         tcm_aliases.append((txt, "VARIANT", raw_tid, loc))
 
+    # 7. 收集并融合 L4 相互作用规则（seed -> task07_ddi_rules），按 core_l1_ids 过滤有效规则
+    rules_by_id: dict[str, dict[str, Any]] = {
+        r["rule_id"]: dict(r) for r in (seed_rules or [])
+    }
+    for jf in task_files["task07_ddi_rules"]:
+        d = json.loads(jf.read_text(encoding="utf-8"))
+        for r in d.get("drug_interaction_rules", []):
+            if r.get("deprecated_at"):
+                continue
+            conv_rule = _convert_rule(r)
+            rules_by_id[conv_rule["rule_id"]] = conv_rule
+
+    core_rules = [
+        rules_by_id[k]
+        for k in sorted(rules_by_id)
+        if (rules_by_id[k]["subject_type"] != "MOIETY" or rules_by_id[k]["subject_id"] in core_l1_ids)
+        and (rules_by_id[k]["object_type"] != "MOIETY" or rules_by_id[k]["object_id"] in core_l1_ids)
+    ]
+
     return {
         "core_moieties": core_l1,
         "core_metabolites": core_mets,
         "core_formulations": western_l2,
         "core_variants": core_variants,
+        "core_rules": core_rules,
         "core_aliases": core_aliases,
         "tcm_moieties": tcm_l1,
         "tcm_formulations": tcm_l2,
         "tcm_variants": tcm_variants,
         "tcm_aliases": tcm_aliases,
+        "staging_meta": {
+            "has_curated_staging": curated_file_count > 0,
+            "auto_file_count": auto_file_count,
+            "curated_file_count": curated_file_count,
+        },
     }
