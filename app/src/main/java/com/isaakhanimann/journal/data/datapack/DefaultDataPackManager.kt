@@ -524,38 +524,6 @@ class DefaultDataPackManager @Inject constructor(
             .map { it.dbFile }
     }
 
-    /**
-     * 供 [com.isaakhanimann.journal.data.catalog.sqlite.SqliteRegionPharmacyReader] 按城市代码解析只读药房库。
-     */
-    fun getRegionPharmacyPackFileSync(cityCode: String): File? {
-        ensureBootstrappedSync()
-        val normalized = cityCode.trim().lowercase(Locale.ROOT)
-        val records = synchronized(activePacksLock) { activePackFiles.values.toList() }
-        return records
-            .filter {
-                it.packType == DataPackType.REGION_PHARMACY &&
-                    it.cityCode?.lowercase(Locale.ROOT) == normalized &&
-                    it.dbFile.isFile &&
-                    it.dbFile.length() > 0L
-            }
-            .maxByOrNull { it.version }
-            ?.dbFile
-    }
-
-    /**
-     * 返回当前所有已激活城市药房包的城市代码列表。
-     */
-    fun listAvailableCityCodesSync(): List<String> {
-        ensureBootstrappedSync()
-        return synchronized(activePacksLock) {
-            activePackFiles.values
-                .filter { it.packType == DataPackType.REGION_PHARMACY && !it.cityCode.isNullOrBlank() && it.dbFile.isFile }
-                .mapNotNull { it.cityCode }
-                .distinct()
-                .sorted()
-        }
-    }
-
     fun ensureBootstrappedSync() {
         if (builtInBootstrapped) return
         synchronized(bootstrapLock) {

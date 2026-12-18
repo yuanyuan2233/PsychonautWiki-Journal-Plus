@@ -33,7 +33,6 @@ import com.isaakhanimann.journal.ui.tabs.settings.combinations.CombinationSettin
 import com.isaakhanimann.journal.ui.tabs.settings.customunits.CustomUnitsScreen
 import com.isaakhanimann.journal.ui.tabs.settings.customunits.archive.CustomUnitArchiveScreen
 import com.isaakhanimann.journal.ui.tabs.settings.customunits.edit.EditCustomUnitScreen
-import com.isaakhanimann.journal.ui.tabs.settings.datapack.AnonymousOutboxEntry
 import com.isaakhanimann.journal.ui.tabs.settings.datapack.DataPackManageEntry
 import kotlinx.serialization.Serializable
 
@@ -66,9 +65,6 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
                 },
                 navigateToDataPackManage = {
                     navController.navigate(DataPackManageRoute)
-                },
-                navigateToAnonymousOutbox = {
-                    navController.navigate(AnonymousOutboxRoute)
                 },
             )
         }
@@ -135,11 +131,6 @@ fun NavGraphBuilder.settingsGraph(navController: NavHostController) {
                 onNavigateBack = navController::popBackStack
             )
         }
-        composableWithTransitions<AnonymousOutboxRoute> {
-            AnonymousOutboxEntry(
-                onNavigateBack = navController::popBackStack
-            )
-        }
     }
 }
 
@@ -180,6 +171,3 @@ data class EditRoutineScheduleRoute(
 
 @Serializable
 data object DataPackManageRoute
-
-@Serializable
-data object AnonymousOutboxRoute

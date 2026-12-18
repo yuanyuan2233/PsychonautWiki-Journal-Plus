@@ -33,7 +33,6 @@ import com.isaakhanimann.journal.data.room.DatabaseOpenStateHolder
 import com.isaakhanimann.journal.data.room.SafeMigrationOpenHelperFactory
 import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
-import com.isaakhanimann.journal.data.room.v2.AnonymousContributionOutboxDao
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
@@ -79,11 +78,6 @@ object AppModule {
     @Provides
     fun provideSavedPharmacyDao(appDatabase: AppDatabase): SavedPharmacyDao =
         appDatabase.savedPharmacyDao()
-
-    @Singleton
-    @Provides
-    fun provideAnonymousContributionOutboxDao(appDatabase: AppDatabase): AnonymousContributionOutboxDao =
-        appDatabase.anonymousContributionOutboxDao()
 
     @Singleton
     @Provides

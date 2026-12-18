@@ -136,7 +136,6 @@ fun SettingsScreen(
     navigateToRoutineSchedules: () -> Unit = {},
     navigateToSaferUse: () -> Unit = {},
     navigateToDataPackManage: () -> Unit = {},
-    navigateToAnonymousOutbox: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LaunchedEffect(viewModel, context) {
@@ -157,7 +156,6 @@ fun SettingsScreen(
         navigateToRoutineSchedules = navigateToRoutineSchedules,
         navigateToSaferUse = navigateToSaferUse,
         navigateToDataPackManage = navigateToDataPackManage,
-        navigateToAnonymousOutbox = navigateToAnonymousOutbox,
         deleteEverything = viewModel::deleteEverything,
         importFile = viewModel::importFile,
         exportFile = { uri, passphrase, includePrescriptions ->
@@ -204,7 +202,6 @@ fun SettingsScreen(
     navigateToRoutineSchedules: () -> Unit = {},
     navigateToSaferUse: () -> Unit = {},
     navigateToDataPackManage: () -> Unit = {},
-    navigateToAnonymousOutbox: () -> Unit = {},
     updateCheckState: UpdateCheckUiState = UpdateCheckUiState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
@@ -388,8 +385,7 @@ fun SettingsScreen(
             }
             SaferSettingsCardSlot(onNavigateToSaferUse = navigateToSaferUse)
             DataPackSettingsSectionSlot(
-                onNavigateToDataPackManage = navigateToDataPackManage,
-                onNavigateToAnonymousOutbox = navigateToAnonymousOutbox
+                onNavigateToDataPackManage = navigateToDataPackManage
             )
             CardWithTitle(title = stringResource(R.string.settings_section_app_data), innerPaddingHorizontal = 0.dp) {
                 var isShowingExportDialog by remember { mutableStateOf(false) }
