@@ -258,4 +258,40 @@ class SubstanceRepositoryConcurrencyTest {
             repo.closeForTest()
         }
     }
+
+    @Test
+    fun getAllSubstances_returnsBaseJsonImmediatelyWithoutBlockingOnSlowSqliteCatalog() = runBlocking {
+        val sqliteBlockLatch = CountDownLatch(1)
+        val packManager = FakeDataPackManager(emptyList())
+        val reader = FakeCatalogReader {
+            sqliteBlockLatch.await(10, TimeUnit.SECONDS)
+            snapshotWithMoiety("moi:amlodipine", "Amlodipine", "氨氯地平")
+        }
+        val repo = SubstanceRepository.createForTest(
+            assetTextProvider = { "{}" },
+            substanceParser = stubParser(),
+            clinicalCatalogReader = reader,
+            dataPackManager = packManager,
+            ioDispatcher = Dispatchers.IO
+        )
+        try {
+            // SQLite 快照仍在阻塞时，getAllSubstances() 必须立即返回基础 JSON（Caffeine），不得串行卡死在 SQLite
+            val baseSubstances = withTimeout(1500L) {
+                repo.getAllSubstances()
+            }
+            assertEquals(listOf("Caffeine"), baseSubstances.map { it.name })
+            assertNull(repo.getSubstance("Amlodipine"))
+
+            // 放行 SQLite 后，awaitLoaded() 与修订号推进并展示合并后的临床药物
+            sqliteBlockLatch.countDown()
+            withTimeout(5000L) {
+                repo.awaitLoaded()
+            }
+            assertNotNull(repo.getSubstance("Amlodipine"))
+            assertEquals(1L, repo.catalogRevisionFlow.value)
+        } finally {
+            sqliteBlockLatch.countDown()
+            repo.closeForTest()
+        }
+    }
 }

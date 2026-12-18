@@ -5,10 +5,12 @@ import com.isaakhanimann.journal.data.catalog.ActiveMetaboliteDto
 import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
 import com.isaakhanimann.journal.data.catalog.ClinicalCatalogSnapshot
 import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
+import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
 import com.isaakhanimann.journal.data.catalog.DrugInteractionRuleDto
 import com.isaakhanimann.journal.data.catalog.FormulationComponentDto
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.catalog.InteractionTargetType
+import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import com.isaakhanimann.journal.data.substances.classes.ActiveMetabolite

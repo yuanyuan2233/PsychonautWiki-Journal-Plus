@@ -313,4 +313,124 @@ class ClinicalCatalogSubstanceAdapterTest {
         assertNotNull(merged.substancesMap["Aspirin"])
         assertNotNull(merged.substancesMap["Warfarin"])
     }
+
+    @Test
+    fun merge_prefersIrFormulationOverAlphabeticalErAndSkipsTopicalOphthalmicAndInfoRules() {
+        val snapshot = ClinicalCatalogSnapshot(
+            moieties = listOf(
+                ActiveMoietyDto(
+                    moietyId = "moi:metoprolol",
+                    canonicalNameZh = "美托洛尔",
+                    canonicalNameEn = "Metoprolol",
+                    innName = "Metoprolol",
+                    atcCode = "C07AB02",
+                    pharmaClassCodesJson = """["BETA_BLOCKER"]""",
+                    referenceHalfLifeHours = 3.5
+                ),
+                ActiveMoietyDto(
+                    moietyId = "moi:timolol_eye",
+                    canonicalNameZh = "噻吗洛尔滴眼液",
+                    canonicalNameEn = "Timolol Ophthalmic",
+                    innName = "Timolol",
+                    atcCode = "S01ED01",
+                    pharmaClassCodesJson = """["BETA_BLOCKER"]""",
+                    referenceHalfLifeHours = 4.0
+                )
+            ),
+            formulations = listOf(
+                // 字母序靠前的 ER 胶囊不应压过 IR 片剂
+                ClinicalFormulationDto(
+                    formulationId = "frm:metoprolol:capsule:er:47_5mg",
+                    genericNameZh = "美托洛尔缓释胶囊",
+                    genericNameEn = "Metoprolol ER Capsule",
+                    dosageForm = "缓释胶囊",
+                    releaseMechanism = ReleaseMechanism.ER,
+                    route = "ORAL",
+                    isCompound = false,
+                    halfLifeHours = 12.0,
+                    tmaxHours = 7.0,
+                    pkRole = ClinicalPkRole.EXTENDED_RELEASE
+                ),
+                ClinicalFormulationDto(
+                    formulationId = "frm:metoprolol:tablet:ir:25mg",
+                    genericNameZh = "美托洛尔片",
+                    genericNameEn = "Metoprolol IR Tablet",
+                    dosageForm = "片剂",
+                    releaseMechanism = ReleaseMechanism.IR,
+                    route = "ORAL",
+                    isCompound = false,
+                    halfLifeHours = 3.5,
+                    tmaxHours = 1.5,
+                    pkRole = ClinicalPkRole.STANDARD
+                ),
+                ClinicalFormulationDto(
+                    formulationId = "frm:timolol_eye:drops:ir:0_5pct",
+                    genericNameZh = "噻吗洛尔滴眼液",
+                    genericNameEn = "Timolol Eye Drops",
+                    dosageForm = "滴眼液",
+                    releaseMechanism = ReleaseMechanism.IR,
+                    route = "OPHTHALMIC",
+                    isCompound = false,
+                    halfLifeHours = 4.0
+                )
+            ),
+            components = listOf(
+                FormulationComponentDto("frm:metoprolol:capsule:er:47_5mg", "moi:metoprolol", 47.5, "mg", 47.5, 0),
+                FormulationComponentDto("frm:metoprolol:tablet:ir:25mg", "moi:metoprolol", 25.0, "mg", 25.0, 0),
+                FormulationComponentDto("frm:timolol_eye:drops:ir:0_5pct", "moi:timolol_eye", 5.0, "mg", 5.0, 0)
+            ),
+            interactionRules = listOf(
+                DrugInteractionRuleDto(
+                    ruleId = "ddi:metoprolol_iv_only",
+                    subjectType = InteractionTargetType.MOIETY,
+                    subjectId = "moi:metoprolol",
+                    objectType = InteractionTargetType.MOIETY,
+                    objectId = "moi:timolol_eye",
+                    mechanismType = InteractionMechanismType.OTHER,
+                    severityLevel = InteractionSeverityLevel.DANGEROUS,
+                    summaryZh = "仅静脉途径",
+                    summaryEn = "IV route only",
+                    subjectRoute = "INTRAVENOUS"
+                ),
+                DrugInteractionRuleDto(
+                    ruleId = "ddi:metoprolol_info_only",
+                    subjectType = InteractionTargetType.MOIETY,
+                    subjectId = "moi:metoprolol",
+                    objectType = InteractionTargetType.PHARMA_CLASS,
+                    objectId = "NSAID",
+                    mechanismType = InteractionMechanismType.OTHER,
+                    severityLevel = InteractionSeverityLevel.INFO,
+                    summaryZh = "一般提示",
+                    summaryEn = "Informational note"
+                ),
+                DrugInteractionRuleDto(
+                    ruleId = "ddi:metoprolol_caution",
+                    subjectType = InteractionTargetType.MOIETY,
+                    subjectId = "moi:metoprolol",
+                    objectType = InteractionTargetType.MOIETY,
+                    objectId = "moi:timolol_eye",
+                    mechanismType = InteractionMechanismType.OTHER,
+                    severityLevel = InteractionSeverityLevel.CAUTION,
+                    summaryZh = "心动过缓风险",
+                    summaryEn = "Bradycardia risk",
+                    subjectRoute = "ORAL"
+                )
+            )
+        )
+
+        val mergedEn = ClinicalCatalogSubstanceAdapter.merge(sampleBaseFile(), snapshot, isZh = false)
+        val metoprolol = mergedEn.substancesMap["Metoprolol"]!!
+        assertEquals(3.5, metoprolol.pharmacokinetics!!.halfLifeHours!!, 1e-6)
+        assertEquals(1.5, metoprolol.pharmacokinetics!!.tMaxHours!!, 1e-6)
+        assertEquals(ClinicalPkRole.STANDARD.name, metoprolol.pharmacokinetics!!.pkRole)
+
+        // IV-only 规则被 subjectRoute 过滤，INFO 规则不进 uncertain，CAUTION 仅输出纯名称不拼 "(summary)"
+        val inter = metoprolol.interactions!!
+        assertTrue(inter.dangerous.isEmpty())
+        assertEquals(listOf("Timolol Ophthalmic"), inter.uncertain)
+
+        // OPHTHALMIC 不得被失真映射为 TRANSDERMAL 或 ORAL
+        val timolol = mergedEn.substancesMap["Timolol Ophthalmic"]!!
+        assertTrue(timolol.roas.isEmpty())
+    }
 }
