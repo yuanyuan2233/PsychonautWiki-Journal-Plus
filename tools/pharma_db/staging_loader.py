@@ -483,18 +483,50 @@ def load_staging_bundle(
     western_l2 = [f for fid, f in sorted(l2_all.items()) if not fid.startswith("frm:tcm_")]
     tcm_l2 = [f for fid, f in sorted(l2_all.items()) if fid.startswith("frm:tcm_")]
 
-    # 3. 收集 L1 活性代谢物 (seed -> task02 -> task03)，按规范 metabolite_id 映射合并防重
+    # 3. 收集 L1 活性代谢物 (seed -> task02 -> task03)，按规范 metabolite_id 与同母药规范英文名合并防重
+    def _met_name_key(rec: dict[str, Any]) -> tuple[str, str] | None:
+        raw_en = (rec.get("name_en") or "").strip()
+        if not raw_en:
+            return None
+        base_en = re.sub(r"[^a-z0-9]+", "", raw_en.split("(")[0].strip().lower())
+        if not base_en:
+            return None
+        return (rec["parent_moiety_id"], base_en)
+
     met_all: dict[str, dict[str, Any]] = {}
+    met_name_to_id: dict[tuple[str, str], str] = {}
+    seed_met_ids: set[str] = set()
     for m in seed_metabolites:
         norm_m = dict(m)
         norm_m["metabolite_id"] = map_metabolite_id(norm_m["metabolite_id"])
-        met_all[norm_m["metabolite_id"]] = norm_m
+        mid = norm_m["metabolite_id"]
+        met_all[mid] = norm_m
+        seed_met_ids.add(mid)
+        nkey = _met_name_key(norm_m)
+        if nkey is not None:
+            met_name_to_id[nkey] = mid
+
     for tname in ("task02_fda_ema_pk", "task03_pubmed_poppk"):
         for jf in task_files[tname]:
+            is_auto = jf.name.startswith("auto_")
             d = json.loads(jf.read_text(encoding="utf-8"))
             for met in d.get("active_metabolites", []):
                 conv = _convert_metabolite(met)
-                met_all[conv["metabolite_id"]] = conv
+                mid = conv["metabolite_id"]
+                nkey = _met_name_key(conv)
+                existing_id = mid if mid in met_all else (met_name_to_id.get(nkey) if nkey is not None else None)
+                if existing_id is not None:
+                    if is_auto:
+                        # 保护已有 seed/精修代谢物记录，不以自动抓取结果重复或降级覆盖
+                        continue
+                    conv["metabolite_id"] = existing_id
+                    met_all[existing_id] = conv
+                    if nkey is not None:
+                        met_name_to_id[nkey] = existing_id
+                else:
+                    met_all[mid] = conv
+                    if nkey is not None:
+                        met_name_to_id[nkey] = mid
 
     # 4. 筛选核心西药库有效 L1（剔除无 ATC 且未被引用的娱乐/非临床物质及纯 TCM 独占成分）
     used_in_western_l2 = {c[0] for f in western_l2 for c in f.get("components", [])}

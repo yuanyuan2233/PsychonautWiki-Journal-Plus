@@ -65,7 +65,7 @@ STAGING_DIR_DEFAULT = REPO_ROOT / "work" / "staging"
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 5
+DATA_VERSION = 6
 DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
 DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
 
@@ -581,9 +581,13 @@ def apply_i18n_en_overlay(
     for m in moieties:
         en_entry = moiety_map.get(m["moiety_id"])
         if en_entry:
-            m["pregnancy_lactation_warning_en"] = en_entry.get("pregnancy_lactation_warning_en")
-            m["hepatic_renal_warning_en"] = en_entry.get("hepatic_renal_warning_en")
-            m["contraindication_summary_en"] = en_entry.get("contraindication_summary_en")
+            for field in (
+                "pregnancy_lactation_warning_en",
+                "hepatic_renal_warning_en",
+                "contraindication_summary_en",
+            ):
+                if en_entry.get(field):
+                    m[field] = en_entry[field]
 
     for f in formulations:
         fid = f["formulation_id"]
@@ -1190,11 +1194,11 @@ def main() -> None:
     use_full_release_gate = bool(args.strict_release_gate) or bool(staging_meta.get("has_curated_staging"))
     if staging_bundle is not None and use_full_release_gate:
         min_rows = {
-            "active_moiety": 430,
+            "active_moiety": 2500,
             "active_metabolite": 50,
-            "clinical_formulation": 480,
-            "drug_interaction_rule": 200,
-            "legacy_name_alias": 3500,
+            "clinical_formulation": 1200,
+            "drug_interaction_rule": 15000,
+            "legacy_name_alias": 12000,
         }
     elif staging_bundle is not None:
         # 纯自动化流水线（仅含 auto_* 分片、尚未叠加人工全量精修基线）门禁：确保高于内置 Seed+Extended 且零退化

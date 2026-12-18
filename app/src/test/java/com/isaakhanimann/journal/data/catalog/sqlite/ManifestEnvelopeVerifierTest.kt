@@ -107,7 +107,7 @@ class ManifestEnvelopeVerifierTest {
             valid.payload.packs.any { it.packId == "region-cn-shanghai" }
         )
         val corePack = valid.payload.packs.first { it.packId == "core-pharma" }
-        assertEquals(5, corePack.dataVersion)
+        assertEquals(6, corePack.dataVersion)
         assertFalse(
             "核心药理库 golden_check 不应再强卡 L3 manufactured_product_variant 行数",
             "manufactured_product_variant" in corePack.goldenCheck.minTableRows
