@@ -1,1 +1,1 @@
-Keep track of substance usage to gain insights on consumption patterns
+Offline medication journal, medicine box, PK curves & harm reduction

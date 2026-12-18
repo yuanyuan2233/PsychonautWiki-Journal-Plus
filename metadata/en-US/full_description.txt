@@ -1,6 +1,8 @@
-PsychonautWiki Journal can help you keep track of your substance use and give you insights on your consumption patterns.
+PsychonautWiki Journal Plus (Journal+) is an offline-first, open-source bilingual (English & Simplified Chinese) personal medication log, medicine box manager, routine reminder, pharmacokinetic (PK) curve visualizer, and harm-reduction reference.
 
-The substance info comes from PsychonautWiki with some additional info from Tripsit and saferparty.ch
-
-The app is designed to work fully offline.
-The data you enter in the app never leaves your device.
+Key features:
+- Medication & Experience Journal: log dosages, routes, subjective timelines, and compartmental blood-level (PK) curves with active metabolites and CYP450 interaction alerts.
+- Medicine Box & Encrypted Prescription Vault: track batches, expiry dates, and refill alerts using on-device offline OCR (PP-OCRv5) and barcode/GS1/trace-code scanning; store prescription photos encrypted in app-private storage.
+- Routine Medication Schedules: flexible recurring reminders with notification quick-confirm, discreet lockscreen mode, and smart merging.
+- Clinical & Harm-Reduction Reference: combines built-in signed clinical pharmacology data (DrugBank, FDA DailyMed, EMA, Health Canada DPD, PubChem, CPIC) with PsychonautWiki, TripSit, FreeODwiki, and DIZ references.
+- Privacy First: works completely offline with optional Strict Offline Mode and AES-256-GCM encrypted local backups. Only connects to GitHub if you manually tap "Check for updates".
