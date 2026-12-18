@@ -353,6 +353,8 @@ interface ClinicalDrugCatalogReader {
     suspend fun isReady(): Boolean
     suspend fun loadCatalogSnapshot(): ClinicalCatalogSnapshot = ClinicalCatalogSnapshot.EMPTY
     suspend fun searchFormulations(query: String, limit: Int = 30): List<ClinicalFormulationDto>
+    suspend fun getFormulationById(formulationId: String): ClinicalFormulationDto? =
+        getFormulationDetail(formulationId)?.formulation
     suspend fun getFormulationDetail(formulationId: String): ClinicalFormulationDetailDto?
     suspend fun getVariantById(variantId: String): ManufacturedProductVariantDto?
     suspend fun findVariantsByFormulationId(formulationId: String): List<ManufacturedProductVariantDto>

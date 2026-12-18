@@ -122,7 +122,7 @@ object PharmaCoreModule {
                 else -> null
             }
             val variant = mapping?.let { catalogReader.getVariantById(it.variantId) }
-            val formulation = variant?.let { catalogReader.getFormulationDetail(it.formulationId)?.formulation }
+            val formulation = variant?.let { catalogReader.getFormulationById(it.formulationId) }
             return ResolvedDrugCodeResult(
                 parsedCode = parsed,
                 matchedFormulation = formulation,

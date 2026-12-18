@@ -19,6 +19,7 @@
 package com.isaakhanimann.journal.data.substances.repositories
 
 import android.content.Context
+import android.os.Looper
 import android.util.Log
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.datapack.DataPackManager
@@ -86,6 +87,7 @@ class SubstanceRepository private constructor(
     )
 
     private val loadScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val baseLoadDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
     private val initialLoadDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
     private val refreshMutex = Mutex()
 
@@ -117,6 +119,9 @@ class SubstanceRepository private constructor(
                 }
                 val baseFiles = LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
                 baseSubstanceFiles = baseFiles
+                // 基础 JSON 资产解析完毕后立即发布可读快照并唤醒基础加载句柄，避免同步读取方串行等待 SQLite 临床目录全量合库
+                cachedSubstanceFiles = baseFiles
+                baseLoadDeferred.complete(baseFiles)
 
                 refreshMutex.withLock {
                     val signatureBefore = readCurrentPharmaPackSignature()
@@ -140,6 +145,7 @@ class SubstanceRepository private constructor(
 
                 observeInstalledPharmaPacks()
             } catch (e: CancellationException) {
+                baseLoadDeferred.cancel(e)
                 initialLoadDeferred.cancel(e)
                 throw e
             } catch (e: Exception) {
@@ -151,6 +157,7 @@ class SubstanceRepository private constructor(
                 val emptyFiles = LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
                 baseSubstanceFiles = emptyFiles
                 cachedSubstanceFiles = emptyFiles
+                baseLoadDeferred.complete(emptyFiles)
                 initialLoadDeferred.complete(emptyFiles)
             }
         }
@@ -292,17 +299,33 @@ class SubstanceRepository private constructor(
     }
 
     suspend fun awaitLoaded() {
-        if (cachedSubstanceFiles != null) return
+        if (initialLoadDeferred.isCompleted) return
         initialLoadDeferred.await()
     }
 
     private fun getSubstanceFile(): SubstanceFile {
-        // 严禁把 initialLoadDeferred.await() 回写至 cachedSubstanceFiles，避免并发唤醒后覆写已热刷新的最新快照
-        val files = cachedSubstanceFiles ?: runBlocking {
-            initialLoadDeferred.await()
-            cachedSubstanceFiles ?: initialLoadDeferred.await()
+        // 优先命中非阻塞内存缓存；冷启动尚未完成基础 JSON 加载时：
+        // - 主线程直接返回空快照，严禁在 UI 线程 runBlocking 阻塞引发 ANR；
+        // - 后台线程仅等待轻量的 baseLoadDeferred（不串行阻塞于 SQLite 临床目录全量合库），且绝不回写旧快照。
+        val files = cachedSubstanceFiles ?: if (isOnMainThread()) {
+            Log.w(TAG, "SubstanceRepository accessed on main thread before base preload finished; returning empty snapshot")
+            return SubstanceFile(categories = emptyList(), substances = emptyList())
+        } else {
+            runBlocking {
+                val baseLoaded = baseLoadDeferred.await()
+                cachedSubstanceFiles ?: baseLoaded
+            }
         }
         return if (SubstanceLocalizationHelper.isChinese()) files.zhFile else files.enFile
+    }
+
+    private fun isOnMainThread(): Boolean {
+        return try {
+            val mainLooper = Looper.getMainLooper()
+            mainLooper != null && Looper.myLooper() === mainLooper
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     override fun getAllSubstances(): List<Substance> {

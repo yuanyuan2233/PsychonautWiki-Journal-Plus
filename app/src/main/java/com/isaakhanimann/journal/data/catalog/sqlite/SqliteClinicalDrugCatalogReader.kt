@@ -467,6 +467,36 @@ class SqliteClinicalDrugCatalogReader private constructor(
         return queryFormulations(db, sql, args.toTypedArray())
     }
 
+    override suspend fun getFormulationById(formulationId: String): ClinicalFormulationDto? =
+        withContext(Dispatchers.IO) {
+            val files = resolveActiveFiles()
+            if (files.isEmpty()) return@withContext null
+
+            var resolvedFormulation: ClinicalFormulationDto? = null
+            var tombstoned = false
+            for (file in files) {
+                pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "clinical_formulation")) return@withDatabase
+                    val cols = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"))
+                    val hit = queryFormulations(
+                        db,
+                        "SELECT $cols FROM clinical_formulation WHERE formulation_id = ? LIMIT 1",
+                        arrayOf(formulationId)
+                    ).firstOrNull()
+                    if (hit != null) {
+                        if (hit.deprecatedAt != null) {
+                            tombstoned = true
+                        } else {
+                            resolvedFormulation = hit
+                        }
+                    }
+                }
+                if (tombstoned) return@withContext null
+                if (resolvedFormulation != null) return@withContext resolvedFormulation
+            }
+            null
+        }
+
     override suspend fun getFormulationDetail(formulationId: String): ClinicalFormulationDetailDto? =
         withContext(Dispatchers.IO) {
             val files = resolveActiveFiles()

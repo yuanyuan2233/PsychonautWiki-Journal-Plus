@@ -171,6 +171,7 @@ object ClinicalCatalogSubstanceAdapter {
             val interactions = buildInteractionsForMoiety(
                 moiety = moiety,
                 classCodes = classCodes,
+                formulations = primaryFormulations,
                 rules = snapshot.interactionRules,
                 moietiesById = moietiesById,
                 isZh = isZh
@@ -265,6 +266,7 @@ object ClinicalCatalogSubstanceAdapter {
 
             val interactions = buildInteractionsForCompound(
                 compMoieties = compMoieties,
+                formulations = groupFormulations,
                 rules = snapshot.interactionRules,
                 moietiesById = moietiesById,
                 isZh = isZh
@@ -455,19 +457,15 @@ object ClinicalCatalogSubstanceAdapter {
         targetMoietyId: String?
     ): List<Roa> {
         if (formulations.isEmpty()) {
-            return listOf(
-                Roa(
-                    route = AdministrationRoute.ORAL,
-                    roaDose = RoaDose(units = "mg", lightMin = null, commonMin = null, strongMin = null, heavyMin = null),
-                    roaDuration = null,
-                    bioavailability = null
-                )
-            )
+            return emptyList()
         }
         val grouped = LinkedHashMap<AdministrationRoute, MutableList<ClinicalFormulationDto>>()
         for (f in formulations) {
-            val mappedRoute = mapClinicalRoute(f.route)
+            val mappedRoute = mapClinicalRoute(f.route) ?: continue
             grouped.getOrPut(mappedRoute) { ArrayList() }.add(f)
+        }
+        if (grouped.isEmpty()) {
+            return emptyList()
         }
         return grouped.map { (route, routeFormulations) ->
             val preferredUnit = resolvePreferredUnit(routeFormulations, componentsByFormulation, targetMoietyId)
@@ -521,20 +519,21 @@ object ClinicalCatalogSubstanceAdapter {
         return "mg"
     }
 
-    private fun mapClinicalRoute(rawRoute: String): AdministrationRoute {
+    private fun mapClinicalRoute(rawRoute: String): AdministrationRoute? {
         return when (rawRoute.trim().uppercase(Locale.ROOT)) {
             "ORAL" -> AdministrationRoute.ORAL
             "SUBLINGUAL" -> AdministrationRoute.SUBLINGUAL
             "BUCCAL" -> AdministrationRoute.BUCCAL
             "NASAL", "INSUFFLATED" -> AdministrationRoute.INSUFFLATED
             "RECTAL" -> AdministrationRoute.RECTAL
-            "TRANSDERMAL", "TOPICAL", "OPHTHALMIC" -> AdministrationRoute.TRANSDERMAL
+            "TRANSDERMAL" -> AdministrationRoute.TRANSDERMAL
             "SUBCUTANEOUS" -> AdministrationRoute.SUBCUTANEOUS
             "INTRAMUSCULAR" -> AdministrationRoute.INTRAMUSCULAR
             "INTRAVENOUS" -> AdministrationRoute.INTRAVENOUS
             "INHALATION", "INHALED" -> AdministrationRoute.INHALED
             "SMOKED" -> AdministrationRoute.SMOKED
-            else -> AdministrationRoute.ORAL
+            // 局部外用 (TOPICAL)、眼用 (OPHTHALMIC) 及未识别途径不可强行归入透皮或口服系统药代模型
+            else -> null
         }
     }
 
@@ -607,6 +606,7 @@ object ClinicalCatalogSubstanceAdapter {
     private fun buildInteractionsForMoiety(
         moiety: ActiveMoietyDto,
         classCodes: List<String>,
+        formulations: List<ClinicalFormulationDto>,
         rules: List<DrugInteractionRuleDto>,
         moietiesById: Map<String, ActiveMoietyDto>,
         isZh: Boolean
@@ -615,6 +615,10 @@ object ClinicalCatalogSubstanceAdapter {
         val upperClasses = classCodes.map { it.trim().uppercase(Locale.ROOT) }.toSet()
         val cypSubstrates = parseCypMap(moiety.cyp450ProfileJson)["substrates"]
             .orEmpty().map { it.trim().uppercase(Locale.ROOT) }.toSet()
+        val availableRoutes = formulations
+            .map { it.route.trim().uppercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
 
         val dangerous = LinkedHashSet<String>()
         val unsafe = LinkedHashSet<String>()
@@ -627,7 +631,11 @@ object ClinicalCatalogSubstanceAdapter {
         }
 
         for (rule in rules) {
-            val hitSubject = matches(rule.subjectType, rule.subjectId)
+            val requiredSubjectRoute = rule.subjectRoute?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val subjectRouteCompatible = requiredSubjectRoute == null ||
+                availableRoutes.isEmpty() ||
+                requiredSubjectRoute in availableRoutes
+            val hitSubject = matches(rule.subjectType, rule.subjectId) && subjectRouteCompatible
             val hitObject = matches(rule.objectType, rule.objectId)
             if (!hitSubject && !hitObject) continue
 
@@ -639,13 +647,13 @@ object ClinicalCatalogSubstanceAdapter {
                 formatTargetLabel(rule.objectType, rule.objectId, moietiesById, isZh)
             }
 
-            val summary = rule.localizedSummary(isZh).trim()
-            val entry = if (summary.isNotEmpty()) "$otherLabel ($summary)" else otherLabel
+            val entry = otherLabel.trim()
+            if (entry.isEmpty()) continue
             when (rule.severityLevel) {
                 InteractionSeverityLevel.DANGEROUS -> dangerous.add(entry)
                 InteractionSeverityLevel.UNSAFE -> unsafe.add(entry)
-                InteractionSeverityLevel.CAUTION,
-                InteractionSeverityLevel.INFO -> uncertain.add(entry)
+                InteractionSeverityLevel.CAUTION -> uncertain.add(entry)
+                InteractionSeverityLevel.INFO -> continue
             }
         }
 
@@ -659,6 +667,7 @@ object ClinicalCatalogSubstanceAdapter {
 
     private fun buildInteractionsForCompound(
         compMoieties: List<ActiveMoietyDto>,
+        formulations: List<ClinicalFormulationDto>,
         rules: List<DrugInteractionRuleDto>,
         moietiesById: Map<String, ActiveMoietyDto>,
         isZh: Boolean
@@ -671,6 +680,7 @@ object ClinicalCatalogSubstanceAdapter {
             val subInter = buildInteractionsForMoiety(
                 moiety = m,
                 classCodes = parseStringArray(m.pharmaClassCodesJson),
+                formulations = formulations,
                 rules = rules,
                 moietiesById = moietiesById,
                 isZh = isZh
@@ -701,6 +711,40 @@ object ClinicalCatalogSubstanceAdapter {
         }
     }
 
+    private fun selectReferenceFormulation(
+        formulations: List<ClinicalFormulationDto>
+    ): ClinicalFormulationDto? {
+        if (formulations.size <= 1) return formulations.firstOrNull()
+        return formulations.minWithOrNull(
+            compareBy<ClinicalFormulationDto>(
+                { if (mapClinicalRoute(it.route) != null) 0 else 1 },
+                {
+                    when (it.releaseMechanism) {
+                        ReleaseMechanism.IR -> 0
+                        ReleaseMechanism.ODT -> 1
+                        ReleaseMechanism.EC -> 2
+                        ReleaseMechanism.OTHER -> 3
+                        ReleaseMechanism.ER, ReleaseMechanism.CR -> 4
+                        ReleaseMechanism.DEPOT -> 5
+                    }
+                },
+                {
+                    when (it.pkRole) {
+                        ClinicalPkRole.STANDARD -> 0
+                        ClinicalPkRole.PRODRUG,
+                        ClinicalPkRole.IRREVERSIBLE_INHIBITOR,
+                        ClinicalPkRole.ZERO_ORDER -> 1
+                        ClinicalPkRole.EXTENDED_RELEASE -> 2
+                        ClinicalPkRole.DEPOT_FLIP_FLOP -> 3
+                    }
+                },
+                { if (it.route.trim().equals("ORAL", ignoreCase = true)) 0 else 1 },
+                { if (it.halfLifeHours != null || it.tmaxHours != null) 0 else 1 },
+                { it.formulationId }
+            )
+        )
+    }
+
     private fun buildPharmacokineticsForMoiety(
         moiety: ActiveMoietyDto,
         formulations: List<ClinicalFormulationDto>,
@@ -708,10 +752,22 @@ object ClinicalCatalogSubstanceAdapter {
         brands: List<String>,
         isZh: Boolean
     ): Pharmacokinetics? {
-        val primary = formulations.firstOrNull()
-        val hl = moiety.referenceHalfLifeHours ?: primary?.halfLifeHours
+        val primary = selectReferenceFormulation(formulations)
+        val isModifiedReleasePrimary = primary != null && (
+            primary.releaseMechanism == ReleaseMechanism.ER ||
+                primary.releaseMechanism == ReleaseMechanism.CR ||
+                primary.releaseMechanism == ReleaseMechanism.DEPOT ||
+                primary.pkRole == ClinicalPkRole.EXTENDED_RELEASE ||
+                primary.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP
+            )
+        val hl = if (isModifiedReleasePrimary) {
+            primary?.halfLifeHours ?: moiety.referenceHalfLifeHours
+        } else {
+            moiety.referenceHalfLifeHours ?: primary?.halfLifeHours
+        }
         val tMax = primary?.tmaxHours
-        val bioFraction = formulations.firstNotNullOfOrNull { it.bioavailabilityFraction }
+        val bioFraction = primary?.bioavailabilityFraction
+            ?: formulations.firstNotNullOfOrNull { it.bioavailabilityFraction }
         val cypMap = parseCypMap(moiety.cyp450ProfileJson)
         val cypTags = buildCypDisplayList(cypMap, isZh)
         val receptors = parseStringArray(moiety.receptorProfileJson).map { target ->
