@@ -19,6 +19,7 @@
 package com.isaakhanimann.journal.data.substances.repositories
 
 import android.content.Context
+import android.os.Looper
 import android.util.Log
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.classes.Category
@@ -153,11 +154,25 @@ class SubstanceRepository @Inject constructor(
     }
 
     private fun getSubstanceFile(): SubstanceFile {
-        val files = cachedSubstanceFiles ?: runBlocking {
-            substanceFilesDeferred.await()
-            cachedSubstanceFiles ?: substanceFilesDeferred.await()
+        val files = cachedSubstanceFiles ?: if (isOnMainThread()) {
+            Log.w(TAG, "SubstanceRepository accessed on main thread before async preload finished; returning empty snapshot")
+            return SubstanceFile(categories = emptyList(), substances = emptyList())
+        } else {
+            runBlocking {
+                val loaded = substanceFilesDeferred.await()
+                cachedSubstanceFiles ?: loaded
+            }
         }
         return if (SubstanceLocalizationHelper.isChinese()) files.zhFile else files.enFile
+    }
+
+    private fun isOnMainThread(): Boolean {
+        return try {
+            val mainLooper = Looper.getMainLooper()
+            mainLooper != null && Looper.myLooper() === mainLooper
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     override fun getAllSubstances(): List<Substance> {

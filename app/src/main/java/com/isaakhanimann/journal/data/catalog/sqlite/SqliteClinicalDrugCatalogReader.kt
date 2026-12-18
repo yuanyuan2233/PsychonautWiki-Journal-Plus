@@ -62,14 +62,20 @@ class SqliteClinicalDrugCatalogReader private constructor(
     )
 
     private val pool = ReadOnlySqlitePool(onDiagnosticWarning)
+    private val activeFilesLock = Any()
     private val tableColumnsCache = ConcurrentHashMap<String, CachedTableColumns>()
 
     private fun resolveActiveFiles(): List<File> {
-        val valid = dbFilesProvider.resolve().filter { it.isFile && it.length() > 0L }
-            .distinctBy { it.absolutePath }
-        val activePaths = valid.mapTo(HashSet(valid.size)) { it.absolutePath }
-        pool.retainActiveFiles(valid)
-        pruneTableColumnsCache(activePaths)
+        val (valid, handlesToClose) = synchronized(activeFilesLock) {
+            val resolved = dbFilesProvider.resolve()
+                .filter { it.isFile && it.length() > 0L }
+                .distinctBy { it.absolutePath }
+            val activePaths = resolved.mapTo(HashSet(resolved.size)) { it.absolutePath }
+            val (_, evictedHandles) = pool.retainActiveFilesDeferredClose(resolved)
+            pruneTableColumnsCache(activePaths)
+            resolved to evictedHandles
+        }
+        handlesToClose.forEach { it.close() }
         return valid
     }
 

@@ -68,12 +68,14 @@ object JournalBackupCrypto {
     }
 
     fun encrypt(plaintextUtf8: String, passphrase: CharArray): String {
-        require(passphrase.isNotEmpty()) { "Passphrase must not be empty" }
-        val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
-        val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
-        val keyBytes = deriveAesKey(passphrase, salt, DEFAULT_ITERATIONS)
-        val keySpec = SecretKeySpec(keyBytes, "AES")
+        var keyBytes: ByteArray? = null
         return try {
+            require(passphrase.isNotEmpty()) { "Passphrase must not be empty" }
+            val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+            val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
+            val derivedKey = deriveAesKey(passphrase, salt, DEFAULT_ITERATIONS)
+            keyBytes = derivedKey
+            val keySpec = SecretKeySpec(derivedKey, "AES")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, iv))
             val ciphertext = cipher.doFinal(plaintextUtf8.toByteArray(Charsets.UTF_8))
@@ -90,56 +92,60 @@ object JournalBackupCrypto {
             json.encodeToString(container)
         } finally {
             passphrase.fill('\u0000')
-            keyBytes.fill(0)
+            keyBytes?.fill(0)
         }
     }
 
     fun decrypt(envelopeJson: String, passphrase: CharArray): String {
-        if (passphrase.isEmpty()) {
-            throw InvalidBackupPassphraseException(
-                message = "Backup passphrase must not be empty",
-                code = DomainMessageCode.CRYPTO_PASSPHRASE_EMPTY
-            )
-        }
-        val container = try {
-            json.decodeFromString<EncryptedJournalBackupContainer>(envelopeJson.trim())
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Invalid encrypted backup container format", e)
-        }
-        require(container.format == FORMAT_V1 && container.version == 1) {
-            "Unsupported encrypted backup version: ${container.format} v${container.version}"
-        }
-        require(container.kdf == KDF_ALGORITHM) {
-            "Unsupported key derivation algorithm: ${container.kdf}"
-        }
-        require(container.iterations in MIN_ITERATIONS..MAX_ITERATIONS) {
-            "Invalid KDF iteration count: ${container.iterations}"
-        }
-
-        val decoder = Base64.getDecoder()
-        val salt = decoder.decode(container.saltBase64)
-        val iv = decoder.decode(container.ivBase64)
-        val ciphertext = decoder.decode(container.ciphertextBase64)
-        require(salt.size >= 8 && iv.size == IV_BYTES && ciphertext.size > GCM_TAG_BITS / 8) {
-            "Corrupted encrypted backup header parameters"
-        }
-
-        val keyBytes = deriveAesKey(passphrase, salt, container.iterations)
-        val keySpec = SecretKeySpec(keyBytes, "AES")
+        var keyBytes: ByteArray? = null
         return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, iv))
-            val plainBytes = cipher.doFinal(ciphertext)
-            String(plainBytes, Charsets.UTF_8)
-        } catch (e: AEADBadTagException) {
-            throw InvalidBackupPassphraseException(
-                message = "Incorrect backup passphrase or tampered ciphertext",
-                cause = e,
-                code = DomainMessageCode.CRYPTO_DECRYPT_FAILED
-            )
+            if (passphrase.isEmpty()) {
+                throw InvalidBackupPassphraseException(
+                    message = "Backup passphrase must not be empty",
+                    code = DomainMessageCode.CRYPTO_PASSPHRASE_EMPTY
+                )
+            }
+            val container = try {
+                json.decodeFromString<EncryptedJournalBackupContainer>(envelopeJson.trim())
+            } catch (e: Exception) {
+                throw IllegalArgumentException("Invalid encrypted backup container format", e)
+            }
+            require(container.format == FORMAT_V1 && container.version == 1) {
+                "Unsupported encrypted backup version: ${container.format} v${container.version}"
+            }
+            require(container.kdf == KDF_ALGORITHM) {
+                "Unsupported key derivation algorithm: ${container.kdf}"
+            }
+            require(container.iterations in MIN_ITERATIONS..MAX_ITERATIONS) {
+                "Invalid KDF iteration count: ${container.iterations}"
+            }
+
+            val decoder = Base64.getDecoder()
+            val salt = decoder.decode(container.saltBase64)
+            val iv = decoder.decode(container.ivBase64)
+            val ciphertext = decoder.decode(container.ciphertextBase64)
+            require(salt.size >= 8 && iv.size == IV_BYTES && ciphertext.size > GCM_TAG_BITS / 8) {
+                "Corrupted encrypted backup header parameters"
+            }
+
+            val derivedKey = deriveAesKey(passphrase, salt, container.iterations)
+            keyBytes = derivedKey
+            val keySpec = SecretKeySpec(derivedKey, "AES")
+            try {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, keySpec, GCMParameterSpec(GCM_TAG_BITS, iv))
+                val plainBytes = cipher.doFinal(ciphertext)
+                String(plainBytes, Charsets.UTF_8)
+            } catch (e: AEADBadTagException) {
+                throw InvalidBackupPassphraseException(
+                    message = "Incorrect backup passphrase or tampered ciphertext",
+                    cause = e,
+                    code = DomainMessageCode.CRYPTO_DECRYPT_FAILED
+                )
+            }
         } finally {
             passphrase.fill('\u0000')
-            keyBytes.fill(0)
+            keyBytes?.fill(0)
         }
     }
 

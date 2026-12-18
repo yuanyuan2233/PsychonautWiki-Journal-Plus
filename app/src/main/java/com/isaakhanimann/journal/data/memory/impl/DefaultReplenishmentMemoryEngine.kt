@@ -137,8 +137,8 @@ class DefaultReplenishmentMemoryEngine private constructor(
             null
         }
 
-        val isSnoozed = input.snoozedUntilEpochMillis != null &&
-            input.snoozedUntilEpochMillis > now.toEpochMilli()
+        val isSnoozed = !notifyEnabled ||
+            (input.snoozedUntilEpochMillis != null && input.snoozedUntilEpochMillis > now.toEpochMilli())
 
         val thresholdRatio = input.lowThresholdRatio
             .takeIf { it.isFinite() && it >= 0.0 }
@@ -149,11 +149,11 @@ class DefaultReplenishmentMemoryEngine private constructor(
         val leadDays = input.leadTimeDays.coerceAtLeast(0)
 
         val alertLevel = when {
-            !notifyEnabled -> ReplenishmentAlertLevel.OK
             remaining <= 0.0 -> ReplenishmentAlertLevel.EMPTY
 
-            // 紧急补药：剩余天数 <= 提前天数、比例 <= 阈值一半、或绝对余量 <= 绝对阈值一半
-            (estimatedDaysRemaining != null && leadDays > 0 && estimatedDaysRemaining <= leadDays.toDouble()) ||
+            // 紧急补药：已过期/当日过期、剩余天数 <= 提前天数、比例 <= 阈值一半、或绝对余量 <= 绝对阈值一半
+            (earliestExpiryDaysRemaining != null && earliestExpiryDaysRemaining <= 0L) ||
+                (estimatedDaysRemaining != null && leadDays > 0 && estimatedDaysRemaining <= leadDays.toDouble()) ||
                 (baselineQty > 0.0 && thresholdRatio > 0.0 && remainingRatio <= thresholdRatio * URGENT_THRESHOLD_MULTIPLIER) ||
                 (validLowAbs != null && remaining <= validLowAbs * URGENT_THRESHOLD_MULTIPLIER) ->
                 ReplenishmentAlertLevel.LOW_URGENT

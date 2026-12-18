@@ -73,6 +73,10 @@ object EnzymaticDdiModifier {
 
     private val SUPPORTED_CYP_REGEX = Regex("""CYP(1A2|2B6|2C9|2C19|2D6|3A4)""", RegexOption.IGNORE_CASE)
     private val CYP_2C9_2C19_SHORTHAND_REGEX = Regex("""CYP2C9/2C?19""", RegexOption.IGNORE_CASE)
+    private val DUAL_EFFECT_CONJUNCTION_REGEX = Regex(
+        """(?:并且|以及|同时|而且|而|且|并|与|和|\band\b|\bbut\b|\bwhile\b|\bwhereas\b|&)""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val CH_EN_ALIASES: Map<String, String> = mapOf(
         "氟伏沙明" to "fluvoxamine",
@@ -355,7 +359,8 @@ object EnzymaticDdiModifier {
                 val victimPk = victim.pharmacokinetics
                 if (victimProfile.substrateEnzymes.isEmpty()) continue
 
-                for ((enzyme, rule) in perpProfile.perpetrators) {
+                for (rule in perpProfile.perpetrators.values) {
+                    val enzyme = rule.enzyme
                     if (!victimProfile.substrateEnzymes.contains(enzyme)) continue
 
                     val activatesMetabolite = hasEnzymeActivatedMetabolite(victimKey, victimPk, enzyme)
@@ -497,7 +502,8 @@ object EnzymaticDdiModifier {
         val modInh = ArrayList<String>()
         val strongInd = ArrayList<String>()
         val modInd = ArrayList<String>()
-        for ((enzyme, rule) in parsed.perpetrators) {
+        for (rule in parsed.perpetrators.values) {
+            val enzyme = rule.enzyme
             when (rule.effectType) {
                 CypInteractionEffectType.INHIBITION -> {
                     if (rule.strength == Strength.STRONG) strongInh += enzyme else modInh += enzyme
@@ -653,50 +659,62 @@ object EnzymaticDdiModifier {
             lower.contains("does not induce") ||
             lower.contains("not an inducer")
 
-        if (isInhibitor && !explicitlyNoInhibit) {
-            if (!isWeak) {
-                val strength = if (
-                    lower.contains("强") ||
-                    lower.contains("strong") ||
-                    POTENT_WORD_REGEX.containsMatchIn(lower) ||
-                    lower.contains("不可逆") ||
-                    lower.contains("irreversible") ||
-                    lower.contains("自杀") ||
-                    lower.contains("suicide")
-                ) {
-                    Strength.STRONG
-                } else {
-                    Strength.MODERATE
+        val activeInhibitor = isInhibitor && !explicitlyNoInhibit
+        val activeInducer = isInducer && !explicitlyNoInduce
+
+        if (activeInhibitor && activeInducer) {
+            val subClauses = DUAL_EFFECT_CONJUNCTION_REGEX.split(clause)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (subClauses.size >= 2 && subClauses.count { extractCypNames(it).isNotEmpty() } >= 2) {
+                for (sub in subClauses) {
+                    if (extractCypNames(sub).isNotEmpty()) {
+                        parseClause(sub, perpetrators, substrates)
+                    }
                 }
-                for (cyp in cyps) {
-                    mergePerpetratorRule(
-                        perpetrators,
-                        PerpetratorRule(cyp, CypInteractionEffectType.INHIBITION, strength)
-                    )
-                }
+                return
             }
-            if (hasExplicitSubstrateMarker(lower)) {
-                substrates.addAll(cyps)
-            }
-            return
         }
 
-        if (isInducer && !explicitlyNoInduce) {
+        if (activeInhibitor || activeInducer) {
             if (!isWeak) {
-                val strength = if (
-                    lower.contains("强") ||
-                    lower.contains("strong") ||
-                    POTENT_WORD_REGEX.containsMatchIn(lower)
-                ) {
-                    Strength.STRONG
-                } else {
-                    Strength.MODERATE
+                if (activeInhibitor) {
+                    val strength = if (
+                        lower.contains("强") ||
+                        lower.contains("strong") ||
+                        POTENT_WORD_REGEX.containsMatchIn(lower) ||
+                        lower.contains("不可逆") ||
+                        lower.contains("irreversible") ||
+                        lower.contains("自杀") ||
+                        lower.contains("suicide")
+                    ) {
+                        Strength.STRONG
+                    } else {
+                        Strength.MODERATE
+                    }
+                    for (cyp in cyps) {
+                        mergePerpetratorRule(
+                            perpetrators,
+                            PerpetratorRule(cyp, CypInteractionEffectType.INHIBITION, strength)
+                        )
+                    }
                 }
-                for (cyp in cyps) {
-                    mergePerpetratorRule(
-                        perpetrators,
-                        PerpetratorRule(cyp, CypInteractionEffectType.INDUCTION, strength)
-                    )
+                if (activeInducer) {
+                    val strength = if (
+                        lower.contains("强") ||
+                        lower.contains("strong") ||
+                        POTENT_WORD_REGEX.containsMatchIn(lower)
+                    ) {
+                        Strength.STRONG
+                    } else {
+                        Strength.MODERATE
+                    }
+                    for (cyp in cyps) {
+                        mergePerpetratorRule(
+                            perpetrators,
+                            PerpetratorRule(cyp, CypInteractionEffectType.INDUCTION, strength)
+                        )
+                    }
                 }
             }
             if (hasExplicitSubstrateMarker(lower)) {
@@ -777,9 +795,10 @@ object EnzymaticDdiModifier {
         map: MutableMap<String, PerpetratorRule>,
         incoming: PerpetratorRule,
     ) {
-        val existing = map[incoming.enzyme]
+        val key = "${incoming.enzyme}:${incoming.effectType.name}"
+        val existing = map[key]
         if (existing == null || incoming.strength.rank > existing.strength.rank) {
-            map[incoming.enzyme] = incoming
+            map[key] = incoming
         }
     }
 

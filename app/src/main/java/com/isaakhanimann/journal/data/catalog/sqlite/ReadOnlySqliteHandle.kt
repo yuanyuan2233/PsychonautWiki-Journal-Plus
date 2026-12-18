@@ -169,6 +169,16 @@ internal class ReadOnlySqlitePool(
      * 返回被淘汰的路径集合，供上层同步清理关联元数据缓存。
      */
     fun retainActiveFiles(activeFiles: List<File>): Set<String> {
+        val (evictedPaths, toClose) = retainActiveFilesDeferredClose(activeFiles)
+        toClose.forEach { it.close() }
+        return evictedPaths
+    }
+
+    /**
+     * 在连接池锁内更新活跃路径集合并摘除过期句柄，将耗时关闭动作延迟到外部锁释放后执行，
+     * 便于上层在同步块内原子完成「解析最新活跃文件 -> 更新连接池 -> 清理表结构缓存」防止反向驱逐。
+     */
+    fun retainActiveFilesDeferredClose(activeFiles: List<File>): Pair<Set<String>, List<ReadOnlySqliteHandle>> {
         val activePaths = activeFiles.mapTo(HashSet(activeFiles.size)) { it.absolutePath }
         val toClose = ArrayList<ReadOnlySqliteHandle>()
         val evictedPaths = LinkedHashSet<String>()
@@ -184,8 +194,7 @@ internal class ReadOnlySqlitePool(
                 }
             }
         }
-        toClose.forEach { it.close() }
-        return evictedPaths
+        return evictedPaths to toClose
     }
 
     internal fun activeHandleCount(): Int = synchronized(mapLock) { handles.size }

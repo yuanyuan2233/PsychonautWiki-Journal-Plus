@@ -278,17 +278,21 @@ class DefaultDataPackManager @Inject constructor(
             }
 
             val meta = readPackMeta(tempDb)
-            val resolvedType = parsePackType(meta["pack_type"])
+            val metaPackType = parsePackType(meta["pack_type"])
+            val inferredSchemaType = inferPackTypeFromSchema(tempDb)
+            var effectiveType = metaPackType
                 ?: packTypeHint
-                ?: inferPackTypeFromSchema(tempDb)
+                ?: inferredSchemaType
                 ?: return DataPackSyncResult.Failed(
                     reason = "Unable to recognize data pack type (missing pack_meta or core tables)",
                     messageCode = DomainMessageCode.DATAPACK_FORMAT_UNSUPPORTED
                 )
 
-            val packId = meta["pack_id"]?.takeIf { it.isNotBlank() }
-                ?: fallbackName.ifBlank { "imported_${resolvedType.name.lowercase(Locale.ROOT)}" }
-            val cityCode = meta["city_code"]?.takeIf { it.isNotBlank() }
+            val metaPackId = meta["pack_id"]?.trim()?.takeIf { it.isNotEmpty() }
+            var effectivePackId = metaPackId
+                ?: fallbackName.trim().ifBlank { "imported_${effectiveType.name.lowercase(Locale.ROOT)}" }
+            val metaCityCode = meta["city_code"]?.trim()?.takeIf { it.isNotEmpty() }
+            var effectiveCityCode = metaCityCode
             var dataVersion = meta["data_version"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
             var goldenSpec = GoldenCheckSpecDto()
 
@@ -311,12 +315,58 @@ class DefaultDataPackManager @Inject constructor(
                         )
                     }
                 }
-                val descriptor = payload.packs.firstOrNull { it.packId == packId }
-                    ?: payload.packs.singleOrNull()
-                    ?: return DataPackSyncResult.Failed(
-                        reason = "Signed manifest does not contain matching pack descriptor: $packId",
+                val descriptor = if (metaPackId != null) {
+                    payload.packs.firstOrNull { it.packId.trim() == metaPackId }
+                } else {
+                    payload.packs.firstOrNull { it.packId.trim() == effectivePackId }
+                        ?: payload.packs.singleOrNull()
+                } ?: return DataPackSyncResult.Failed(
+                    reason = "Signed manifest does not contain matching pack descriptor: $effectivePackId",
+                    messageCode = DomainMessageCode.MANIFEST_SIGNATURE_INVALID
+                )
+
+                val signedPackId = descriptor.packId.trim()
+                if (signedPackId.isEmpty()) {
+                    return DataPackSyncResult.Failed(
+                        reason = "Signed manifest pack descriptor is missing pack_id",
                         messageCode = DomainMessageCode.MANIFEST_SIGNATURE_INVALID
                     )
+                }
+                val signedPackType = parsePackType(descriptor.packType)
+                    ?: return DataPackSyncResult.Failed(
+                        reason = "Signed manifest pack descriptor has unsupported pack_type: ${descriptor.packType}",
+                        messageCode = DomainMessageCode.MANIFEST_SIGNATURE_INVALID
+                    )
+                if (metaPackType != null && metaPackType != signedPackType) {
+                    return DataPackSyncResult.Failed(
+                        reason = "Data pack pack_type ($metaPackType) mismatches signed manifest ($signedPackType)",
+                        messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                    )
+                }
+                if (packTypeHint != null && packTypeHint != signedPackType) {
+                    return DataPackSyncResult.Failed(
+                        reason = "Requested pack type ($packTypeHint) mismatches signed manifest ($signedPackType)",
+                        messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                    )
+                }
+                if (inferredSchemaType != null && inferredSchemaType != signedPackType) {
+                    val compatiblePharmaSchema =
+                        inferredSchemaType == DataPackType.CORE_PHARMA &&
+                            (signedPackType == DataPackType.PHARMA_OVERLAY || signedPackType == DataPackType.PHARMA_EXTENSION)
+                    if (!compatiblePharmaSchema) {
+                        return DataPackSyncResult.Failed(
+                            reason = "Data pack SQLite schema ($inferredSchemaType) mismatches signed manifest ($signedPackType)",
+                            messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                        )
+                    }
+                }
+                val signedCityCode = descriptor.cityCode?.trim()?.takeIf { it.isNotEmpty() }
+                if (metaCityCode != null && !metaCityCode.equals(signedCityCode, ignoreCase = true)) {
+                    return DataPackSyncResult.Failed(
+                        reason = "Data pack city_code ($metaCityCode) mismatches signed manifest ($signedCityCode)",
+                        messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
+                    )
+                }
 
                 val matchedArtifact = descriptor.artifacts.firstOrNull {
                     it.sha256.equals(artifactSha256, ignoreCase = true)
@@ -337,6 +387,9 @@ class DefaultDataPackManager @Inject constructor(
                         messageCode = DomainMessageCode.DATAPACK_VERIFICATION_FAILED
                     )
                 }
+                effectivePackId = signedPackId
+                effectiveType = signedPackType
+                effectiveCityCode = signedCityCode
                 dataVersion = descriptor.dataVersion.coerceAtLeast(1)
                 goldenSpec = descriptor.goldenCheck
             } else {
@@ -346,10 +399,10 @@ class DefaultDataPackManager @Inject constructor(
                         messageCode = DomainMessageCode.DATAPACK_UNSIGNED_REJECTED
                     )
                 }
-                Log.w(TAG, "Debug-only unsigned local pack import allowed for packId=$packId")
+                Log.w(TAG, "Debug-only unsigned local pack import allowed for packId=$effectivePackId")
             }
 
-            val (probeTable, probeColumn) = probeTargetFor(resolvedType)
+            val (probeTable, probeColumn) = probeTargetFor(effectiveType)
             val golden = SqliteGoldenPackValidator.validate(
                 dbFile = tempDb,
                 expectedUserVersion = EXPECTED_SCHEMA_VERSION,
@@ -366,7 +419,7 @@ class DefaultDataPackManager @Inject constructor(
             }
 
             val importedRoot = File(rootDir, "imported").apply { mkdirs() }
-            val targetDir = resolveContainedChildDir(importedRoot, sanitizeSegment(packId))
+            val targetDir = resolveContainedChildDir(importedRoot, sanitizeSegment(effectivePackId))
                 ?: return DataPackSyncResult.Failed(
                     reason = "Invalid pack_id path segment",
                     messageCode = DomainMessageCode.DATAPACK_INVALID_PATH
@@ -377,22 +430,22 @@ class DefaultDataPackManager @Inject constructor(
             writeSha256Marker(targetFile, dbSha256)
 
             val record = ActivePackRecord(
-                packId = packId,
-                packType = resolvedType,
-                displayName = buildDisplayName(packId, resolvedType, cityCode),
-                cityCode = cityCode,
+                packId = effectivePackId,
+                packType = effectiveType,
+                displayName = buildDisplayName(effectivePackId, effectiveType, effectiveCityCode),
+                cityCode = effectiveCityCode,
                 version = dataVersion,
                 dbFile = targetFile,
                 isBuiltInFallback = false,
                 updatedAtMillis = System.currentTimeMillis()
             )
             synchronized(activePacksLock) {
-                activePackFiles[packId] = record
+                activePackFiles[effectivePackId] = record
             }
             publishInstalledStates()
             // 先切换活跃指针并发布状态，再清理旧版本文件，防止并发读取方命中刚被删除的旧路径
             cleanupOlderVersionFiles(targetDir, keepDbFile = targetFile)
-            DataPackSyncResult.Success(listOf(packId))
+            DataPackSyncResult.Success(listOf(effectivePackId))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

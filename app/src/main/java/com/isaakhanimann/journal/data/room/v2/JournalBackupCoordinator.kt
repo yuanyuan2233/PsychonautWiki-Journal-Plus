@@ -26,6 +26,8 @@ import com.isaakhanimann.journal.ui.tabs.settings.SavedPharmacySerializable
 import com.isaakhanimann.journal.ui.tabs.settings.TimedNoteSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.ToleranceCustomizationExport
 import com.isaakhanimann.journal.ui.tabs.settings.UserProfileSerializable
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.util.Base64
 import java.util.Locale
 import java.util.UUID
@@ -377,6 +379,8 @@ class JournalBackupCoordinator @Inject constructor(
         val newlyWrittenFiles = ArrayList<String>()
         val preparedPrescriptions = ArrayList<Pair<PrescriptionRecordSerializable, List<String>>>()
         val seenPrescriptionUids = HashSet<String>()
+        var importedPhotoCount = 0
+        var importedPhotoTotalBytes = 0L
 
         try {
             for (rx in journalExport.prescriptions) {
@@ -385,8 +389,35 @@ class JournalBackupCoordinator @Inject constructor(
                 val writtenForRx = ArrayList<String>()
                 for ((idx, b64) in rx.photosBase64.withIndex()) {
                     if (b64.isBlank()) continue
-                    val bytes = runCatching { decoder.decode(b64) }.getOrNull() ?: continue
+                    if (importedPhotoCount >= MAX_IMPORT_PHOTO_COUNT) {
+                        Log.w(TAG, "Skipping prescription photo at index=$idx for uid=$safeUid: reached max photo count ($MAX_IMPORT_PHOTO_COUNT)")
+                        break
+                    }
+                    val trimmedB64 = b64.trim()
+                    val estimatedDecodedBytes = (trimmedB64.length.toLong() * 3L) / 4L
+                    if (estimatedDecodedBytes > MAX_SINGLE_PHOTO_BYTES) {
+                        Log.w(TAG, "Skipping oversized prescription photo at index=$idx for uid=$safeUid: estimatedBytes=$estimatedDecodedBytes")
+                        continue
+                    }
+                    if (importedPhotoTotalBytes + estimatedDecodedBytes > MAX_TOTAL_PHOTO_BYTES) {
+                        Log.w(TAG, "Skipping prescription photo at index=$idx for uid=$safeUid: total photo import limit ($MAX_TOTAL_PHOTO_BYTES bytes) exceeded")
+                        continue
+                    }
+                    val bytes = try {
+                        decoder.decode(trimmedB64)
+                    } catch (e: IllegalArgumentException) {
+                        Log.w(TAG, "Skipping invalid Base64 prescription photo at index=$idx for uid=$safeUid: ${e.message}")
+                        continue
+                    }
                     if (bytes.isEmpty()) continue
+                    if (bytes.size > MAX_SINGLE_PHOTO_BYTES) {
+                        Log.w(TAG, "Skipping oversized decoded prescription photo at index=$idx for uid=$safeUid: size=${bytes.size}")
+                        continue
+                    }
+                    if (importedPhotoTotalBytes + bytes.size > MAX_TOTAL_PHOTO_BYTES) {
+                        Log.w(TAG, "Skipping prescription photo at index=$idx for uid=$safeUid: decoded total exceeds $MAX_TOTAL_PHOTO_BYTES bytes")
+                        continue
+                    }
                     val fileName = prescriptionPhotoVault.savePrecompressedBytes(
                         prescriptionUid = "${safeUid.take(36)}_$importBatchSuffix",
                         pageIndex = idx,
@@ -394,6 +425,8 @@ class JournalBackupCoordinator @Inject constructor(
                     )
                     writtenForRx += fileName
                     newlyWrittenFiles += fileName
+                    importedPhotoCount++
+                    importedPhotoTotalBytes += bytes.size
                 }
                 preparedPrescriptions += rx.copy(uid = safeUid) to writtenForRx
             }
@@ -665,7 +698,9 @@ class JournalBackupCoordinator @Inject constructor(
         }
         } catch (e: Exception) {
             if (newlyWrittenFiles.isNotEmpty()) {
-                runCatching { prescriptionPhotoVault.deletePhotoFiles(newlyWrittenFiles) }
+                withContext(NonCancellable) {
+                    runCatching { prescriptionPhotoVault.deletePhotoFiles(newlyWrittenFiles) }
+                }
             }
             throw e
         }
@@ -713,5 +748,8 @@ class JournalBackupCoordinator @Inject constructor(
 
     companion object {
         private const val TAG = "JournalBackupCoord"
+        internal const val MAX_IMPORT_PHOTO_COUNT = 200
+        internal const val MAX_SINGLE_PHOTO_BYTES = 10 * 1024 * 1024
+        internal const val MAX_TOTAL_PHOTO_BYTES = 64L * 1024L * 1024L
     }
 }

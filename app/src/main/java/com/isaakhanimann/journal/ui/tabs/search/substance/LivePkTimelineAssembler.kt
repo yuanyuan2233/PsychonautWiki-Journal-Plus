@@ -88,9 +88,11 @@ class LivePkTimelineAssembler private constructor(
         val unmodeledAccumulator = linkedMapOf<String, UnmodeledPkSubstance>()
         var hasAnyPkEventsInWindow = false
 
+        val normalizedConsumerName = consumerName?.trim()?.takeIf { it.isNotEmpty() }
         for (item in windowIngestions) {
             val ing = item.ingestion
-            if (ing.consumerName != consumerName) continue
+            val ingConsumerName = ing.consumerName?.trim()?.takeIf { it.isNotEmpty() }
+            if (ingConsumerName != normalizedConsumerName) continue
             if (ing.time.epochSecond > windowEndEpochSecond) continue
 
             val endEpoch = ing.endTime?.epochSecond ?: ing.time.epochSecond

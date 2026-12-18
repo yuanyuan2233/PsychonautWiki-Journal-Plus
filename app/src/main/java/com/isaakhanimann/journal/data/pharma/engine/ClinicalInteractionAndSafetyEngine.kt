@@ -15,6 +15,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 
@@ -431,19 +433,45 @@ object ClinicalInteractionAndSafetyEngine {
             }
         }
 
-        val modifiers = LinkedHashMap<String, PkKineticModifier>()
+        data class MoietyMultiplierAccumulator(
+            var sumLogHl: Double = 0.0,
+            var sumLogMet: Double = 0.0,
+            var hasZeroMet: Boolean = false,
+            var isProdrugBlocked: Boolean = false
+        )
+
+        val accumulators = LinkedHashMap<String, MoietyMultiplierAccumulator>()
         for ((bucketKey, bucketMod) in buckets) {
-            val prev = modifiers[bucketKey.objectMoietyId] ?: PkKineticModifier()
-            val prevHl = prev.halfLifeMultiplier.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-            val prevMet = prev.activeMetaboliteMultiplier.takeIf { it.isFinite() && it >= 0.0 } ?: 1.0
-            val rawHl = prevHl * bucketMod.halfLifeMultiplier
-            val rawMet = prevMet * bucketMod.activeMetaboliteMultiplier
-            val safeHl = if (rawHl.isFinite() && rawHl > 0.0) rawHl.coerceIn(0.15, 10.0) else prevHl.coerceIn(0.15, 10.0)
-            val safeMet = if (rawMet.isFinite() && rawMet >= 0.0) rawMet.coerceIn(0.05, 12.0) else prevMet.coerceIn(0.05, 12.0)
-            modifiers[bucketKey.objectMoietyId] = PkKineticModifier(
+            val acc = accumulators.getOrPut(bucketKey.objectMoietyId) { MoietyMultiplierAccumulator() }
+            val hl = bucketMod.halfLifeMultiplier
+            if (hl.isFinite() && hl > 0.0) {
+                acc.sumLogHl += ln(hl)
+            }
+            val met = bucketMod.activeMetaboliteMultiplier
+            if (met.isFinite() && met >= 0.0) {
+                if (met == 0.0) {
+                    acc.hasZeroMet = true
+                } else {
+                    acc.sumLogMet += ln(met)
+                }
+            }
+            acc.isProdrugBlocked = acc.isProdrugBlocked || bucketMod.isProdrugBlocked
+        }
+
+        val modifiers = LinkedHashMap<String, PkKineticModifier>(accumulators.size)
+        for ((moietyId, acc) in accumulators) {
+            val rawHl = exp(acc.sumLogHl)
+            val safeHl = if (rawHl.isFinite() && rawHl > 0.0) rawHl.coerceIn(0.15, 10.0) else 1.0
+            val safeMet = if (acc.hasZeroMet) {
+                0.05
+            } else {
+                val rawMet = exp(acc.sumLogMet)
+                if (rawMet.isFinite() && rawMet >= 0.0) rawMet.coerceIn(0.05, 12.0) else 1.0
+            }
+            modifiers[moietyId] = PkKineticModifier(
                 halfLifeMultiplier = safeHl,
                 activeMetaboliteMultiplier = safeMet,
-                isProdrugBlocked = prev.isProdrugBlocked || bucketMod.isProdrugBlocked
+                isProdrugBlocked = acc.isProdrugBlocked
             )
         }
 

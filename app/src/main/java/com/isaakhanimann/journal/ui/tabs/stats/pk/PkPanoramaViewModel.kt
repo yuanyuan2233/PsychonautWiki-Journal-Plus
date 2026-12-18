@@ -159,8 +159,9 @@ class PkPanoramaViewModel @Inject constructor(
     ) { range, consumerName, nowEpoch, anchoredExp, anchoredIngestions ->
         latestNowEpochSecond = nowEpoch
         if (range == PkPanoramaRange.EXPERIENCE_WINDOW && anchoredExperienceId != null) {
+            val normalizedConsumerName = consumerName?.trim()?.takeIf { it.isNotEmpty() }
             val matchingIngestions = anchoredIngestions
-                .filter { it.ingestion.consumerName == consumerName }
+                .filter { it.ingestion.consumerName?.trim()?.takeIf { name -> name.isNotEmpty() } == normalizedConsumerName }
                 .ifEmpty { anchoredIngestions }
             val firstTime = matchingIngestions.minOfOrNull { it.ingestion.time }
                 ?: anchoredExp?.sortDate
