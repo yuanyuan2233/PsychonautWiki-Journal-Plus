@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -699,28 +700,63 @@ class DefaultDataPackManager @Inject constructor(
         if (!importedDir.isDirectory) return
         val packDirs = importedDir.listFiles()?.filter { it.isDirectory }.orEmpty()
         for (packDir in packDirs) {
-            val latestDb = packDir.listFiles()
+            val candidates = packDir.listFiles()
                 ?.filter { it.isFile && it.name.endsWith(".db") && it.length() > 0L }
-                ?.maxByOrNull { it.lastModified() }
-                ?: continue
-            val meta = readPackMeta(latestDb)
-            val packType = parsePackType(meta["pack_type"]) ?: inferPackTypeFromSchema(latestDb) ?: continue
-            val packId = meta["pack_id"]?.takeIf { it.isNotBlank() } ?: packDir.name
-            val cityCode = meta["city_code"]?.takeIf { it.isNotBlank() }
-            val version = meta["data_version"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
-            synchronized(activePacksLock) {
-                activePackFiles[packId] = ActivePackRecord(
-                    packId = packId,
-                    packType = packType,
-                    displayName = buildDisplayName(packId, packType, cityCode),
-                    cityCode = cityCode,
-                    version = version,
-                    dbFile = latestDb,
-                    isBuiltInFallback = false,
-                    updatedAtMillis = latestDb.lastModified()
+                ?.sortedWith(
+                    compareByDescending<File> { parseVersionFromFilename(it.name) }
+                        .thenByDescending { it.lastModified() }
+                        .thenByDescending { it.name }
                 )
+                .orEmpty()
+            for (candidate in candidates) {
+                if (!verifyExistingFileMarker(candidate)) {
+                    Log.w(TAG, "Skipping imported pack with missing or invalid sha256 marker: ${candidate.name}")
+                    continue
+                }
+                val meta = readPackMeta(candidate)
+                val packType = parsePackType(meta["pack_type"]) ?: inferPackTypeFromSchema(candidate)
+                if (packType == null) {
+                    Log.w(TAG, "Skipping imported pack with unrecognized type: ${candidate.name}")
+                    continue
+                }
+                val (probeTable, probeColumn) = probeTargetFor(packType)
+                val golden = SqliteGoldenPackValidator.validate(
+                    dbFile = candidate,
+                    expectedUserVersion = EXPECTED_SCHEMA_VERSION,
+                    probeTable = probeTable,
+                    probeColumn = probeColumn,
+                    goldenCheck = GoldenCheckSpecDto()
+                )
+                if (!golden.isValid) {
+                    Log.w(TAG, "Skipping imported pack failing golden/schema check (${candidate.name}): ${golden.errors}")
+                    continue
+                }
+                val packId = meta["pack_id"]?.takeIf { it.isNotBlank() } ?: packDir.name
+                val cityCode = meta["city_code"]?.takeIf { it.isNotBlank() }
+                val version = meta["data_version"]?.toIntOrNull()?.coerceAtLeast(1)
+                    ?: parseVersionFromFilename(candidate.name).coerceAtLeast(1)
+                synchronized(activePacksLock) {
+                    val existing = activePackFiles[packId]
+                    if (existing == null || existing.isBuiltInFallback || version >= existing.version) {
+                        activePackFiles[packId] = ActivePackRecord(
+                            packId = packId,
+                            packType = packType,
+                            displayName = buildDisplayName(packId, packType, cityCode),
+                            cityCode = cityCode,
+                            version = version,
+                            dbFile = candidate,
+                            isBuiltInFallback = false,
+                            updatedAtMillis = candidate.lastModified()
+                        )
+                    }
+                }
+                break
             }
         }
+    }
+
+    private fun parseVersionFromFilename(fileName: String): Int {
+        return VERSIONED_DB_NAME_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
     private fun publishInstalledStates() {
@@ -832,7 +868,10 @@ class DefaultDataPackManager @Inject constructor(
                 val baseName = entryName.substringAfterLast('/')
                 when {
                     baseName.equals("manifest.json", ignoreCase = true) -> {
-                        val sb = StringBuilder()
+                        if (manifestJson != null) {
+                            throw IOException("ZIP archive must contain only a single manifest.json")
+                        }
+                        val manifestOut = ByteArrayOutputStream()
                         var manifestBytes = 0L
                         while (true) {
                             val n = zis.read(buffer)
@@ -842,9 +881,9 @@ class DefaultDataPackManager @Inject constructor(
                             if (manifestBytes > MAX_MANIFEST_BYTES || totalExtracted > MAX_IMPORT_UNCOMPRESSED_BYTES) {
                                 throw IOException("ZIP manifest exceeds size limit")
                             }
-                            sb.append(String(buffer, 0, n, Charsets.UTF_8))
+                            manifestOut.write(buffer, 0, n)
                         }
-                        manifestJson = sb.toString()
+                        manifestJson = manifestOut.toByteArray().toString(Charsets.UTF_8)
                     }
                     baseName.endsWith(".db", ignoreCase = true) ||
                         baseName.endsWith(".db.gz", ignoreCase = true) -> {
@@ -1042,5 +1081,6 @@ class DefaultDataPackManager @Inject constructor(
         private const val MAX_IMPORT_UNCOMPRESSED_BYTES = 64L * 1024L * 1024L
         private const val MAX_MANIFEST_BYTES = 1024L * 1024L
         private val UNSAFE_SEGMENT_REGEX = Regex("[^a-zA-Z0-9_-]")
+        private val VERSIONED_DB_NAME_REGEX = Regex("^v(\\d+)_")
     }
 }

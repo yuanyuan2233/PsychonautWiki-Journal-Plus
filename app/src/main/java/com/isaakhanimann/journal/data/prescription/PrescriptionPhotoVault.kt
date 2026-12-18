@@ -14,7 +14,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -114,13 +118,36 @@ class PrescriptionPhotoVault @Inject constructor(
             if (payload[0] != FORMAT_VERSION_V1) return@runCatching null
             val iv = payload.copyOfRange(1, 1 + GCM_IV_LENGTH)
             val ciphertext = payload.copyOfRange(1 + GCM_IV_LENGTH, payload.size)
-            val key = getOrCreateSecretKey()
-            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-            cipher.doFinal(ciphertext)
+            val primaryKey = getOrCreateSecretKey()
+            try {
+                decryptPayload(primaryKey, iv, ciphertext)
+            } catch (primaryErr: Exception) {
+                // 兼容历史上因 KeyStore 临时回退后又恢复导致的旧脑裂密文：仅尝试读取已存在的另一把密钥，绝不新建密钥
+                val secondaryKey = loadSecondaryExistingKeyIfPresent(primaryKey)
+                    ?: throw primaryErr
+                decryptPayload(secondaryKey, iv, ciphertext)
+            }
         }.onFailure { err ->
             Log.w(TAG, "Failed to decrypt prescription photo $fileName: ${err.message}")
         }.getOrNull()
+    }
+
+    private fun decryptPayload(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun loadSecondaryExistingKeyIfPresent(primaryKey: SecretKey): SecretKey? {
+        val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
+        val isPrimaryFallback = primaryKey is SecretKeySpec
+        return if (isPrimaryFallback) {
+            (lookupAndroidKeyStoreKey() as? KeyStoreLookupResult.Found)?.key
+        } else if (fallbackFile.isFile && fallbackFile.length() == 32L) {
+            runCatching { SecretKeySpec(fallbackFile.readBytes(), "AES") }.getOrNull()
+        } else {
+            null
+        }
     }
 
     suspend fun deletePhotoFiles(fileNames: List<String>) = withContext(Dispatchers.IO) {
@@ -142,30 +169,63 @@ class PrescriptionPhotoVault @Inject constructor(
         }
     }
 
+    private sealed interface KeyStoreLookupResult {
+        data class Found(val key: SecretKey) : KeyStoreLookupResult
+        data object NotFound : KeyStoreLookupResult
+        data class Unavailable(val cause: Throwable) : KeyStoreLookupResult
+    }
+
     private suspend fun getOrCreateSecretKey(): SecretKey {
         cachedSecretKey?.let { return it }
         return keyMutex.withLock {
             cachedSecretKey?.let { return@withLock it }
-            val loaded = loadOrGenerateAndroidKeyStoreKey() ?: run {
-                val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
-                val hasEncryptedPhotos = vaultDir.listFiles()
-                    ?.any { it.isFile && it.name.endsWith(".enc") } == true
-                if (hasEncryptedPhotos && !fallbackFile.isFile) {
-                    throw IOException("AndroidKeyStore unavailable for existing encrypted prescription vault")
+            val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
+            val hasValidFallback = fallbackFile.isFile && fallbackFile.length() == 32L
+            val hasEncryptedPhotos = vaultDir.listFiles()
+                ?.any { it.isFile && it.name.endsWith(".enc") } == true
+
+            // 若此前因 AndroidKeyStore 不可用已建立 .vault_key，则持续锁定该回退密钥，
+            // 严禁在 KeyStore 恢复后新生成 KeyStore 密钥导致脑裂并使既有 .enc 永久无法解密。
+            val loaded = if (hasValidFallback) {
+                loadExistingFallbackFileKey(fallbackFile)
+            } else {
+                when (val lookup = lookupAndroidKeyStoreKey()) {
+                    is KeyStoreLookupResult.Found -> lookup.key
+                    KeyStoreLookupResult.NotFound -> {
+                        if (hasEncryptedPhotos) {
+                            throw IOException("AndroidKeyStore key missing for existing encrypted prescription vault")
+                        }
+                        generateAndroidKeyStoreKey() ?: createFallbackFileKey(fallbackFile)
+                    }
+                    is KeyStoreLookupResult.Unavailable -> {
+                        if (hasEncryptedPhotos) {
+                            throw IOException(
+                                "AndroidKeyStore unavailable for existing encrypted prescription vault",
+                                lookup.cause
+                            )
+                        }
+                        createFallbackFileKey(fallbackFile)
+                    }
                 }
-                loadOrGenerateFallbackFileKey()
             }
             cachedSecretKey = loaded
             loaded
         }
     }
 
-    private fun loadOrGenerateAndroidKeyStoreKey(): SecretKey? {
-        return runCatching {
+    private fun lookupAndroidKeyStoreKey(): KeyStoreLookupResult {
+        return try {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existing = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
-            if (existing != null) return@runCatching existing
+            if (existing != null) KeyStoreLookupResult.Found(existing) else KeyStoreLookupResult.NotFound
+        } catch (err: Throwable) {
+            Log.w(TAG, "AndroidKeyStore lookup unavailable for prescription vault: ${err.message}")
+            KeyStoreLookupResult.Unavailable(err)
+        }
+    }
 
+    private fun generateAndroidKeyStoreKey(): SecretKey? {
+        return runCatching {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             val spec = KeyGenParameterSpec.Builder(
                 KEYSTORE_ALIAS,
@@ -178,21 +238,51 @@ class PrescriptionPhotoVault @Inject constructor(
             generator.init(spec)
             generator.generateKey()
         }.onFailure { err ->
-            Log.w(TAG, "AndroidKeyStore unavailable for prescription vault, falling back to app-private key: ${err.message}")
+            Log.w(TAG, "AndroidKeyStore key generation unavailable for prescription vault, falling back to app-private key: ${err.message}")
         }.getOrNull()
     }
 
-    private fun loadOrGenerateFallbackFileKey(): SecretKey {
-        val keyFile = File(vaultDir, FALLBACK_KEY_FILE)
-        val raw = if (keyFile.isFile && keyFile.length() == 32L) {
-            keyFile.readBytes()
-        } else {
-            ByteArray(32).also { bytes ->
-                random.nextBytes(bytes)
-                keyFile.writeBytes(bytes)
-            }
+    private fun loadExistingFallbackFileKey(keyFile: File): SecretKey {
+        val raw = keyFile.readBytes()
+        if (raw.size != 32) {
+            throw IOException("Corrupted fallback vault key length: ${raw.size}")
         }
         return SecretKeySpec(raw, "AES")
+    }
+
+    private fun createFallbackFileKey(keyFile: File): SecretKey {
+        val raw = ByteArray(32).also { random.nextBytes(it) }
+        writeFileAtomically(targetFile = keyFile, prefix = "vault_key_", bytes = raw)
+        return SecretKeySpec(raw, "AES")
+    }
+
+    private fun writeFileAtomically(targetFile: File, prefix: String, bytes: ByteArray) {
+        val dir = targetFile.parentFile ?: vaultDir
+        dir.mkdirs()
+        val tempFile = File.createTempFile(prefix, ".tmp", dir)
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(bytes)
+                fos.fd.sync()
+            }
+            try {
+                Files.move(
+                    tempFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tempFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            throw e
+        }
     }
 
     private fun compressToJpeg(rawBytes: ByteArray, rotationDegrees: Int): ByteArray? {

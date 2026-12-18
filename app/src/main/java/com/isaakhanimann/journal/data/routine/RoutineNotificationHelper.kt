@@ -150,9 +150,9 @@ class RoutineNotificationHelper @Inject constructor(
             .setContentTitle(contentTitle)
             .setContentText(fullBody)
             .setStyle(NotificationCompat.BigTextStyle().bigText(fullBody))
-            .setVisibility(
-                if (isDiscreet) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC
-            )
+            // 始终以 VISIBILITY_PRIVATE + publicVersionNotification 保护锁屏隐私，
+            // 避免非隐蔽模式下绕过通道 VISIBILITY_PRIVATE 将药名与剂量暴露在锁屏界面。
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersionNotification)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

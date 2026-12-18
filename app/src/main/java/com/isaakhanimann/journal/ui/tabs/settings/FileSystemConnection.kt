@@ -88,9 +88,9 @@ class FileSystemConnection @Inject constructor(
 
     @Throws(IOException::class, SecurityException::class)
     fun saveTextInUri(uri: Uri, text: String) {
-        val output = context.contentResolver.openOutputStream(uri)
+        val output = context.contentResolver.openOutputStream(uri, "wt")
             ?: throw IOException("Unable to open output stream for URI: $uri")
-        output.bufferedWriter().use { writer ->
+        output.bufferedWriter(Charsets.UTF_8).use { writer ->
             writer.write(text)
             writer.flush()
         }

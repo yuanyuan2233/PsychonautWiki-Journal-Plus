@@ -159,8 +159,9 @@ class AnonymousOutboxViewModel @Inject constructor(
                                 )
                             }
                         )
-                        appContext.contentResolver.openOutputStream(uri)?.use { os ->
+                        appContext.contentResolver.openOutputStream(uri, "wt")?.use { os ->
                             os.write(payload.toByteArray(Charsets.UTF_8))
+                            os.flush()
                         } ?: error("Output stream unavailable")
                         OutboxStatusFeedback(
                             messageRes = R.string.settings_outbox_export_success,
