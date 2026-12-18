@@ -20,6 +20,7 @@ import com.isaakhanimann.journal.data.catalog.PackageCodeMappingDto
 import com.isaakhanimann.journal.data.catalog.PackageCodeType
 import com.isaakhanimann.journal.data.catalog.ProductOriginType
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.data.ocr.DrugBoxTextParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
@@ -376,7 +377,10 @@ class SqliteClinicalDrugCatalogReader private constructor(
 
     override suspend fun findVariantsByApprovalNumber(approvalNumber: String): List<ManufacturedProductVariantDto> =
         withContext(Dispatchers.IO) {
-            val norm = normalizeApprovalNumber(approvalNumber) ?: return@withContext emptyList()
+            val candidates = approvalNumberQueryCandidates(approvalNumber)
+            if (candidates.isEmpty()) return@withContext emptyList()
+            val placeholders = candidates.joinToString(", ") { "?" }
+            val queryArgs = candidates.toTypedArray()
             val files = resolveActiveFiles()
             val merged = LinkedHashMap<String, ManufacturedProductVariantDto>()
             val tombstonedVariantIds = HashSet<String>()
@@ -388,8 +392,8 @@ class SqliteClinicalDrugCatalogReader private constructor(
                     queryVariants(
                         db,
                         "SELECT $varCols FROM manufactured_product_variant " +
-                            "WHERE approval_number_normalized = ? ORDER BY variant_id ASC",
-                        arrayOf(norm)
+                            "WHERE approval_number_normalized IN ($placeholders) ORDER BY variant_id ASC",
+                        queryArgs
                     )
                 }.orEmpty()
                 // 在释放当前文件读锁后再跨层查询制剂存活状态，避免读写锁嵌套重入死锁与跨句柄 AB-BA 死锁
@@ -1050,15 +1054,11 @@ class SqliteClinicalDrugCatalogReader private constructor(
                 "source_ref, $subjectRoute"
         }
 
-        fun normalizeApprovalNumber(raw: String?): String? {
-            if (raw.isNullOrBlank()) return null
-            val cleaned = raw.trim()
-                .uppercase(Locale.ROOT)
-                .replace('（', '(')
-                .replace('）', ')')
-                .replace(Regex("[\\s\\-_()/]+"), "")
-            return cleaned.ifEmpty { null }
-        }
+        fun normalizeApprovalNumber(raw: String?): String? =
+            DrugBoxTextParser.normalizeApprovalNumber(raw)
+
+        internal fun approvalNumberQueryCandidates(raw: String?): List<String> =
+            DrugBoxTextParser.approvalNumberQueryCandidates(raw)
 
         fun normalizeAlias(raw: String): String {
             return raw.trim()

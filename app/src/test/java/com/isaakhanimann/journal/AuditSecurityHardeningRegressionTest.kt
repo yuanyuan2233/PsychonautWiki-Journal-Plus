@@ -8,6 +8,7 @@ import com.isaakhanimann.journal.data.catalog.InteractionMechanismType
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.catalog.InteractionTargetType
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.data.catalog.sqlite.SqliteClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.memory.FakeInventoryDao
 import com.isaakhanimann.journal.data.memory.FakeRoutineDao
 import com.isaakhanimann.journal.data.memory.ReplenishmentAlertLevel
@@ -17,6 +18,7 @@ import com.isaakhanimann.journal.data.pharma.engine.ClinicalDoseEvent
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalInteractionAndSafetyEngine
 import com.isaakhanimann.journal.data.pharma.engine.ClinicalPkSimulator
 import com.isaakhanimann.journal.data.pharma.engine.PkKineticModifier
+import com.isaakhanimann.journal.data.prescription.PrescriptionPhotoVault
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
@@ -28,14 +30,20 @@ import com.isaakhanimann.journal.ui.tabs.settings.JournalBackupCrypto
 import com.isaakhanimann.journal.ui.tabs.settings.datapack.OutboxPrivacyHelper
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.security.SecureRandom
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 
 class AuditSecurityHardeningRegressionTest {
 
@@ -326,5 +334,105 @@ class AuditSecurityHardeningRegressionTest {
             payloadJson = """{"dosageForm":"tablet"}"""
         )
         assertFalse(leakedProfile.isClean)
+    }
+
+    @Test
+    fun prescriptionPhotoVault_encryptsWithoutCustomIvForKeyStoreLikeKeysAndMigratesLegacyFallbackKey() {
+        val rawKey = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val plaintext = "prescription-jpeg-bytes-sample".toByteArray(Charsets.UTF_8)
+
+        // 1. 模拟 AndroidKeyStore（非 SecretKeySpec）：必须走无自定义 IV 路径并由 Cipher 产出 12 字节 IV
+        val nonSpecKey = object : SecretKey {
+            override fun getAlgorithm(): String = "AES"
+            override fun getFormat(): String = "RAW"
+            override fun getEncoded(): ByteArray = rawKey.copyOf()
+        }
+        val (ksIv, ksCiphertext) = PrescriptionPhotoVault.encryptAesGcm(nonSpecKey, plaintext)
+        assertEquals(12, ksIv.size)
+        assertArrayEquals(plaintext, PrescriptionPhotoVault.decryptAesGcm(nonSpecKey, ksIv, ksCiphertext))
+
+        // 2. 回退密钥（SecretKeySpec）同样可加密解密且不复用 IV
+        val fallbackKey = SecretKeySpec(rawKey, "AES")
+        val (fbIv1, fbCt1) = PrescriptionPhotoVault.encryptAesGcm(fallbackKey, plaintext)
+        val (fbIv2, fbCt2) = PrescriptionPhotoVault.encryptAesGcm(fallbackKey, plaintext)
+        assertEquals(12, fbIv1.size)
+        assertFalse("两次加密必须生成独立随机 IV", fbIv1.contentEquals(fbIv2))
+        assertArrayEquals(plaintext, PrescriptionPhotoVault.decryptAesGcm(fallbackKey, fbIv1, fbCt1))
+        assertArrayEquals(plaintext, PrescriptionPhotoVault.decryptAesGcm(fallbackKey, fbIv2, fbCt2))
+
+        // 3. 历史同目录 .vault_key 必须自动迁至独立目录并清理旧文件
+        val tmpRoot = Files.createTempDirectory("rx_vault_mig_test").toFile()
+        try {
+            val legacyFile = File(File(tmpRoot, "prescriptions").apply { mkdirs() }, ".vault_key")
+            legacyFile.writeBytes(rawKey)
+            val targetFile = File(File(tmpRoot, "no_backup/prescription_vault_keys"), ".vault_key")
+
+            val resolved = PrescriptionPhotoVault.migrateLegacyFallbackKey(legacyFile, targetFile)
+            assertEquals(targetFile, resolved)
+            assertTrue("新目录密钥文件必须存在", targetFile.isFile)
+            assertArrayEquals(rawKey, targetFile.readBytes())
+            assertFalse("旧密文目录下的明文 .vault_key 必须被删除", legacyFile.exists())
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun catalogReader_normalizesApprovalNumberUniformlyAndBuildsLegacyQueryCandidates() {
+        assertEquals("H20150630", SqliteClinicalDrugCatalogReader.normalizeApprovalNumber("国药准字H20150630"))
+        assertEquals("H20150630", SqliteClinicalDrugCatalogReader.normalizeApprovalNumber(" 国药准字 H-20150630 "))
+        assertEquals("H20150630", SqliteClinicalDrugCatalogReader.normalizeApprovalNumber("H20150630"))
+        assertEquals("H20150630", SqliteClinicalDrugCatalogReader.normalizeApprovalNumber("进口药品注册证号 H20150630"))
+        assertEquals("HJ20150630", SqliteClinicalDrugCatalogReader.normalizeApprovalNumber("国药准字HJ20150630"))
+
+        val candidates = SqliteClinicalDrugCatalogReader.approvalNumberQueryCandidates("国药准字H20150630")
+        assertEquals(listOf("H20150630", "国药准字H20150630"), candidates)
+        assertEquals(candidates, SqliteClinicalDrugCatalogReader.approvalNumberQueryCandidates("H20150630"))
+    }
+
+    @Test
+    fun auditHardeningStructuralGates_ocrDrain_nonCancellableCleanup_bootTimeout_andDeferredFilesRemoved() {
+        val mainDir = listOf(File("src/main"), File("app/src/main")).firstOrNull { it.isDirectory }
+            ?: error("Cannot locate app/src/main")
+
+        val ocrSrc = File(mainDir, "java/com/isaakhanimann/journal/data/ocr/NcnnOfflineOcrEngine.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "NcnnOfflineOcrEngine 必须在解锁后执行 drainPendingReleaseIfIdle() 消除 TOCTOU 竞态",
+            ocrSrc.contains("drainPendingReleaseIfIdle()") && ocrSrc.contains("while (pendingRelease)")
+        )
+
+        val rxVmSrc = File(
+            mainDir,
+            "java/com/isaakhanimann/journal/ui/tabs/medicinebox/prescription/PrescriptionInboundViewModel.kt"
+        ).readText(Charsets.UTF_8)
+        assertTrue(
+            "PrescriptionInboundViewModel 协程取消时必须在 NonCancellable 中清理孤儿照片",
+            rxVmSrc.contains("withContext(NonCancellable)")
+        )
+
+        val bootSrc = File(mainDir, "java/com/isaakhanimann/journal/data/routine/RoutineBootReceiver.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "RoutineBootReceiver 必须为 goAsync() 设置 withTimeout 防止广播 ANR",
+            bootSrc.contains("withTimeout(RECONCILE_TIMEOUT_MS)") && bootSrc.contains("TimeoutCancellationException")
+        )
+
+        val appModuleSrc = File(mainDir, "java/com/isaakhanimann/journal/di/AppModule.kt").readText(Charsets.UTF_8)
+        assertFalse(
+            "AppModule 不应继续暴露无调用方的 AnonymousContributionOutboxDao",
+            appModuleSrc.contains("provideAnonymousContributionOutboxDao")
+        )
+
+        assertFalse(
+            "已清理的 SqliteRegionPharmacyReader.kt 不应残留",
+            File(mainDir, "java/com/isaakhanimann/journal/data/catalog/sqlite/SqliteRegionPharmacyReader.kt").exists()
+        )
+        assertFalse(
+            "已清理的 AnonymousOutboxEntry.kt 不应残留",
+            File(mainDir, "java/com/isaakhanimann/journal/ui/tabs/settings/datapack/AnonymousOutboxEntry.kt").exists()
+        )
+        assertFalse(
+            "已清理的 AnonymousOutboxViewModel.kt 不应残留",
+            File(mainDir, "java/com/isaakhanimann/journal/ui/tabs/settings/datapack/AnonymousOutboxViewModel.kt").exists()
+        )
     }
 }

@@ -4,6 +4,7 @@ import com.isaakhanimann.journal.data.catalog.ProductOriginType
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 import java.time.LocalDate
 import java.time.YearMonth
+import java.util.Locale
 
 /**
  * 纯 Kotlin 中英双语药盒/药瓶 OCR 文本解析器（零 Android 依赖）：
@@ -648,6 +649,26 @@ object DrugBoxTextParser {
         if (year == null || month == null) return null
         if (year !in 2000..2100 || month !in 1..12) return null
         return runCatching { YearMonth.of(year, month).atEndOfMonth() }.getOrNull()
+    }
+
+    private val APPROVAL_REGULATORY_PREFIX_REGEX =
+        Regex("^(?:国药准字|进口药品注册证号|医药产品注册证号|注册证号)")
+
+    fun normalizeApprovalNumber(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim()
+            .uppercase(Locale.ROOT)
+            .replace('（', '(')
+            .replace('）', ')')
+            .replace(Regex("[\\s\\-_()/]+"), "")
+            .replace(APPROVAL_REGULATORY_PREFIX_REGEX, "")
+        return cleaned.ifEmpty { null }
+    }
+
+    fun approvalNumberQueryCandidates(raw: String?): List<String> {
+        val canonical = normalizeApprovalNumber(raw) ?: return emptyList()
+        // 同时匹配无前缀规范格式（data_version >= 5）与历史带“国药准字”前缀格式（兼容旧导入包）
+        return linkedSetOf(canonical, "国药准字$canonical").toList()
     }
 
     fun guessOriginType(approvalText: String?): ProductOriginType {

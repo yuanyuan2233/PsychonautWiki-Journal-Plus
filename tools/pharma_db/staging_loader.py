@@ -12,14 +12,29 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from clinical_seed_data import normalize_approval_number
+
 FORMULATION_ID_REMAP: dict[str, str] = {
     "frm:apap_codeine:tablet:ir:500_8_4mg": "frm:acetaminophen_codeine:tablet:ir:500_8_4mg",
 }
+
+METABOLITE_ID_REMAP: dict[str, str] = {
+    "met:aripiprazole:dehydroaripiprazole": "met:aripiprazole:dehydro_aripiprazole",
+    "met:losartan:e3174": "met:losartan:exp3174",
+    "met:risperidone:9_oh_risperidone": "met:risperidone:paliperidone",
+}
+
+ONE_CMT_KE_HL_MAX_REL_DIFF = 0.10
+
+
+def map_metabolite_id(raw_id: str) -> str:
+    return METABOLITE_ID_REMAP.get(raw_id, raw_id)
 
 
 def map_moiety_id(raw_id: str) -> str:
@@ -112,7 +127,7 @@ def _merge_moiety(base: dict[str, Any], incoming: dict[str, Any], protect_seed_c
 
 def _convert_metabolite(met: dict[str, Any]) -> dict[str, Any]:
     return {
-        "metabolite_id": met["metabolite_id"],
+        "metabolite_id": map_metabolite_id(met["metabolite_id"]),
         "parent_moiety_id": map_moiety_id(met["parent_moiety_id"]),
         "name_zh": met["name_zh"],
         "name_en": met.get("name_en"),
@@ -171,9 +186,52 @@ def _convert_formulation(f: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _is_one_cmt_ke_inconsistent(
+    half_life_hours: Any,
+    ke_hours_inv: Any,
+    clearance_l_per_h: Any,
+    vd_central_l: Any,
+    compartment_count: Any,
+    pk_role: Any,
+    release_mechanism: Any,
+) -> bool:
+    if int(compartment_count or 1) != 1:
+        return False
+    if pk_role == "DEPOT_FLIP_FLOP" or release_mechanism == "DEPOT":
+        return False
+    if not half_life_hours or float(half_life_hours) <= 0:
+        return False
+    hl = float(half_life_hours)
+    if ke_hours_inv and float(ke_hours_inv) > 0:
+        hl_from_ke = math.log(2.0) / float(ke_hours_inv)
+        if abs(hl_from_ke - hl) / hl > ONE_CMT_KE_HL_MAX_REL_DIFF:
+            return True
+    if clearance_l_per_h and vd_central_l and float(clearance_l_per_h) > 0 and float(vd_central_l) > 0:
+        hl_from_cl_vd = math.log(2.0) / (float(clearance_l_per_h) / float(vd_central_l))
+        if abs(hl_from_cl_vd - hl) / hl > ONE_CMT_KE_HL_MAX_REL_DIFF:
+            return True
+    return False
+
+
 def _merge_formulation(base: dict[str, Any], incoming: dict[str, Any], source_task: str, protect_seed_pk: bool = False) -> dict[str, Any]:
     merged = dict(base)
+    skip_inconsistent_poppk = (
+        source_task == "task03_pubmed_poppk"
+        and _is_one_cmt_ke_inconsistent(
+            half_life_hours=incoming.get("half_life_hours") or base.get("half_life_hours"),
+            ke_hours_inv=incoming.get("ke_hours_inv"),
+            clearance_l_per_h=incoming.get("clearance_l_per_h"),
+            vd_central_l=incoming.get("vd_central_l"),
+            compartment_count=incoming.get("compartment_count") or base.get("compartment_count"),
+            pk_role=incoming.get("pk_role") or base.get("pk_role"),
+            release_mechanism=incoming.get("release_mechanism") or base.get("release_mechanism"),
+        )
+    )
     for k, v in incoming.items():
+        if skip_inconsistent_poppk and k in ("ke_hours_inv", "clearance_l_per_h", "vd_central_l"):
+            # 单室非 Depot 制剂若 PopPK 局部拟合 ke/CL/Vd 与权威说明书半衰期偏差 > 10%，
+            # 拒绝覆盖微常数，交由运行时按权威 half_life_hours 推导 ln(2)/t1/2，避免双口径冲突。
+            continue
         if k == "components":
             if v and not (protect_seed_pk and merged.get("components")):
                 merged[k] = v
@@ -216,7 +274,6 @@ def load_staging_bundle(
     # 1. 收集并融合 L1 (seed -> task01 -> task02 -> task04)
     seed_m_ids = {m["moiety_id"] for m in seed_moieties}
     l1_all: dict[str, dict[str, Any]] = {m["moiety_id"]: dict(m) for m in seed_moieties}
-    active_l1_ids: set[str] = set(seed_m_ids)
     deprecated_l1: set[str] = set()
     tcm_only_l1_ids: set[str] = set()
     staging_l1_raw_by_task: list[tuple[str, str, dict[str, Any]]] = []
@@ -231,14 +288,7 @@ def load_staging_bundle(
                 conv = _convert_moiety(m)
                 mid = conv["moiety_id"]
                 if jf.name == "202612_task04_tcm_ext_001.json":
-                    # 仅将无标准 WHO ATC 的纯中药/植物复方提取物归为纯 TCM 独占；
-                    # 含标准西药 ATC 码的化学成分（如维生素C、安乃近、吗啉胍、芦丁）同时保留进 core_l1。
-                    if not conv.get("atc_code"):
-                        tcm_only_l1_ids.add(mid)
-                    else:
-                        active_l1_ids.add(mid)
-                else:
-                    active_l1_ids.add(mid)
+                    tcm_only_l1_ids.add(mid)
                 staging_l1_raw_by_task.append((tname, jf.name, conv))
                 if mid in l1_all:
                     l1_all[mid] = _merge_moiety(l1_all[mid], conv, protect_seed_classes=(mid in seed_m_ids))
@@ -258,6 +308,9 @@ def load_staging_bundle(
             for f in d.get("clinical_formulations", []):
                 if f.get("deprecated_at"):
                     continue
+                raw_fid = f["formulation_id"]
+                if raw_fid.startswith("frm:sub_"):
+                    continue
                 conv = _convert_formulation(f)
                 fid = conv["formulation_id"]
                 l2_sources_map[fid].append(tname)
@@ -274,8 +327,12 @@ def load_staging_bundle(
     western_l2 = [f for fid, f in sorted(l2_all.items()) if not fid.startswith("frm:tcm_")]
     tcm_l2 = [f for fid, f in sorted(l2_all.items()) if fid.startswith("frm:tcm_")]
 
-    # 3. 收集 L1 活性代谢物 (seed -> task02 -> task03)
-    met_all: dict[str, dict[str, Any]] = {m["metabolite_id"]: dict(m) for m in seed_metabolites}
+    # 3. 收集 L1 活性代谢物 (seed -> task02 -> task03)，按规范 metabolite_id 映射合并防重
+    met_all: dict[str, dict[str, Any]] = {}
+    for m in seed_metabolites:
+        norm_m = dict(m)
+        norm_m["metabolite_id"] = map_metabolite_id(norm_m["metabolite_id"])
+        met_all[norm_m["metabolite_id"]] = norm_m
     for tname in ("task02_fda_ema_pk", "task03_pubmed_poppk"):
         for jf in task_files[tname]:
             d = json.loads(jf.read_text(encoding="utf-8"))
@@ -283,20 +340,39 @@ def load_staging_bundle(
                 conv = _convert_metabolite(met)
                 met_all[conv["metabolite_id"]] = conv
 
-    # 4. 筛选核心库有效 L1（保留全部活跃临床与既有/娱乐成分，仅跳过无活跃覆盖的废弃条目与纯中草药独占成分）
+    # 4. 筛选核心西药库有效 L1（剔除无 ATC 且未被引用的娱乐/非临床物质及纯 TCM 独占成分）
     used_in_western_l2 = {c[0] for f in western_l2 for c in f.get("components", [])}
     used_in_tcm_l2 = {c[0] for f in tcm_l2 for c in f.get("components", [])}
+    used_in_mets = {m["parent_moiety_id"] for m in met_all.values()}
+
+    # 注意：判断是否为临床物质时，需参考原始 staging ID 是否非 sub_、是否有 atc_code 或被引用
+    raw_non_sub_ids: set[str] = set(seed_m_ids)
+    for tname in ("task01_intl_baseline", "task02_fda_ema_pk", "task04_nmpa_formulations"):
+        for jf in task_files[tname]:
+            if jf.name == "202612_task04_tcm_ext_001.json":
+                continue
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for m in d.get("active_moieties", []):
+                if not m.get("deprecated_at") and not m["moiety_id"].startswith("ing:sub_"):
+                    raw_non_sub_ids.add(map_moiety_id(m["moiety_id"]))
 
     core_l1: list[dict[str, Any]] = []
     core_l1_ids: set[str] = set()
     for mid, m in sorted(l1_all.items()):
-        if mid in deprecated_l1 and mid not in active_l1_ids:
+        if mid in deprecated_l1 and mid not in seed_m_ids:
             continue
-        is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in active_l1_ids) and (mid not in used_in_western_l2)
+        is_tcm_exclusive = (mid in tcm_only_l1_ids) and (mid not in raw_non_sub_ids) and (mid not in used_in_western_l2)
         if is_tcm_exclusive:
             continue
-        core_l1.append(m)
-        core_l1_ids.add(mid)
+        keep = (
+            (mid in raw_non_sub_ids)
+            or bool(m.get("atc_code"))
+            or (mid in used_in_western_l2)
+            or (mid in used_in_mets)
+        )
+        if keep:
+            core_l1.append(m)
+            core_l1_ids.add(mid)
 
     core_mets = [m for m in sorted(met_all.values(), key=lambda x: x["metabolite_id"]) if m["parent_moiety_id"] in core_l1_ids]
 
@@ -321,7 +397,9 @@ def load_staging_bundle(
                 "manufacturer_zh": v.get("manufacturer_zh"),
                 "origin_type": v["origin_type"],
                 "approval_number": v.get("approval_number"),
-                "approval_number_normalized": v.get("approval_number_normalized"),
+                "approval_number_normalized": normalize_approval_number(
+                    v.get("approval_number") or v.get("approval_number_normalized")
+                ),
                 "insurance_code_prefix": v.get("insurance_code_prefix"),
                 "spec_label_zh": v["spec_label_zh"],
                 "quantity_unit_zh": v["quantity_unit_zh"],

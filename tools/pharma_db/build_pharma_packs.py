@@ -64,7 +64,7 @@ STAGING_DIR_DEFAULT = REPO_ROOT / "work" / "staging"
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 4
+DATA_VERSION = 5
 DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
 DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
 
@@ -204,9 +204,27 @@ def validate_clinical_catalog(
         for cls in json.loads(m["pharma_class_codes_json"]):
             all_classes.add(str(cls).strip().upper())
 
+    seen_met_ids: set[str] = set()
+    seen_met_name_keys: dict[tuple[str, str], str] = {}
     for met in metabolites:
         if met["parent_moiety_id"] not in moieties_by_id:
             raise RuntimeError(f"代谢物 {met['metabolite_id']} 的母体不存在: {met['parent_moiety_id']}")
+        mid = met["metabolite_id"]
+        if mid in seen_met_ids:
+            raise RuntimeError(f"发现重复 active_metabolite 主键: {mid}")
+        seen_met_ids.add(mid)
+        # 防止同一母药下混入拼写不同但指代同一化学实体的同义代谢物
+        raw_en = (met.get("name_en") or "").strip()
+        if raw_en:
+            norm_en = normalize_alias(raw_en.split("(")[0])
+            if norm_en:
+                key = (met["parent_moiety_id"], norm_en)
+                if key in seen_met_name_keys:
+                    raise RuntimeError(
+                        f"母药 {met['parent_moiety_id']} 存在重复/同义活性代谢物: "
+                        f"{seen_met_name_keys[key]} 与 {mid} ({raw_en})"
+                    )
+                seen_met_name_keys[key] = mid
 
     formulations_by_id: dict[str, dict[str, Any]] = {}
     formulations_by_moiety: dict[str, list[dict[str, Any]]] = {}
@@ -219,6 +237,32 @@ def validate_clinical_catalog(
             if cid not in moieties_by_id:
                 raise RuntimeError(f"制剂 {fid} 引用未知组分: {cid}")
             formulations_by_moiety.setdefault(cid, []).append(f)
+
+        # 非 Depot 单室制剂 half_life_hours 与 ke / (CL/Vd) 自洽性校验（偏差上限 10%）
+        if (
+            int(f.get("compartment_count") or 1) == 1
+            and f.get("pk_role") != "DEPOT_FLIP_FLOP"
+            and f.get("release_mechanism") != "DEPOT"
+        ):
+            hl = f.get("half_life_hours")
+            ke = f.get("ke_hours_inv")
+            cl = f.get("clearance_l_per_h")
+            vd = f.get("vd_central_l")
+            if hl and float(hl) > 0:
+                if ke and float(ke) > 0:
+                    hl_from_ke = math.log(2.0) / float(ke)
+                    rel_diff = abs(hl_from_ke - float(hl)) / float(hl)
+                    if rel_diff > 0.10:
+                        raise RuntimeError(
+                            f"{fid} 单室 half_life_hours={hl}h 与 ln(2)/ke={hl_from_ke:.2f}h 偏差 {rel_diff:.1%} > 10%"
+                        )
+                if cl and vd and float(cl) > 0 and float(vd) > 0:
+                    hl_from_cl_vd = math.log(2.0) / (float(cl) / float(vd))
+                    rel_diff = abs(hl_from_cl_vd - float(hl)) / float(hl)
+                    if rel_diff > 0.10:
+                        raise RuntimeError(
+                            f"{fid} 单室 half_life_hours={hl}h 与 ln(2)/(CL/Vd)={hl_from_cl_vd:.2f}h 偏差 {rel_diff:.1%} > 10%"
+                        )
 
         # 二房室模型微常数数学自洽校验（判别式/特征根/CL=ke*Vd）
         if f.get("compartment_count") == 2:
@@ -276,10 +320,24 @@ def validate_clinical_catalog(
                 )
 
     target_variants = PRODUCT_VARIANTS if variants is None else variants
+    seen_approval_spec_keys: dict[tuple[str, str, str, Any], str] = {}
     for v in target_variants:
         fid = v["formulation_id"]
         if fid not in formulations_by_id:
             raise RuntimeError(f"商品变种 {v['variant_id']} 引用未知制剂: {fid}")
+        norm_app = normalize_approval_number(v.get("approval_number") or v.get("approval_number_normalized"))
+        raw_norm = v.get("approval_number_normalized")
+        if raw_norm is not None and raw_norm != norm_app:
+            raise RuntimeError(
+                f"商品 {v['variant_id']} approval_number_normalized='{raw_norm}' 未遵循统一规范格式 '{norm_app}'"
+            )
+        if norm_app:
+            dup_key = (norm_app, fid, str(v.get("spec_label_zh") or ""), v.get("units_per_pack"))
+            if dup_key in seen_approval_spec_keys:
+                raise RuntimeError(
+                    f"商品 {v['variant_id']} 与 {seen_approval_spec_keys[dup_key]} 存在同批准文号同规格重复: {dup_key}"
+                )
+            seen_approval_spec_keys[dup_key] = v["variant_id"]
         f = formulations_by_id[fid]
         comps = f.get("components") or []
         v_strength = v.get("strength_per_unit")
@@ -706,7 +764,7 @@ def build_core_pharma_db(
                     v.get("manufacturer_zh"),
                     v["origin_type"],
                     v.get("approval_number"),
-                    v.get("approval_number_normalized") or normalize_approval_number(v.get("approval_number")),
+                    normalize_approval_number(v.get("approval_number") or v.get("approval_number_normalized")),
                     v.get("insurance_code_prefix"),
                     v["spec_label_zh"],
                     v["quantity_unit_zh"],

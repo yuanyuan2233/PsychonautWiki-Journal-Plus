@@ -12,12 +12,16 @@ import re
 from typing import Any
 
 
+_APPROVAL_PREFIX_RE = re.compile(r"^(?:国药准字|进口药品注册证号|医药产品注册证号|注册证号)")
+
+
 def normalize_approval_number(raw: str | None) -> str | None:
     if not raw:
         return None
     cleaned = raw.strip().upper()
     cleaned = cleaned.replace("（", "(").replace("）", ")")
     cleaned = re.sub(r"[\s\-_()/]+", "", cleaned)
+    cleaned = _APPROVAL_PREFIX_RE.sub("", cleaned)
     return cleaned or None
 
 
@@ -715,8 +719,8 @@ CLINICAL_FORMULATIONS: list[dict[str, Any]] = [
         "kpc_hours_inv": None,
         "k13_hours_inv": None,
         "k31_hours_inv": None,
-        "clearance_l_per_h": 30.0,
-        "vd_central_l": 21.0,
+        "clearance_l_per_h": None,
+        "vd_central_l": None,
         "lag_time_hours": 1.0,
         "release_duration_hours": 0.0,
         "bioavailability_fraction": 0.40,
@@ -1045,8 +1049,8 @@ CLINICAL_FORMULATIONS: list[dict[str, Any]] = [
         "kpc_hours_inv": None,
         "k13_hours_inv": None,
         "k31_hours_inv": None,
-        "clearance_l_per_h": 15.0,
-        "vd_central_l": 38.0,
+        "clearance_l_per_h": None,
+        "vd_central_l": None,
         "lag_time_hours": 0.0,
         "release_duration_hours": 0.0,
         "bioavailability_fraction": 0.70,
