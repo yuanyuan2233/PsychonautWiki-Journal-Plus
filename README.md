@@ -11,7 +11,7 @@
 
 ## 项目背景与维护声明
 
-PsychonautWiki Journal 原由 Isaak Hanimann 开源维护（至 v11.11 版本）。**PsychonautWiki Journal Plus** 为该工具在开源社区的长期独立延续与功能增强分支（当前版本 `v14.1.0`）。
+PsychonautWiki Journal 原由 Isaak Hanimann 开源维护（至 v11.11 版本）。**PsychonautWiki Journal Plus** 为该工具在开源社区的长期独立延续与功能增强分支（当前版本 `v14.2.0`）。
 
 本项目遵循 GNU General Public License v3.0 协议持续维护，秉持以下原则：
 - **完全开源**：应用源码、离线药理数据库构建管道与双语一致性校验测试公开透明；

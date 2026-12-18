@@ -18,8 +18,8 @@ android {
         applicationId = "com.isaakhanimann.journal"
         minSdk = 26
         targetSdk = 35
-        versionCode = 76
-        versionName = "14.1.0"
+        versionCode = 77
+        versionName = "14.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
