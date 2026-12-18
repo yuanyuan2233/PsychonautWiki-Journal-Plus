@@ -109,15 +109,20 @@ object PharmaCoreModule {
             } else {
                 null
             }
-            val mapping = directMapping ?: if (
-                parsed.codeType == BatchCodeType.EAN_13 && !parsed.gtin.isNullOrBlank()
-            ) {
-                catalogReader.resolvePackageCode(PackageCodeType.GS1_GTIN, parsed.gtin)
-            } else {
-                null
+            val mapping = directMapping ?: when {
+                parsed.codeType == BatchCodeType.EAN_13 && !parsed.gtin.isNullOrBlank() -> {
+                    catalogReader.resolvePackageCode(PackageCodeType.GS1_GTIN, parsed.gtin)
+                }
+                parsed.codeType == BatchCodeType.GS1_DM &&
+                    !parsed.gtin.isNullOrBlank() &&
+                    parsed.gtin.length == 14 &&
+                    parsed.gtin.startsWith('0') -> {
+                    catalogReader.resolvePackageCode(PackageCodeType.EAN_13, parsed.gtin.substring(1))
+                }
+                else -> null
             }
             val variant = mapping?.let { catalogReader.getVariantById(it.variantId) }
-            val formulation = variant?.let { catalogReader.getFormulationDetail(it.formulationId)?.formulation }
+            val formulation = variant?.let { catalogReader.getFormulationById(it.formulationId) }
             return ResolvedDrugCodeResult(
                 parsedCode = parsed,
                 matchedFormulation = formulation,

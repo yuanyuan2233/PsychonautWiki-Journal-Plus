@@ -1,0 +1,1098 @@
+package com.isaakhanimann.journal.data.substances.repositories
+
+import androidx.compose.ui.graphics.Color
+import com.isaakhanimann.journal.data.catalog.ActiveMetaboliteDto
+import com.isaakhanimann.journal.data.catalog.ActiveMoietyDto
+import com.isaakhanimann.journal.data.catalog.ClinicalCatalogSnapshot
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
+import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
+import com.isaakhanimann.journal.data.catalog.DrugInteractionRuleDto
+import com.isaakhanimann.journal.data.catalog.FormulationComponentDto
+import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
+import com.isaakhanimann.journal.data.catalog.InteractionTargetType
+import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
+import com.isaakhanimann.journal.data.substances.AdministrationRoute
+import com.isaakhanimann.journal.data.substances.classes.ActiveMetabolite
+import com.isaakhanimann.journal.data.substances.classes.Category
+import com.isaakhanimann.journal.data.substances.classes.Interactions
+import com.isaakhanimann.journal.data.substances.classes.Pharmacokinetics
+import com.isaakhanimann.journal.data.substances.classes.ReceptorTarget
+import com.isaakhanimann.journal.data.substances.classes.Substance
+import com.isaakhanimann.journal.data.substances.classes.SubstanceFile
+import com.isaakhanimann.journal.data.substances.classes.roa.Bioavailability
+import com.isaakhanimann.journal.data.substances.classes.roa.Roa
+import com.isaakhanimann.journal.data.substances.classes.roa.RoaDose
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * 纯 Kotlin 临床药理目录融合适配器：
+ * 将只读分片库 [ClinicalCatalogSnapshot]（含 core-pharma 与已导入扩展分片包）物化为标准 [Substance]，
+ * 增量融合进现有 [SubstanceFile]：
+ * 1. 完整保留原有 Substances.json 全部物质（含所有精神活性与既有条目），绝不删除或覆盖；
+ * 2. 严格执行全局唯一 Substance.name 归一化去重，杜绝 LazyColumn 重复键闪退；
+ * 3. 双语文案委托 [UnitAndProfileLocalization]，保持本文件代码零硬编码中文。
+ */
+object ClinicalCatalogSubstanceAdapter {
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val STRIP_KEY_REGEX = Regex("[\\s\\-_/\uFF08\uFF09()\\[\\]\u3010\u3011,\uFF0C.\u3002'\u2019]+")
+    private val PAREN_CONTENT_REGEX = Regex("[\\(\uFF08][^\\)\uFF09]*[\\)\uFF09]")
+    private val CJK_REGEX = Regex("[\\u4E00-\\u9FFF]")
+
+    private val CLINICAL_CATEGORY_COLORS: Map<String, Color> = mapOf(
+        "clinical" to Color(0xFF26A69A),
+        "cardiovascular" to Color(0xFFE53935),
+        "antihypertensive" to Color(0xFFEF5350),
+        "anticoagulant" to Color(0xFFC62828),
+        "antiplatelet" to Color(0xFFD81B60),
+        "lipid-lowering" to Color(0xFFFB8C00),
+        "antidiabetic" to Color(0xFF00897B),
+        "antibiotic" to Color(0xFF43A047),
+        "antiviral" to Color(0xFF2E7D32),
+        "antifungal" to Color(0xFF558B2F),
+        "analgesic" to Color(0xFFFF7043),
+        "anti-inflammatory" to Color(0xFFF4511E),
+        "gastrointestinal" to Color(0xFF8D6E63),
+        "respiratory" to Color(0xFF039BE5),
+        "antihistamine" to Color(0xFF29B6F6),
+        "endocrine" to Color(0xFFAB47BC),
+        "immunosuppressant" to Color(0xFF5E35B1),
+        "anticonvulsant" to Color(0xFF3949AB),
+        "antimigraine" to Color(0xFF7E57C2),
+        "antiparkinsonian" to Color(0xFF5C6BC0),
+        "muscle-relaxant" to Color(0xFF78909C),
+        "urologic" to Color(0xFF00ACC1),
+        "anesthetic" to Color(0xFF546E7A),
+        "vitamin-supplement" to Color(0xFF7CB342),
+        "tcm-compound" to Color(0xFF689F38),
+    )
+
+    private val CYP_ROLE_KEYS = listOf(
+        "substrates",
+        "strongInhibitors",
+        "moderateInhibitors",
+        "weakInhibitors",
+        "strongInducers",
+        "moderateInducers",
+    )
+
+    fun merge(
+        baseFile: SubstanceFile,
+        snapshot: ClinicalCatalogSnapshot,
+        isZh: Boolean,
+    ): SubstanceFile {
+        if (snapshot.moieties.isEmpty() && snapshot.formulations.isEmpty()) {
+            return baseFile
+        }
+
+        val existingMatchKeys = HashSet<String>(baseFile.substances.size * 6)
+        val emittedLowerNames = HashSet<String>(baseFile.substances.size * 2)
+        for (sub in baseFile.substances) {
+            emittedLowerNames.add(sub.name.trim().lowercase(Locale.ROOT))
+            registerMatchKeys(existingMatchKeys, sub.name)
+            SubstanceLocalizationHelper.getCanonicalEnglishName(sub.name)?.let {
+                registerMatchKeys(existingMatchKeys, it)
+            }
+            for (alias in sub.commonNames) {
+                if (isReadableAlias(alias)) {
+                    registerMatchKeys(existingMatchKeys, alias)
+                }
+            }
+        }
+
+        val moietiesById = snapshot.moieties.associateBy { it.moietyId }
+        val formulationsById = snapshot.formulations.associateBy { it.formulationId }
+        val metabolitesByParent = snapshot.metabolites.groupBy { it.parentMoietyId }
+        val componentsByFormulation = snapshot.components.groupBy { it.formulationId }
+        val componentsByMoiety = snapshot.components.groupBy { it.moietyId }
+
+        val aliasesByMoiety = HashMap<String, MutableList<String>>()
+        val aliasesByFormulation = HashMap<String, MutableList<String>>()
+        for (a in snapshot.aliases) {
+            val text = a.displayAlias.trim()
+            if (!isReadableAlias(text)) continue
+            when (a.targetType) {
+                "MOIETY" -> aliasesByMoiety.getOrPut(a.targetId) { ArrayList() }.add(text)
+                "FORMULATION" -> aliasesByFormulation.getOrPut(a.targetId) { ArrayList() }.add(text)
+            }
+        }
+
+        val interactionRuleIndex = buildInteractionRuleIndex(snapshot.interactionRules)
+        val addedSubstances = ArrayList<Substance>()
+        val referencedCategoryKeys = LinkedHashSet<String>()
+
+        for (moiety in snapshot.moieties) {
+            val moietyAliases = aliasesByMoiety[moiety.moietyId].orEmpty()
+            if (isAlreadyPresentInBase(moiety, moietyAliases, existingMatchKeys)) {
+                continue
+            }
+
+            val linkedFormulations = componentsByMoiety[moiety.moietyId]
+                .orEmpty()
+                .mapNotNull { formulationsById[it.formulationId] }
+                .distinctBy { it.formulationId }
+                .sortedWith(compareBy<ClinicalFormulationDto> { it.isCompound }.thenBy { it.formulationId })
+
+            val primaryFormulations = linkedFormulations.filter { !it.isCompound }.ifEmpty { linkedFormulations }
+            val canonicalName = pickUniqueSubstanceName(
+                preferredEn = moiety.canonicalNameEn,
+                fallbackInn = moiety.innName,
+                fallbackZh = moiety.canonicalNameZh,
+                emittedLowerNames = emittedLowerNames
+            ) ?: continue
+
+            val classCodes = parseStringArray(moiety.pharmaClassCodesJson)
+            val categories = mapClinicalCategories(
+                atcCode = moiety.atcCode,
+                classCodes = classCodes,
+                isTcm = moiety.moietyId.startsWith("moi:tcm_")
+            )
+            referencedCategoryKeys.addAll(categories)
+
+            val commonNames = buildCommonNamesForMoiety(
+                canonicalName = canonicalName,
+                moiety = moiety,
+                moietyAliases = moietyAliases,
+                formulations = primaryFormulations,
+                brandsByFormulation = snapshot.brandNamesByFormulationId,
+                isZh = isZh
+            )
+
+            val roas = buildRoasFromFormulations(
+                formulations = primaryFormulations,
+                componentsByFormulation = componentsByFormulation,
+                targetMoietyId = moiety.moietyId
+            )
+
+            val interactions = buildInteractionsForMoiety(
+                moiety = moiety,
+                classCodes = classCodes,
+                formulations = primaryFormulations,
+                ruleIndex = interactionRuleIndex,
+                moietiesById = moietiesById,
+                isZh = isZh
+            )
+
+            val pk = buildPharmacokineticsForMoiety(
+                moiety = moiety,
+                formulations = primaryFormulations,
+                metabolites = metabolitesByParent[moiety.moietyId].orEmpty(),
+                brands = primaryFormulations.flatMap { snapshot.brandNamesByFormulationId[it.formulationId].orEmpty() },
+                isZh = isZh
+            )
+
+            val sub = Substance(
+                name = canonicalName,
+                commonNames = commonNames,
+                url = "",
+                isApproved = true,
+                tolerance = null,
+                crossTolerances = emptyList(),
+                addictionPotential = null,
+                toxicities = emptyList(),
+                categories = categories,
+                summary = buildMoietySummary(moiety, classCodes, primaryFormulations, isZh),
+                effectsSummary = null,
+                dosageRemark = buildDosageRemark(primaryFormulations, componentsByFormulation, moietiesById, isZh),
+                generalRisks = buildMoietyRisks(moiety, primaryFormulations, isZh),
+                longtermRisks = null,
+                saferUse = emptyList(),
+                interactions = interactions,
+                roas = roas,
+                pharmacokinetics = pk,
+            )
+
+            emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
+            registerMatchKeys(existingMatchKeys, canonicalName)
+            registerMatchKeys(existingMatchKeys, moiety.canonicalNameZh)
+            addedSubstances.add(sub)
+        }
+
+        val compoundGroups = snapshot.formulations
+            .filter { it.isCompound || it.formulationId.startsWith("frm:tcm_") }
+            .groupBy { compoundGroupKey(it) }
+
+        for ((_, groupFormulations) in compoundGroups) {
+            val primary = groupFormulations.first()
+            val formAliases = groupFormulations.flatMap { aliasesByFormulation[it.formulationId].orEmpty() }
+            val candidateKeys = listOfNotNull(
+                primary.genericNameEn,
+                primary.genericNameZh,
+                *formAliases.toTypedArray()
+            )
+            if (candidateKeys.any { normalizeMatchKey(it) in existingMatchKeys }) {
+                continue
+            }
+
+            val canonicalName = pickUniqueSubstanceName(
+                preferredEn = primary.genericNameEn,
+                fallbackInn = null,
+                fallbackZh = primary.genericNameZh,
+                emittedLowerNames = emittedLowerNames
+            ) ?: continue
+
+            val isTcm = primary.formulationId.startsWith("frm:tcm_")
+            val compMoieties = groupFormulations
+                .flatMap { componentsByFormulation[it.formulationId].orEmpty() }
+                .mapNotNull { moietiesById[it.moietyId] }
+                .distinctBy { it.moietyId }
+            val allClassCodes = compMoieties.flatMap { parseStringArray(it.pharmaClassCodesJson) }.distinct()
+            val primaryAtc = compMoieties.firstNotNullOfOrNull { it.atcCode }
+
+            val categories = mapClinicalCategories(
+                atcCode = primaryAtc,
+                classCodes = allClassCodes,
+                isTcm = isTcm
+            )
+            referencedCategoryKeys.addAll(categories)
+
+            val commonNames = buildCommonNamesForCompound(
+                canonicalName = canonicalName,
+                formulations = groupFormulations,
+                formAliases = formAliases,
+                brandsByFormulation = snapshot.brandNamesByFormulationId,
+                isZh = isZh
+            )
+
+            val roas = buildRoasFromFormulations(
+                formulations = groupFormulations,
+                componentsByFormulation = componentsByFormulation,
+                targetMoietyId = null
+            )
+
+            val interactions = buildInteractionsForCompound(
+                compMoieties = compMoieties,
+                formulations = groupFormulations,
+                ruleIndex = interactionRuleIndex,
+                moietiesById = moietiesById,
+                isZh = isZh
+            )
+
+            val pk = buildPharmacokineticsForCompound(
+                primary = primary,
+                compMoieties = compMoieties,
+                metabolitesByParent = metabolitesByParent,
+                brands = groupFormulations.flatMap { snapshot.brandNamesByFormulationId[it.formulationId].orEmpty() },
+                isZh = isZh
+            )
+
+            val sub = Substance(
+                name = canonicalName,
+                commonNames = commonNames,
+                url = "",
+                isApproved = true,
+                tolerance = null,
+                crossTolerances = emptyList(),
+                addictionPotential = null,
+                toxicities = emptyList(),
+                categories = categories,
+                summary = buildCompoundSummary(primary, compMoieties, isTcm, isZh),
+                effectsSummary = null,
+                dosageRemark = buildDosageRemark(groupFormulations, componentsByFormulation, moietiesById, isZh),
+                generalRisks = buildCompoundRisks(groupFormulations, compMoieties, isZh),
+                longtermRisks = null,
+                saferUse = emptyList(),
+                interactions = interactions,
+                roas = roas,
+                pharmacokinetics = pk,
+            )
+
+            emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
+            registerMatchKeys(existingMatchKeys, canonicalName)
+            registerMatchKeys(existingMatchKeys, primary.genericNameZh)
+            addedSubstances.add(sub)
+        }
+
+        if (addedSubstances.isEmpty()) {
+            return baseFile
+        }
+
+        val mergedCategories = ArrayList<Category>(baseFile.categories.size + CLINICAL_CATEGORY_COLORS.size)
+        mergedCategories.addAll(baseFile.categories)
+        val existingCatKeys = baseFile.categories
+            .mapTo(HashSet()) { SubstanceFile.normalizeCategoryKey(it.name) }
+
+        for (catKey in referencedCategoryKeys) {
+            val norm = SubstanceFile.normalizeCategoryKey(catKey)
+            if (norm in existingCatKeys) continue
+            mergedCategories.add(
+                Category(
+                    name = catKey,
+                    description = UnitAndProfileLocalization.clinicalCategoryDescription(catKey, isZh),
+                    url = null,
+                    color = CLINICAL_CATEGORY_COLORS[catKey] ?: Color(0xFF26A69A)
+                )
+            )
+            existingCatKeys.add(norm)
+        }
+
+        return SubstanceFile(
+            categories = mergedCategories,
+            substances = baseFile.substances + addedSubstances
+        )
+    }
+
+    private fun isAlreadyPresentInBase(
+        moiety: ActiveMoietyDto,
+        aliases: List<String>,
+        existingMatchKeys: Set<String>
+    ): Boolean {
+        val candidates = ArrayList<String>(aliases.size + 4)
+        moiety.canonicalNameEn?.let { candidates.add(it) }
+        moiety.innName?.let { candidates.add(it) }
+        candidates.add(moiety.canonicalNameZh)
+        val slug = moiety.moietyId.removePrefix("moi:")
+        if (slug.isNotBlank()) {
+            candidates.add(slug)
+            candidates.add(slug.replace('_', ' '))
+        }
+        candidates.addAll(aliases)
+        for (c in candidates) {
+            val k = normalizeMatchKey(c)
+            if (k.isNotEmpty() && k in existingMatchKeys) {
+                return true
+            }
+            SubstanceLocalizationHelper.getCanonicalEnglishName(c)?.let { canonical ->
+                val ck = normalizeMatchKey(canonical)
+                if (ck.isNotEmpty() && ck in existingMatchKeys) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun pickUniqueSubstanceName(
+        preferredEn: String?,
+        fallbackInn: String?,
+        fallbackZh: String,
+        emittedLowerNames: Set<String>
+    ): String? {
+        val raw = preferredEn?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackInn?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackZh.trim().takeIf { it.isNotEmpty() }
+            ?: return null
+        if (raw.lowercase(Locale.ROOT) !in emittedLowerNames) {
+            return raw
+        }
+        return fallbackInn?.trim()?.takeIf { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in emittedLowerNames }
+            ?: fallbackZh.trim().takeIf { it.isNotEmpty() && it.lowercase(Locale.ROOT) !in emittedLowerNames }
+    }
+
+    private fun compoundGroupKey(formulation: ClinicalFormulationDto): String {
+        val parts = formulation.formulationId.split(':')
+        if (parts.size >= 2) {
+            return "${parts[0]}:${parts[1]}"
+        }
+        return formulation.formulationId
+    }
+
+    private fun buildCommonNamesForMoiety(
+        canonicalName: String,
+        moiety: ActiveMoietyDto,
+        moietyAliases: List<String>,
+        formulations: List<ClinicalFormulationDto>,
+        brandsByFormulation: Map<String, List<String>>,
+        isZh: Boolean,
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        val canonicalLower = canonicalName.lowercase(Locale.ROOT)
+        fun addClean(raw: String?) {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty() || trimmed.lowercase(Locale.ROOT) == canonicalLower) return
+            if (!isReadableAlias(trimmed)) return
+            ordered.add(trimmed)
+        }
+        addClean(moiety.canonicalNameZh)
+        addClean(moiety.canonicalNameEn)
+        addClean(moiety.innName)
+        for (a in moietyAliases) addClean(a)
+        for (f in formulations) {
+            for (brand in brandsByFormulation[f.formulationId].orEmpty()) {
+                if (isZh || !CJK_REGEX.containsMatchIn(brand)) {
+                    addClean(brand)
+                }
+            }
+        }
+        return ordered.take(18)
+    }
+
+    private fun buildCommonNamesForCompound(
+        canonicalName: String,
+        formulations: List<ClinicalFormulationDto>,
+        formAliases: List<String>,
+        brandsByFormulation: Map<String, List<String>>,
+        isZh: Boolean,
+    ): List<String> {
+        val ordered = LinkedHashSet<String>()
+        val canonicalLower = canonicalName.lowercase(Locale.ROOT)
+        fun addClean(raw: String?) {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty() || trimmed.lowercase(Locale.ROOT) == canonicalLower) return
+            if (!isReadableAlias(trimmed)) return
+            ordered.add(trimmed)
+        }
+        for (f in formulations) {
+            addClean(f.genericNameZh)
+            addClean(f.genericNameEn)
+        }
+        for (a in formAliases) addClean(a)
+        for (f in formulations) {
+            for (brand in brandsByFormulation[f.formulationId].orEmpty()) {
+                if (isZh || !CJK_REGEX.containsMatchIn(brand)) {
+                    addClean(brand)
+                }
+            }
+        }
+        return ordered.take(18)
+    }
+
+    private fun buildRoasFromFormulations(
+        formulations: List<ClinicalFormulationDto>,
+        componentsByFormulation: Map<String, List<FormulationComponentDto>>,
+        targetMoietyId: String?
+    ): List<Roa> {
+        if (formulations.isEmpty()) {
+            return emptyList()
+        }
+        val grouped = LinkedHashMap<AdministrationRoute, MutableList<ClinicalFormulationDto>>()
+        for (f in formulations) {
+            val mappedRoute = mapClinicalRoute(f.route) ?: continue
+            grouped.getOrPut(mappedRoute) { ArrayList() }.add(f)
+        }
+        if (grouped.isEmpty()) {
+            return emptyList()
+        }
+        return grouped.map { (route, routeFormulations) ->
+            val preferredUnit = resolvePreferredUnit(routeFormulations, componentsByFormulation, targetMoietyId)
+            val bioValues = routeFormulations.mapNotNull { it.bioavailabilityFraction }
+                .filter { it.isFinite() && it > 0.0 && it <= 1.0 }
+                .map { (it * 100.0).coerceIn(1.0, 100.0) }
+            val bio = if (bioValues.isNotEmpty()) {
+                Bioavailability(min = bioValues.min(), max = bioValues.max())
+            } else {
+                null
+            }
+            Roa(
+                route = route,
+                roaDose = RoaDose(
+                    units = preferredUnit,
+                    lightMin = null,
+                    commonMin = null,
+                    strongMin = null,
+                    heavyMin = null
+                ),
+                roaDuration = null,
+                bioavailability = bio
+            )
+        }
+    }
+
+    private fun resolvePreferredUnit(
+        formulations: List<ClinicalFormulationDto>,
+        componentsByFormulation: Map<String, List<FormulationComponentDto>>,
+        targetMoietyId: String?
+    ): String {
+        for (f in formulations) {
+            val comps = componentsByFormulation[f.formulationId].orEmpty()
+            val targetComp = if (targetMoietyId != null) {
+                comps.firstOrNull { it.moietyId == targetMoietyId } ?: comps.firstOrNull()
+            } else {
+                comps.firstOrNull()
+            }
+            val rawUnit = targetComp?.strengthUnit?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawUnit != null) {
+                return when (rawUnit.lowercase(Locale.ROOT)) {
+                    "ug", "mcg", "\u03bcg", "\u00b5g" -> "\u00b5g"
+                    "mg" -> "mg"
+                    "g" -> "g"
+                    "ml" -> "mL"
+                    "u/ml", "iu/ml", "u", "iu" -> "U"
+                    else -> rawUnit
+                }
+            }
+        }
+        return "mg"
+    }
+
+    private fun mapClinicalRoute(rawRoute: String): AdministrationRoute? {
+        return when (rawRoute.trim().uppercase(Locale.ROOT)) {
+            "ORAL" -> AdministrationRoute.ORAL
+            "SUBLINGUAL" -> AdministrationRoute.SUBLINGUAL
+            "BUCCAL" -> AdministrationRoute.BUCCAL
+            "NASAL", "INSUFFLATED" -> AdministrationRoute.INSUFFLATED
+            "RECTAL" -> AdministrationRoute.RECTAL
+            "TRANSDERMAL" -> AdministrationRoute.TRANSDERMAL
+            "SUBCUTANEOUS" -> AdministrationRoute.SUBCUTANEOUS
+            "INTRAMUSCULAR" -> AdministrationRoute.INTRAMUSCULAR
+            "INTRAVENOUS" -> AdministrationRoute.INTRAVENOUS
+            "INHALATION", "INHALED" -> AdministrationRoute.INHALED
+            "SMOKED" -> AdministrationRoute.SMOKED
+            // 局部外用 (TOPICAL)、眼用 (OPHTHALMIC) 及未识别途径不可强行归入透皮或口服系统药代模型
+            else -> null
+        }
+    }
+
+    private fun mapClinicalCategories(
+        atcCode: String?,
+        classCodes: List<String>,
+        isTcm: Boolean
+    ): List<String> {
+        val cats = LinkedHashSet<String>()
+        if (isTcm) {
+            cats.add("tcm-compound")
+        }
+        val upperClasses = classCodes.map { it.trim().uppercase(Locale.ROOT) }.toSet()
+
+        fun hasAny(vararg tokens: String): Boolean =
+            upperClasses.any { cls -> tokens.any { tok -> cls.contains(tok) } }
+
+        if (hasAny("ANTIBIOTIC", "PENICILLIN", "CEPHALOSPORIN", "MACROLIDE", "FLUOROQUINOLONE", "TETRACYCLINE", "CARBAPENEM", "LINCOSAMIDE", "NITROIMIDAZOLE", "SULFONAMIDE", "ANTIBACTERIAL")) {
+            cats.add("antibiotic")
+        }
+        if (hasAny("ANTIVIRAL", "HIV_", "NUCLEOSIDE_ANALOGUE")) cats.add("antiviral")
+        if (hasAny("ANTIFUNGAL", "AZOLE_ANTIFUNGAL")) cats.add("antifungal")
+        if (hasAny("ANTICOAGULANT", "DOAC", "FACTOR_XA", "VITAMIN_K_ANTAGONIST", "THROMBIN")) cats.add("anticoagulant")
+        if (hasAny("ANTIPLATELET", "P2Y12")) cats.add("antiplatelet")
+        if (hasAny("ANTIHYPERTENSIVE", "ACEI", "ARB", "CCB", "BETA_BLOCKER", "DIURETIC")) cats.add("antihypertensive")
+        if (hasAny("STATIN", "FIBRATE", "LIPID", "HMG_COA")) cats.add("lipid-lowering")
+        if (hasAny("ANTIARRHYTHMIC", "ORGANIC_NITRATE", "CARDIAC", "VASODILATOR", "PULMONARY_ANTIHYPERTENSIVE")) cats.add("cardiovascular")
+        if (hasAny("ANTIDIABETIC", "INSULIN", "SGLT2", "GLP1", "DPP4", "BIGUANIDE", "SULFONYLUREA", "MEGLITINIDE", "ALPHA_GLUCOSIDASE", "THIAZOLIDINEDIONE")) cats.add("antidiabetic")
+        if (hasAny("NSAID", "GLUCOCORTICOID", "CORTICOSTEROID", "ANTIGOUT")) cats.add("anti-inflammatory")
+        if (hasAny("ANALGESIC", "OPIOID")) cats.add("analgesic")
+        if (hasAny("OPIOID")) cats.add("opioid")
+        if (hasAny("PPI", "PCAB", "H2_ANTAGONIST", "ACID_SUPPRESSANT", "ANTIEMETIC", "PROKINETIC", "ANTIDIARRHEAL", "BILE_ACID", "HEPATOPROTECTIVE")) cats.add("gastrointestinal")
+        if (hasAny("BRONCHODILATOR", "SABA", "LABA", "SAMA", "LAMA", "MUCOLYTIC", "EXPECTORANT", "LEUKOTRIENE", "ANTITUSSIVE")) cats.add("respiratory")
+        if (hasAny("ANTIHISTAMINE")) cats.add("antihistamine")
+        if (hasAny("ANTIDEPRESSANT", "SSRI", "SNRI", "TCA", "MAOI", "SPARI", "NDRI", "SARI", "NASSA")) cats.add("antidepressant")
+        if (hasAny("ANTIPSYCHOTIC")) cats.add("antipsychotic")
+        if (hasAny("BENZODIAZEPINE")) cats.add("benzodiazepine")
+        if (hasAny("ANXIOLYTIC")) cats.add("anxiolytic")
+        if (hasAny("HYPNOTIC", "SEDATIVE", "Z_DRUG", "BARBITURATE")) cats.add("sedative")
+        if (hasAny("ANTICONVULSANT", "ANTIEPILEPTIC")) cats.add("anticonvulsant")
+        if (hasAny("ANTIMIGRAINE", "TRIPTAN", "CGRP")) cats.add("antimigraine")
+        if (hasAny("ANTIPARKINSONIAN", "DOPAMINE_AGONIST", "COMT_INHIBITOR")) cats.add("antiparkinsonian")
+        if (hasAny("MUSCLE_RELAXANT")) cats.add("muscle-relaxant")
+        if (hasAny("IMMUNOSUPPRESSANT", "CALCINEURIN", "MTOR", "IMPDH")) cats.add("immunosuppressant")
+        if (hasAny("THYROID", "ANTITHYROID", "BISPHOSPHONATE", "HRT", "PROGESTIN", "ESTROGEN", "ANDROGEN", "ANTIANDROGEN", "SERM")) cats.add("endocrine")
+        if (hasAny("PDE5", "BETA3_AGONIST", "ALPHA_BLOCKER", "5_ALPHA_REDUCTASE")) cats.add("urologic")
+        if (hasAny("LOCAL_ANESTHETIC", "ANESTHETIC")) cats.add("anesthetic")
+        if (hasAny("VITAMIN", "MINERAL", "ANTIOXIDANT", "FLAVONOID")) cats.add("vitamin-supplement")
+        if (hasAny("NOOTROPIC", "CHOLINESTERASE", "ANTI_DEMENTIA")) cats.add("nootropic")
+
+        val atc = atcCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (cats.isEmpty() && atc.isNotEmpty()) {
+            when (atc.first()) {
+                'A' -> cats.add("gastrointestinal")
+                'B' -> cats.add("anticoagulant")
+                'C' -> cats.add("cardiovascular")
+                'G' -> cats.add("urologic")
+                'H' -> cats.add("endocrine")
+                'J' -> cats.add("antibiotic")
+                'L' -> cats.add("immunosuppressant")
+                'M' -> cats.add("anti-inflammatory")
+                'N' -> cats.add("clinical")
+                'R' -> cats.add("respiratory")
+            }
+        }
+        cats.add("clinical")
+        return cats.take(4)
+    }
+
+    private class InteractionRuleIndex(
+        val byMoiety: Map<String, List<DrugInteractionRuleDto>>,
+        val byPharmaClass: Map<String, List<DrugInteractionRuleDto>>,
+        val byCypSubstrate: Map<String, List<DrugInteractionRuleDto>>,
+    )
+
+    private fun buildInteractionRuleIndex(rules: List<DrugInteractionRuleDto>): InteractionRuleIndex {
+        val byMoiety = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+        val byPharmaClass = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+        val byCypSubstrate = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+
+        fun indexEndpoint(type: InteractionTargetType, rawId: String, rule: DrugInteractionRuleDto) {
+            val trimmed = rawId.trim()
+            if (trimmed.isEmpty()) return
+            when (type) {
+                InteractionTargetType.MOIETY ->
+                    byMoiety.getOrPut(trimmed.lowercase(Locale.ROOT)) { ArrayList() }.add(rule)
+                InteractionTargetType.PHARMA_CLASS ->
+                    byPharmaClass.getOrPut(trimmed.uppercase(Locale.ROOT)) { ArrayList() }.add(rule)
+                InteractionTargetType.CYP_SUBSTRATE ->
+                    byCypSubstrate.getOrPut(trimmed.uppercase(Locale.ROOT)) { ArrayList() }.add(rule)
+            }
+        }
+
+        for (rule in rules) {
+            if (rule.severityLevel == InteractionSeverityLevel.INFO) continue
+            indexEndpoint(rule.subjectType, rule.subjectId, rule)
+            indexEndpoint(rule.objectType, rule.objectId, rule)
+        }
+
+        return InteractionRuleIndex(
+            byMoiety = byMoiety,
+            byPharmaClass = byPharmaClass,
+            byCypSubstrate = byCypSubstrate,
+        )
+    }
+
+    private fun buildInteractionsForMoiety(
+        moiety: ActiveMoietyDto,
+        classCodes: List<String>,
+        formulations: List<ClinicalFormulationDto>,
+        ruleIndex: InteractionRuleIndex,
+        moietiesById: Map<String, ActiveMoietyDto>,
+        isZh: Boolean
+    ): Interactions? {
+        val midLower = moiety.moietyId.trim().lowercase(Locale.ROOT)
+        val upperClasses = classCodes.map { it.trim().uppercase(Locale.ROOT) }.toSet()
+        val cypSubstrates = parseCypMap(moiety.cyp450ProfileJson)["substrates"]
+            .orEmpty().map { it.trim().uppercase(Locale.ROOT) }.toSet()
+        val availableRoutes = formulations
+            .map { it.route.trim().uppercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val candidateRules = LinkedHashSet<DrugInteractionRuleDto>()
+        ruleIndex.byMoiety[midLower]?.let { candidateRules.addAll(it) }
+        for (cls in upperClasses) {
+            ruleIndex.byPharmaClass[cls]?.let { candidateRules.addAll(it) }
+        }
+        for (enz in cypSubstrates) {
+            ruleIndex.byCypSubstrate[enz]?.let { candidateRules.addAll(it) }
+        }
+        if (candidateRules.isEmpty()) return null
+
+        val dangerous = LinkedHashSet<String>()
+        val unsafe = LinkedHashSet<String>()
+        val uncertain = LinkedHashSet<String>()
+
+        fun matches(type: InteractionTargetType, id: String): Boolean = when (type) {
+            InteractionTargetType.MOIETY -> id.trim().lowercase(Locale.ROOT) == midLower
+            InteractionTargetType.PHARMA_CLASS -> id.trim().uppercase(Locale.ROOT) in upperClasses
+            InteractionTargetType.CYP_SUBSTRATE -> id.trim().uppercase(Locale.ROOT) in cypSubstrates
+        }
+
+        for (rule in candidateRules) {
+            val requiredSubjectRoute = rule.subjectRoute?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val subjectRouteCompatible = requiredSubjectRoute == null ||
+                availableRoutes.isEmpty() ||
+                requiredSubjectRoute in availableRoutes
+            val hitSubject = matches(rule.subjectType, rule.subjectId) && subjectRouteCompatible
+            val hitObject = matches(rule.objectType, rule.objectId)
+            if (!hitSubject && !hitObject) continue
+
+            val otherLabel = if (hitSubject && !hitObject) {
+                formatTargetLabel(rule.objectType, rule.objectId, moietiesById, isZh)
+            } else if (hitObject && !hitSubject) {
+                formatTargetLabel(rule.subjectType, rule.subjectId, moietiesById, isZh)
+            } else {
+                formatTargetLabel(rule.objectType, rule.objectId, moietiesById, isZh)
+            }
+
+            val entry = otherLabel.trim()
+            if (entry.isEmpty()) continue
+            when (rule.severityLevel) {
+                InteractionSeverityLevel.DANGEROUS -> dangerous.add(entry)
+                InteractionSeverityLevel.UNSAFE -> unsafe.add(entry)
+                InteractionSeverityLevel.CAUTION -> uncertain.add(entry)
+                InteractionSeverityLevel.INFO -> continue
+            }
+        }
+
+        if (dangerous.isEmpty() && unsafe.isEmpty() && uncertain.isEmpty()) return null
+        return Interactions(
+            dangerous = dangerous.take(20),
+            unsafe = unsafe.take(20),
+            uncertain = uncertain.take(20)
+        )
+    }
+
+    private fun buildInteractionsForCompound(
+        compMoieties: List<ActiveMoietyDto>,
+        formulations: List<ClinicalFormulationDto>,
+        ruleIndex: InteractionRuleIndex,
+        moietiesById: Map<String, ActiveMoietyDto>,
+        isZh: Boolean
+    ): Interactions? {
+        if (compMoieties.isEmpty()) return null
+        val dangerous = LinkedHashSet<String>()
+        val unsafe = LinkedHashSet<String>()
+        val uncertain = LinkedHashSet<String>()
+        for (m in compMoieties) {
+            val subInter = buildInteractionsForMoiety(
+                moiety = m,
+                classCodes = parseStringArray(m.pharmaClassCodesJson),
+                formulations = formulations,
+                ruleIndex = ruleIndex,
+                moietiesById = moietiesById,
+                isZh = isZh
+            ) ?: continue
+            dangerous.addAll(subInter.dangerous)
+            unsafe.addAll(subInter.unsafe)
+            uncertain.addAll(subInter.uncertain)
+        }
+        if (dangerous.isEmpty() && unsafe.isEmpty() && uncertain.isEmpty()) return null
+        return Interactions(
+            dangerous = dangerous.take(20),
+            unsafe = unsafe.take(20),
+            uncertain = uncertain.take(20)
+        )
+    }
+
+    private fun formatTargetLabel(
+        type: InteractionTargetType,
+        id: String,
+        moietiesById: Map<String, ActiveMoietyDto>,
+        isZh: Boolean
+    ): String {
+        return when (type) {
+            InteractionTargetType.MOIETY -> moietiesById[id]?.localizedName(isZh)
+                ?: id.removePrefix("moi:").replace('_', ' ')
+            InteractionTargetType.PHARMA_CLASS -> UnitAndProfileLocalization.localizePharmaClass(id, isZh)
+            InteractionTargetType.CYP_SUBSTRATE -> UnitAndProfileLocalization.formatClinicalCypSubstrateLabel(id, isZh)
+        }
+    }
+
+    private fun selectReferenceFormulation(
+        formulations: List<ClinicalFormulationDto>
+    ): ClinicalFormulationDto? {
+        if (formulations.size <= 1) return formulations.firstOrNull()
+        return formulations.minWithOrNull(
+            compareBy<ClinicalFormulationDto>(
+                { if (mapClinicalRoute(it.route) != null) 0 else 1 },
+                {
+                    when (it.releaseMechanism) {
+                        ReleaseMechanism.IR -> 0
+                        ReleaseMechanism.ODT -> 1
+                        ReleaseMechanism.EC -> 2
+                        ReleaseMechanism.OTHER -> 3
+                        ReleaseMechanism.ER, ReleaseMechanism.CR -> 4
+                        ReleaseMechanism.DEPOT -> 5
+                    }
+                },
+                {
+                    when (it.pkRole) {
+                        ClinicalPkRole.STANDARD -> 0
+                        ClinicalPkRole.PRODRUG,
+                        ClinicalPkRole.IRREVERSIBLE_INHIBITOR,
+                        ClinicalPkRole.ZERO_ORDER -> 1
+                        ClinicalPkRole.EXTENDED_RELEASE -> 2
+                        ClinicalPkRole.DEPOT_FLIP_FLOP -> 3
+                    }
+                },
+                { if (it.route.trim().equals("ORAL", ignoreCase = true)) 0 else 1 },
+                { if (it.halfLifeHours != null || it.tmaxHours != null) 0 else 1 },
+                { it.formulationId }
+            )
+        )
+    }
+
+    private fun buildPharmacokineticsForMoiety(
+        moiety: ActiveMoietyDto,
+        formulations: List<ClinicalFormulationDto>,
+        metabolites: List<ActiveMetaboliteDto>,
+        brands: List<String>,
+        isZh: Boolean
+    ): Pharmacokinetics? {
+        val primary = selectReferenceFormulation(formulations)
+        val isModifiedReleasePrimary = primary != null && (
+            primary.releaseMechanism == ReleaseMechanism.ER ||
+                primary.releaseMechanism == ReleaseMechanism.CR ||
+                primary.releaseMechanism == ReleaseMechanism.DEPOT ||
+                primary.pkRole == ClinicalPkRole.EXTENDED_RELEASE ||
+                primary.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP
+            )
+        val hl = if (isModifiedReleasePrimary) {
+            primary?.halfLifeHours ?: moiety.referenceHalfLifeHours
+        } else {
+            moiety.referenceHalfLifeHours ?: primary?.halfLifeHours
+        }
+        val tMax = primary?.tmaxHours
+        val bioFraction = primary?.bioavailabilityFraction
+            ?: formulations.firstNotNullOfOrNull { it.bioavailabilityFraction }
+        val cypMap = parseCypMap(moiety.cyp450ProfileJson)
+        val cypTags = buildCypDisplayList(cypMap, isZh)
+        val receptors = parseStringArray(moiety.receptorProfileJson).map { target ->
+            ReceptorTarget(
+                target = target.replace('_', ' '),
+                action = UnitAndProfileLocalization.clinicalReceptorActionLabel(isZh)
+            )
+        }
+        val activeMets = metabolites.map { met ->
+            ActiveMetabolite(
+                name = if (isZh) met.nameZh else (met.nameEn?.takeIf { it.isNotBlank() } ?: met.nameZh),
+                pathway = met.pathwayEnzyme,
+                halfLife = formatHours(met.halfLifeHours, isZh),
+                halfLifeHours = met.halfLifeHours,
+                tMaxHours = met.tmaxHours,
+                exposureRatio = met.exposureRatio,
+                pharmacologicalRole = met.pharmacologicalRole.name
+            )
+        }
+        val contraindications = listOfNotNull(
+            moiety.localizedContraindicationSummary(isZh)?.takeIf { it.isNotBlank() }
+        )
+        val cleanBrands = brands.distinct()
+            .filter { isZh || !CJK_REGEX.containsMatchIn(it) }
+            .take(5)
+            .joinToString(UnitAndProfileLocalization.clinicalListSeparator(isZh))
+            .takeIf { it.isNotBlank() }
+
+        if (hl == null && tMax == null && bioFraction == null && cypTags.isEmpty() && activeMets.isEmpty() && contraindications.isEmpty()) {
+            return null
+        }
+
+        return Pharmacokinetics(
+            halfLife = hl?.let { formatHours(it, isZh) },
+            halfLifeHours = hl,
+            tMax = tMax?.let { formatHours(it, isZh) },
+            tMaxHours = tMax,
+            bioavailability = bioFraction?.let { "${(it * 100.0).roundToInt()}%" },
+            cypEnzymes = cypTags,
+            brandName = cleanBrands,
+            contraindications = contraindications,
+            pkRole = primary?.pkRole?.name,
+            washoutHours = moiety.defaultWashoutHours,
+            activeMetabolites = activeMets,
+            receptorTargets = receptors
+        )
+    }
+
+    private fun buildPharmacokineticsForCompound(
+        primary: ClinicalFormulationDto,
+        compMoieties: List<ActiveMoietyDto>,
+        metabolitesByParent: Map<String, List<ActiveMetaboliteDto>>,
+        brands: List<String>,
+        isZh: Boolean
+    ): Pharmacokinetics? {
+        val hl = primary.halfLifeHours ?: compMoieties.mapNotNull { it.referenceHalfLifeHours }.maxOrNull()
+        val tMax = primary.tmaxHours
+        val cypTags = compMoieties.flatMap { buildCypDisplayList(parseCypMap(it.cyp450ProfileJson), isZh) }.distinct()
+        val activeMets = compMoieties.flatMap { m ->
+            metabolitesByParent[m.moietyId].orEmpty().map { met ->
+                ActiveMetabolite(
+                    name = if (isZh) met.nameZh else (met.nameEn?.takeIf { it.isNotBlank() } ?: met.nameZh),
+                    pathway = met.pathwayEnzyme,
+                    halfLife = formatHours(met.halfLifeHours, isZh),
+                    halfLifeHours = met.halfLifeHours,
+                    tMaxHours = met.tmaxHours,
+                    exposureRatio = met.exposureRatio,
+                    pharmacologicalRole = met.pharmacologicalRole.name
+                )
+            }
+        }
+        val cleanBrands = brands.distinct()
+            .filter { isZh || !CJK_REGEX.containsMatchIn(it) }
+            .take(5)
+            .joinToString(UnitAndProfileLocalization.clinicalListSeparator(isZh))
+            .takeIf { it.isNotBlank() }
+        if (hl == null && tMax == null && cypTags.isEmpty() && activeMets.isEmpty()) return null
+        return Pharmacokinetics(
+            halfLife = hl?.let { formatHours(it, isZh) },
+            halfLifeHours = hl,
+            tMax = tMax?.let { formatHours(it, isZh) },
+            tMaxHours = tMax,
+            bioavailability = primary.bioavailabilityFraction?.let { "${(it * 100.0).roundToInt()}%" },
+            cypEnzymes = cypTags,
+            brandName = cleanBrands,
+            pkRole = primary.pkRole.name,
+            activeMetabolites = activeMets
+        )
+    }
+
+    private fun buildMoietySummary(
+        moiety: ActiveMoietyDto,
+        classCodes: List<String>,
+        formulations: List<ClinicalFormulationDto>,
+        isZh: Boolean
+    ): String {
+        val classText = classCodes.take(3).joinToString(" / ") {
+            UnitAndProfileLocalization.localizePharmaClass(it, isZh)
+        }
+        val formLabels = if (isZh) {
+            formulations.map { "${it.dosageForm}(${it.releaseMechanism.name})" }.distinct().take(4)
+        } else {
+            formulations.map { "${it.localizedGenericName(false)} (${it.releaseMechanism.name})" }.distinct().take(3)
+        }
+        return UnitAndProfileLocalization.formatClinicalMoietySummary(
+            classText = classText,
+            atcCode = moiety.atcCode,
+            formLabels = formLabels,
+            isZh = isZh
+        )
+    }
+
+    private fun buildCompoundSummary(
+        primary: ClinicalFormulationDto,
+        compMoieties: List<ActiveMoietyDto>,
+        isTcm: Boolean,
+        isZh: Boolean
+    ): String {
+        val compNames = compMoieties.joinToString(" + ") { it.localizedName(isZh) }
+        return UnitAndProfileLocalization.formatClinicalCompoundSummary(
+            componentNames = compNames,
+            dosageForm = primary.dosageForm,
+            releaseMechanism = primary.releaseMechanism.name,
+            isTcm = isTcm,
+            isZh = isZh
+        )
+    }
+
+    private fun buildDosageRemark(
+        formulations: List<ClinicalFormulationDto>,
+        componentsByFormulation: Map<String, List<FormulationComponentDto>>,
+        moietiesById: Map<String, ActiveMoietyDto>,
+        isZh: Boolean
+    ): String? {
+        if (formulations.isEmpty()) return null
+        val lines = ArrayList<String>()
+        for (f in formulations.take(6)) {
+            val comps = componentsByFormulation[f.formulationId].orEmpty()
+            val strengthDesc = comps.mapNotNull { c ->
+                val v = c.strengthValue ?: return@mapNotNull null
+                val u = c.strengthUnit?.takeIf { it.isNotBlank() } ?: "mg"
+                val num = formatNumber(v)
+                if (f.isCompound) {
+                    val name = moietiesById[c.moietyId]?.localizedName(isZh) ?: c.moietyId.removePrefix("moi:")
+                    "$name $num$u"
+                } else {
+                    "$num$u"
+                }
+            }.joinToString(" / ")
+
+            lines.add(
+                UnitAndProfileLocalization.formatClinicalDoseBoundLine(
+                    title = f.localizedGenericName(isZh),
+                    strengthDesc = strengthDesc,
+                    maxSingleFormatted = f.maxSingleDoseMg?.let(::formatNumber),
+                    maxDailyFormatted = f.maxDailyDoseMg?.let(::formatNumber),
+                    minIntervalFormatted = f.minIntervalHours?.let(::formatNumber),
+                    foodLabel = UnitAndProfileLocalization.localizeClinicalFoodEffect(f.foodEffect.name, isZh),
+                    isZh = isZh
+                )
+            )
+        }
+        return lines.joinToString("\n").takeIf { it.isNotBlank() }
+    }
+
+    private fun buildMoietyRisks(
+        moiety: ActiveMoietyDto,
+        formulations: List<ClinicalFormulationDto>,
+        isZh: Boolean
+    ): String? {
+        val sections = LinkedHashSet<String>()
+        for (f in formulations.take(3)) {
+            f.localizedRiskBanner(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let { sections.add(it) }
+        }
+        moiety.localizedContraindicationSummary(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            sections.add(UnitAndProfileLocalization.formatClinicalRiskSection("CONTRA", it, isZh))
+        }
+        moiety.localizedHepaticRenalWarning(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            sections.add(UnitAndProfileLocalization.formatClinicalRiskSection("HEP_RENAL", it, isZh))
+        }
+        moiety.localizedPregnancyLactationWarning(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            sections.add(UnitAndProfileLocalization.formatClinicalRiskSection("PREG_LACT", it, isZh))
+        }
+        return sections.joinToString("\n\n").takeIf { it.isNotBlank() }
+    }
+
+    private fun buildCompoundRisks(
+        formulations: List<ClinicalFormulationDto>,
+        compMoieties: List<ActiveMoietyDto>,
+        isZh: Boolean
+    ): String? {
+        val sections = LinkedHashSet<String>()
+        for (f in formulations.take(3)) {
+            f.localizedRiskBanner(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let { sections.add(it) }
+        }
+        for (m in compMoieties.take(3)) {
+            m.localizedContraindicationSummary(isZh)?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                sections.add("${m.localizedName(isZh)}: $it")
+            }
+        }
+        return sections.joinToString("\n\n").takeIf { it.isNotBlank() }
+    }
+
+    private fun buildCypDisplayList(cypMap: Map<String, List<String>>, isZh: Boolean): List<String> {
+        val out = ArrayList<String>()
+        for (key in CYP_ROLE_KEYS) {
+            val enzymes = cypMap[key].orEmpty()
+            if (enzymes.isNotEmpty()) {
+                val tag = UnitAndProfileLocalization.localizeClinicalCypRole(key, isZh)
+                out.add("${enzymes.joinToString("/")} ($tag)")
+            }
+        }
+        return out
+    }
+
+    private fun parseStringArray(rawJson: String?): List<String> {
+        if (rawJson.isNullOrBlank() || rawJson == "[]") return emptyList()
+        return runCatching {
+            val el = json.parseToJsonElement(rawJson)
+            if (el is JsonArray) {
+                el.mapNotNull { item -> item.jsonPrimitive.content.trim().takeIf { it.isNotEmpty() } }
+            } else {
+                emptyList()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun parseCypMap(rawJson: String?): Map<String, List<String>> {
+        if (rawJson.isNullOrBlank() || rawJson == "{}") return emptyMap()
+        return runCatching {
+            val el = json.parseToJsonElement(rawJson)
+            if (el is JsonObject) {
+                el.mapValues { (_, v) ->
+                    if (v is JsonArray) {
+                        v.mapNotNull { it.jsonPrimitive.content.trim().takeIf { s -> s.isNotEmpty() } }
+                    } else {
+                        emptyList()
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun registerMatchKeys(out: MutableSet<String>, raw: String) {
+        val full = normalizeMatchKey(raw)
+        if (full.isNotEmpty()) out.add(full)
+        val strippedParen = PAREN_CONTENT_REGEX.replace(raw, "").trim()
+        val clean = normalizeMatchKey(strippedParen)
+        if (clean.isNotEmpty()) out.add(clean)
+    }
+
+    private fun normalizeMatchKey(raw: String): String {
+        return STRIP_KEY_REGEX.replace(raw.trim(), "").lowercase(Locale.ROOT)
+    }
+
+    private fun isReadableAlias(raw: String): Boolean {
+        val s = raw.trim()
+        if (s.length < 2 || s.length > 48) return false
+        if (s.contains('\'')) return false
+        val hasZh = CJK_REGEX.containsMatchIn(s)
+        if (!hasZh && s.all { it.isLowerCase() } && s.length <= 8 && !s.contains(' ')) return false
+        return true
+    }
+
+    private fun formatHours(hours: Double, isZh: Boolean): String =
+        UnitAndProfileLocalization.formatClinicalHours(formatNumber(hours), isZh)
+
+    private fun formatNumber(v: Double): String {
+        val rounded = v.roundToInt().toDouble()
+        return if (kotlin.math.abs(v - rounded) < 1e-6) {
+            rounded.toInt().toString()
+        } else {
+            String.format(Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.')
+        }
+    }
+}

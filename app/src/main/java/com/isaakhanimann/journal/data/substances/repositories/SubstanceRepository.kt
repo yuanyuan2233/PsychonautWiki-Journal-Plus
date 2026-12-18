@@ -21,6 +21,10 @@ package com.isaakhanimann.journal.data.substances.repositories
 import android.content.Context
 import android.os.Looper
 import android.util.Log
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.datapack.DataPackManager
+import com.isaakhanimann.journal.data.datapack.DataPackType
+import com.isaakhanimann.journal.data.datapack.InstalledDataPackState
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.substances.classes.Category
 import com.isaakhanimann.journal.data.substances.classes.Substance
@@ -31,50 +35,118 @@ import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class SubstanceRepository @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+class SubstanceRepository private constructor(
+    private val assetTextProvider: (String) -> String,
     substanceParser: SubstanceParserInterface,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
+    private val dataPackManager: DataPackManager,
+    ioDispatcher: CoroutineDispatcher,
 ) : SubstanceRepositoryInterface {
+
+    @Inject
+    constructor(
+        @ApplicationContext appContext: Context,
+        substanceParser: SubstanceParserInterface,
+        clinicalCatalogReader: ClinicalDrugCatalogReader,
+        dataPackManager: DataPackManager,
+    ) : this(
+        assetTextProvider = { fileName ->
+            appContext.assets.open(fileName).bufferedReader().use { it.readText() }
+        },
+        substanceParser = substanceParser,
+        clinicalCatalogReader = clinicalCatalogReader,
+        dataPackManager = dataPackManager,
+        ioDispatcher = Dispatchers.IO,
+    )
 
     private data class LocalizedSubstanceFiles(
         val zhFile: SubstanceFile,
         val enFile: SubstanceFile,
     )
 
-    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val substanceFilesDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
+    private val loadScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val baseLoadDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
+    private val initialLoadDeferred = CompletableDeferred<LocalizedSubstanceFiles>()
+    private val refreshMutex = Mutex()
+
+    @Volatile
+    private var baseSubstanceFiles: LocalizedSubstanceFiles? = null
 
     @Volatile
     private var cachedSubstanceFiles: LocalizedSubstanceFiles? = null
 
+    // 仅在 refreshMutex 锁内读写，用于精确去重冷启动与热刷新签名
+    private var lastMergedPackSignature: List<Triple<String, Int?, Long?>>? = null
+
+    private val _catalogRevisionFlow = MutableStateFlow(0L)
+    val catalogRevisionFlow: StateFlow<Long> = _catalogRevisionFlow.asStateFlow()
+
     init {
         loadScope.launch {
             try {
-                val zhContent = getAssetsFileContent("Substances.json")
+                val zhContent = assetTextProvider("Substances.json")
                 val zhParsed = substanceParser.parseSubstanceFile(string = zhContent)
                 val enParsed = runCatching {
-                    val enOriginalContent = getAssetsFileContent("Substances.original.json")
+                    val enOriginalContent = assetTextProvider("Substances.original.json")
                     val enOriginal = substanceParser.parseSubstanceFile(string = enOriginalContent)
                     mergeEnglishOverlay(baseFile = zhParsed, englishOriginal = enOriginal)
                 }.getOrElse { e ->
+                    if (e is CancellationException) throw e
                     logError("Failed to load Substances.original.json English overlay", e)
                     zhParsed
                 }
-                val loaded = LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
-                cachedSubstanceFiles = loaded
-                substanceFilesDeferred.complete(loaded)
+                val baseFiles = LocalizedSubstanceFiles(zhFile = zhParsed, enFile = enParsed)
+                baseSubstanceFiles = baseFiles
+                // 基础 JSON 资产解析完毕后立即发布可读快照并唤醒基础加载句柄，避免同步读取方串行等待 SQLite 临床目录全量合库
+                cachedSubstanceFiles = baseFiles
+                baseLoadDeferred.complete(baseFiles)
+
+                refreshMutex.withLock {
+                    val signatureBefore = readCurrentPharmaPackSignature()
+                    val mergedFiles = tryMergeWithClinicalCatalog(baseFiles)
+                    val signatureAfter = readCurrentPharmaPackSignature()
+                    val initialFiles = mergedFiles ?: baseFiles
+                    if (mergedFiles != null) {
+                        lastMergedPackSignature = when {
+                            signatureBefore == signatureAfter -> signatureAfter
+                            // 冷启动首次读取触发了内置核心包释放且已成功融合临床目录，记录释放后签名避免重复合库
+                            signatureBefore.isEmpty() && signatureAfter.isNotEmpty() && mergedFiles !== baseFiles -> signatureAfter
+                            // 若读取期间发生了并发包切换，则不前进至 signatureAfter，交由观察者立即补齐最新包
+                            signatureBefore.isNotEmpty() -> signatureBefore
+                            else -> null
+                        }
+                    }
+                    cachedSubstanceFiles = initialFiles
+                    initialLoadDeferred.complete(initialFiles)
+                    _catalogRevisionFlow.update { it + 1L }
+                }
+
+                observeInstalledPharmaPacks()
             } catch (e: CancellationException) {
-                substanceFilesDeferred.cancel(e)
+                baseLoadDeferred.cancel(e)
+                initialLoadDeferred.cancel(e)
                 throw e
             } catch (e: Exception) {
                 logError("Failed to load Substances.json from assets", e)
@@ -83,19 +155,97 @@ class SubstanceRepository @Inject constructor(
                     substances = emptyList()
                 )
                 val emptyFiles = LocalizedSubstanceFiles(zhFile = empty, enFile = empty)
+                baseSubstanceFiles = emptyFiles
                 cachedSubstanceFiles = emptyFiles
-                substanceFilesDeferred.complete(emptyFiles)
+                baseLoadDeferred.complete(emptyFiles)
+                initialLoadDeferred.complete(emptyFiles)
             }
         }
     }
 
-    private fun getAssetsFileContent(fileName: String): String {
-        return appContext.assets.open(fileName).bufferedReader().use { it.readText() }
+    private suspend fun tryMergeWithClinicalCatalog(
+        baseFiles: LocalizedSubstanceFiles
+    ): LocalizedSubstanceFiles? {
+        val snapshot = try {
+            clinicalCatalogReader.loadCatalogSnapshot()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logError("Failed to load clinical catalog snapshot for main encyclopedia", e)
+            return null
+        }
+        if (snapshot.moieties.isEmpty() && snapshot.formulations.isEmpty()) {
+            return baseFiles
+        }
+        return LocalizedSubstanceFiles(
+            zhFile = ClinicalCatalogSubstanceAdapter.merge(baseFiles.zhFile, snapshot, isZh = true),
+            enFile = ClinicalCatalogSubstanceAdapter.merge(baseFiles.enFile, snapshot, isZh = false),
+        )
+    }
+
+    private fun extractPharmaPackSignature(
+        packs: List<InstalledDataPackState>
+    ): List<Triple<String, Int?, Long?>> {
+        return packs.filter {
+            it.packType == DataPackType.CORE_PHARMA ||
+                it.packType == DataPackType.PHARMA_EXTENSION ||
+                it.packType == DataPackType.PHARMA_OVERLAY
+        }.map { Triple(it.packId, it.installedVersion, it.lastUpdatedEpochMillis) }
+            .sortedBy { it.first }
+    }
+
+    private suspend fun readCurrentPharmaPackSignature(): List<Triple<String, Int?, Long?>> {
+        val flow = dataPackManager.installedPacksFlow
+        val packs = if (flow is StateFlow<List<InstalledDataPackState>>) {
+            flow.value
+        } else {
+            flow.first()
+        }
+        return extractPharmaPackSignature(packs)
+    }
+
+    private fun observeInstalledPharmaPacks() {
+        loadScope.launch {
+            dataPackManager.installedPacksFlow
+                .map(::extractPharmaPackSignature)
+                .distinctUntilChanged()
+                .conflate()
+                .collect { signature ->
+                    refreshMutex.withLock {
+                        if (signature == lastMergedPackSignature) return@withLock
+                        val base = baseSubstanceFiles ?: return@withLock
+                        val refreshed = tryMergeWithClinicalCatalog(base)
+                        if (refreshed != null) {
+                            cachedSubstanceFiles = refreshed
+                            lastMergedPackSignature = signature
+                            _catalogRevisionFlow.update { it + 1L }
+                        }
+                    }
+                }
+        }
+    }
+
+    internal fun closeForTest() {
+        loadScope.cancel()
     }
 
     companion object {
         private const val TAG = "SubstanceRepository"
         private val CJK_REGEX = Regex("[\u4E00-\u9FFF]")
+
+        internal fun createForTest(
+            assetTextProvider: (String) -> String,
+            substanceParser: SubstanceParserInterface,
+            clinicalCatalogReader: ClinicalDrugCatalogReader,
+            dataPackManager: DataPackManager,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): SubstanceRepository = SubstanceRepository(
+            assetTextProvider = assetTextProvider,
+            substanceParser = substanceParser,
+            clinicalCatalogReader = clinicalCatalogReader,
+            dataPackManager = dataPackManager,
+            ioDispatcher = ioDispatcher,
+        )
 
         internal fun mergeEnglishOverlay(
             baseFile: SubstanceFile,
@@ -149,18 +299,21 @@ class SubstanceRepository @Inject constructor(
     }
 
     suspend fun awaitLoaded() {
-        if (cachedSubstanceFiles != null) return
-        substanceFilesDeferred.await()
+        if (initialLoadDeferred.isCompleted) return
+        initialLoadDeferred.await()
     }
 
     private fun getSubstanceFile(): SubstanceFile {
+        // 优先命中非阻塞内存缓存；冷启动尚未完成基础 JSON 加载时：
+        // - 主线程直接返回空快照，严禁在 UI 线程 runBlocking 阻塞引发 ANR；
+        // - 后台线程仅等待轻量的 baseLoadDeferred（不串行阻塞于 SQLite 临床目录全量合库），且绝不回写旧快照。
         val files = cachedSubstanceFiles ?: if (isOnMainThread()) {
-            Log.w(TAG, "SubstanceRepository accessed on main thread before async preload finished; returning empty snapshot")
+            Log.w(TAG, "SubstanceRepository accessed on main thread before base preload finished; returning empty snapshot")
             return SubstanceFile(categories = emptyList(), substances = emptyList())
         } else {
             runBlocking {
-                val loaded = substanceFilesDeferred.await()
-                cachedSubstanceFiles ?: loaded
+                val baseLoaded = baseLoadDeferred.await()
+                cachedSubstanceFiles ?: baseLoaded
             }
         }
         return if (SubstanceLocalizationHelper.isChinese()) files.zhFile else files.enFile

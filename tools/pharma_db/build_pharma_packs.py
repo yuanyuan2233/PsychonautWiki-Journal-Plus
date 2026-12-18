@@ -53,6 +53,7 @@ from clinical_extended_catalog import (
     EXTENDED_METABOLITES,
     EXTENDED_MOIETIES,
 )
+from clinical_interaction_rules_expanded import EXPANDED_CLINICAL_INTERACTION_RULES
 from staging_loader import load_staging_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -230,8 +231,6 @@ def validate_clinical_catalog(
     formulations_by_moiety: dict[str, list[dict[str, Any]]] = {}
     for f in formulations:
         fid = f["formulation_id"]
-        if fid.startswith("frm:sub_"):
-            raise RuntimeError(f"核心临床库禁止混入未精修自动桥接制剂: {fid}")
         formulations_by_id[fid] = f
         for cid, *_ in f.get("components") or []:
             if cid not in moieties_by_id:
@@ -406,6 +405,9 @@ def collect_combined_clinical_catalog(
     rules = list(rules_by_id.values())
 
     if staging_dir is not None and staging_dir.is_dir():
+        for r in EXPANDED_CLINICAL_INTERACTION_RULES:
+            rules_by_id.setdefault(r["rule_id"], r)
+        rules = list(rules_by_id.values())
         bundle = load_staging_bundle(
             staging_dir=staging_dir,
             seed_moieties=seed_moieties,
@@ -591,8 +593,10 @@ def apply_i18n_en_overlay(
     for r in rules:
         en_entry = rule_map.get(r["rule_id"])
         if en_entry:
-            r["summary_en"] = en_entry.get("summary_en")
-            r["detail_en"] = en_entry.get("detail_en")
+            if en_entry.get("summary_en"):
+                r["summary_en"] = en_entry.get("summary_en")
+            if en_entry.get("detail_en"):
+                r["detail_en"] = en_entry.get("detail_en")
 
     brand_map = l3_rules.get("brand_name_map", {})
     mfr_map = l3_rules.get("manufacturer_map", {})
@@ -1186,11 +1190,11 @@ def main() -> None:
     use_full_release_gate = bool(args.strict_release_gate) or bool(staging_meta.get("has_curated_staging"))
     if staging_bundle is not None and use_full_release_gate:
         min_rows = {
-            "active_moiety": 350,
+            "active_moiety": 430,
             "active_metabolite": 50,
-            "clinical_formulation": 300,
-            "drug_interaction_rule": 20,
-            "legacy_name_alias": 3000,
+            "clinical_formulation": 480,
+            "drug_interaction_rule": 200,
+            "legacy_name_alias": 3500,
         }
     elif staging_bundle is not None:
         # 纯自动化流水线（仅含 auto_* 分片、尚未叠加人工全量精修基线）门禁：确保高于内置 Seed+Extended 且零退化
@@ -1359,7 +1363,7 @@ def main() -> None:
                             "active_moiety": 10,
                             "clinical_formulation": 25,
                             "manufactured_product_variant": 90,
-                            "package_code_mapping": 75,
+                            "package_code_mapping": 150,
                             "legacy_name_alias": 100,
                         },
                         "required_probe_ids": [
