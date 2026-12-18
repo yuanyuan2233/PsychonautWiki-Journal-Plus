@@ -315,6 +315,8 @@ object ClinicalInteractionAndSafetyEngine {
                     if (seenKeys.add(key)) {
                         val perpEn = perpetrator.localizedName(isZh = false)
                         val victimEn = victim.localizedName(isZh = false)
+                        val isInduction = mechanism == InteractionMechanismType.PK_CYP_INDUCTION
+                        val isStrong = severity == InteractionSeverityLevel.UNSAFE
                         findings += InteractionEvaluationFinding(
                             ruleId = key,
                             subjectMoietyId = perpetrator.moietyId,
@@ -325,7 +327,13 @@ object ClinicalInteractionAndSafetyEngine {
                             halfLifeMultiplier = hlMult,
                             activeMetaboliteMultiplier = metMult,
                             isProdrugBlocked = prodrugBlocked,
-                            summaryZh = "${perpetrator.canonicalNameZh} ($normEnz) -> ${victim.canonicalNameZh}",
+                            summaryZh = UnitAndProfileLocalization.formatCypInteractionSummaryZh(
+                                perpetratorZh = perpetrator.canonicalNameZh,
+                                enzymeCode = normEnz,
+                                victimZh = victim.canonicalNameZh,
+                                isInduction = isInduction,
+                                isStrong = isStrong
+                            ),
                             summaryEn = "$perpEn $descEn $normEnz; may affect $victimEn clearance (non-prescriptive reference)",
                             summaryResId = summaryResId,
                             summaryArgsZh = listOf(perpetrator.canonicalNameZh, normEnz, victim.canonicalNameZh),

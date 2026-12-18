@@ -42,6 +42,57 @@ object OutboxPrivacyHelper {
         "exact_timestamp_millis"
     )
 
+    private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+    private val CN_MOBILE_REGEX = Regex("""(?<!\d)1[3-9]\d{9}(?!\d)""")
+    private val CN_ID_CARD_REGEX = Regex("""(?<!\d)[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?!\d)""")
+
+    fun auditItemPrivacy(targetKey: String?, payloadJson: String): OutboxPrivacyAudit {
+        val matched = linkedSetOf<String>()
+        val payloadAudit = auditPayloadPrivacy(payloadJson)
+        matched.addAll(payloadAudit.matchedSensitiveKeys)
+        val targetKeyAudit = auditTargetKeyPrivacy(targetKey)
+        matched.addAll(targetKeyAudit.matchedSensitiveKeys)
+        return OutboxPrivacyAudit(
+            isClean = matched.isEmpty(),
+            matchedSensitiveKeys = matched.toList()
+        )
+    }
+
+    fun auditTargetKeyPrivacy(targetKey: String?): OutboxPrivacyAudit {
+        val trimmed = targetKey?.trim().orEmpty()
+        if (trimmed.isEmpty()) {
+            return OutboxPrivacyAudit(isClean = true, matchedSensitiveKeys = emptyList())
+        }
+        val matched = linkedSetOf<String>()
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val parsed = runCatching { jsonParser.parseToJsonElement(trimmed) }.getOrNull()
+            if (parsed != null) {
+                val jsonKeys = linkedSetOf<String>()
+                collectSensitiveKeys(parsed, jsonKeys)
+                jsonKeys.forEach { matched.add("targetKey:$it") }
+            }
+        }
+        val lower = trimmed.lowercase(Locale.ROOT)
+        for (key in sensitiveFieldNamesLowercase) {
+            if (lower.contains(key)) {
+                matched.add("targetKey:$key")
+            }
+        }
+        if (EMAIL_REGEX.containsMatchIn(trimmed)) {
+            matched.add("targetKey:email")
+        }
+        if (CN_MOBILE_REGEX.containsMatchIn(trimmed)) {
+            matched.add("targetKey:phone")
+        }
+        if (CN_ID_CARD_REGEX.containsMatchIn(trimmed)) {
+            matched.add("targetKey:id_card")
+        }
+        return OutboxPrivacyAudit(
+            isClean = matched.isEmpty(),
+            matchedSensitiveKeys = matched.toList()
+        )
+    }
+
     fun auditPayloadPrivacy(rawJson: String): OutboxPrivacyAudit {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) {

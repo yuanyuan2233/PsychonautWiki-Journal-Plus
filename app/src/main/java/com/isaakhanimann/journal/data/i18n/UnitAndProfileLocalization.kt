@@ -129,4 +129,23 @@ object UnitAndProfileLocalization {
         if (PERCENT_ENCODED_UTF8_CJK_REGEX.containsMatchIn(trimmed)) return true
         return false
     }
+
+    /**
+     * 构造包含明确临床作用方向（强/中度抑制或诱导）的 CYP 交互中文摘要。
+     */
+    fun formatCypInteractionSummaryZh(
+        perpetratorZh: String,
+        enzymeCode: String,
+        victimZh: String,
+        isInduction: Boolean,
+        isStrong: Boolean,
+    ): String {
+        val directionZh = when {
+            isInduction && isStrong -> "强诱导"
+            isInduction -> "中度诱导"
+            isStrong -> "强抑制"
+            else -> "中度抑制"
+        }
+        return "$perpetratorZh $directionZh $enzymeCode，可能影响 $victimZh 代谢清除（非处方参考）"
+    }
 }

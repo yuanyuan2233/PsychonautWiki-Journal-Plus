@@ -458,6 +458,11 @@ internal class FakeInventoryDao : InventoryDao {
                 .sortedWith(compareByDescending<InventoryTransaction> { it.createdAt }.thenByDescending { it.id })
         }
 
+    override fun getTransactionsForProfileFlow(profileId: String): Flow<List<InventoryTransaction>> =
+        transactionsFlow.map { list ->
+            list.filter { it.profileId == profileId }.sortedBy { it.id }
+        }
+
     override suspend fun getTransactionsForIngestion(ingestionId: Int): List<InventoryTransaction> =
         transactionsFlow.value.filter { it.ingestionId == ingestionId }.sortedBy { it.id }
 

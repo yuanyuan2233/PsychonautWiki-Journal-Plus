@@ -21,9 +21,11 @@ package com.isaakhanimann.journal.ui.tabs.settings
 import android.content.Context
 import android.net.Uri
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,6 +54,7 @@ class FileSystemConnection @Inject constructor(
 
     private fun readTextFromUriOnce(uri: Uri, maxBytes: Long): String {
         val safeMax = maxBytes.coerceAtLeast(1024L)
+        var declaredLengthHint = -1L
         runCatching {
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
                 val declaredLength = afd.length
@@ -59,6 +62,9 @@ class FileSystemConnection @Inject constructor(
                     throw BackupFileTooLargeException(
                         "Backup file size ($declaredLength bytes) exceeds limit ($safeMax bytes)"
                     )
+                }
+                if (declaredLength > 0L) {
+                    declaredLengthHint = declaredLength
                 }
             }
         }.onFailure { err ->
@@ -68,21 +74,55 @@ class FileSystemConnection @Inject constructor(
         val input = context.contentResolver.openInputStream(uri)
             ?: throw FileNotFoundException("Unable to open input stream for URI: $uri")
         return input.use { stream ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            var total = 0L
-            while (true) {
-                val read = stream.read(buffer)
-                if (read < 0) break
-                total += read
-                if (total > safeMax) {
-                    throw BackupFileTooLargeException(
-                        "Backup stream exceeds limit ($safeMax bytes)"
-                    )
-                }
-                out.write(buffer, 0, read)
+            val bounded = BoundedByteInputStream(stream, safeMax)
+            val initialCapacity = if (declaredLengthHint > 0L) {
+                declaredLengthHint.coerceIn(1024L, MAX_PREALLOC_CHARS).toInt()
+            } else {
+                16 * 1024
             }
-            out.toString(Charsets.UTF_8.name())
+            val sb = StringBuilder(initialCapacity)
+            val charBuffer = CharArray(16 * 1024)
+            InputStreamReader(bounded, Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val readChars = reader.read(charBuffer)
+                    if (readChars < 0) break
+                    sb.append(charBuffer, 0, readChars)
+                }
+            }
+            sb.toString()
+        }
+    }
+
+    private class BoundedByteInputStream(
+        input: InputStream,
+        private val maxBytes: Long
+    ) : FilterInputStream(input) {
+        private var totalBytesRead = 0L
+
+        override fun read(): Int {
+            val value = super.read()
+            if (value >= 0) {
+                totalBytesRead++
+                checkLimit()
+            }
+            return value
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val count = super.read(b, off, len)
+            if (count > 0) {
+                totalBytesRead += count
+                checkLimit()
+            }
+            return count
+        }
+
+        private fun checkLimit() {
+            if (totalBytesRead > maxBytes) {
+                throw BackupFileTooLargeException(
+                    "Backup stream exceeds limit ($maxBytes bytes)"
+                )
+            }
         }
     }
 
@@ -98,5 +138,6 @@ class FileSystemConnection @Inject constructor(
 
     companion object {
         const val DEFAULT_MAX_IMPORT_BYTES: Long = 128L * 1024L * 1024L
+        private const val MAX_PREALLOC_CHARS: Long = 1024L * 1024L
     }
 }

@@ -188,13 +188,12 @@ class DefaultReplenishmentMemoryEngine private constructor(
         return combine(
             inventoryDao.getActiveBatchesFlow(profileId),
             inventoryDao.getPoliciesFlow(profileId),
-            routineDao.getAllSchedulesFlow()
-        ) { activeBatches, policies, allSchedules ->
+            routineDao.getAllSchedulesFlow(),
+            inventoryDao.getTransactionsForProfileFlow(profileId)
+        ) { activeBatches, policies, allSchedules, profileTransactions ->
             val now = clock.instant()
             val todayEpochDay = now.atZone(clock.zone).toLocalDate().toEpochDay()
             val profileSchedules = allSchedules.filter { it.profileId == profileId && it.isEnabled }
-            val allTransactions = inventoryDao.getAllTransactions()
-            val profileTransactions = allTransactions.filter { it.profileId == profileId }
 
             val formulationPolicies = policies.filter { it.targetScope == ReplenishScope.FORMULATION }
             val groupPoliciesByKey = policies

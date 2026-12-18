@@ -95,17 +95,11 @@ class PrescriptionPhotoVault @Inject constructor(
         System.arraycopy(iv, 0, payload, 1, GCM_IV_LENGTH)
         System.arraycopy(ciphertext, 0, payload, 1 + GCM_IV_LENGTH, ciphertext.size)
 
-        val tempFile = File(vaultDir, "$fileName.tmp")
-        try {
-            tempFile.writeBytes(payload)
-            if (!tempFile.renameTo(targetFile)) {
-                targetFile.writeBytes(payload)
-                tempFile.delete()
-            }
-        } catch (e: Exception) {
-            runCatching { tempFile.delete() }
-            throw e
-        }
+        writeFileAtomically(
+            targetFile = targetFile,
+            prefix = "${safeUid.take(24)}_p${pageIndex.coerceAtLeast(0)}_",
+            bytes = payload
+        )
         fileName
     }
 

@@ -135,7 +135,10 @@ class AnonymousOutboxViewModel @Inject constructor(
                             )
                         }
                         val sanitized = current.filter { item ->
-                            val audit = OutboxPrivacyHelper.auditPayloadPrivacy(item.payloadJson)
+                            val audit = OutboxPrivacyHelper.auditItemPrivacy(
+                                targetKey = item.targetKey,
+                                payloadJson = item.payloadJson
+                            )
                             if (!audit.isClean) {
                                 Log.w(TAG, "Blocked outbox item ${item.uid} with sensitive keys: ${audit.matchedSensitiveKeys}")
                             }

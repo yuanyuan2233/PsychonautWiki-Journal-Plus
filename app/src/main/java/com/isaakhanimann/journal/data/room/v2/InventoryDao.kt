@@ -79,6 +79,9 @@ interface InventoryDao {
     @Query("SELECT * FROM InventoryTransaction WHERE batchId = :batchId ORDER BY createdAt DESC, id DESC")
     fun getTransactionsForBatchFlow(batchId: Long): Flow<List<InventoryTransaction>>
 
+    @Query("SELECT * FROM InventoryTransaction WHERE profileId = :profileId ORDER BY id ASC")
+    fun getTransactionsForProfileFlow(profileId: String = UserProfile.DEFAULT_ID): Flow<List<InventoryTransaction>>
+
     @Query("SELECT * FROM InventoryTransaction WHERE ingestionId = :ingestionId ORDER BY id ASC")
     suspend fun getTransactionsForIngestion(ingestionId: Int): List<InventoryTransaction>
 

@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -162,6 +163,7 @@ class RoutineNotificationHelper @Inject constructor(
         if (!isDiscreet) {
             val confirmIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
                 action = ACTION_CONFIRM_DOSE
+                data = Uri.parse("journal://routine/notification/$notificationId/confirm/$ingestionId")
                 putExtra(EXTRA_INGESTION_ID, ingestionId)
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             }
@@ -174,6 +176,7 @@ class RoutineNotificationHelper @Inject constructor(
 
             val skipIntent = Intent(appContext, RoutineAlarmReceiver::class.java).apply {
                 action = ACTION_SKIP_DOSE
+                data = Uri.parse("journal://routine/notification/$notificationId/skip/$ingestionId")
                 putExtra(EXTRA_INGESTION_ID, ingestionId)
                 putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             }

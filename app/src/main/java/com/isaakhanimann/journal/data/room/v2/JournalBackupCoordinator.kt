@@ -8,6 +8,7 @@ import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.settings.CustomUnitSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.ExperienceSerializable
 import com.isaakhanimann.journal.ui.tabs.settings.IngestionSerializable
@@ -495,7 +496,12 @@ class JournalBackupCoordinator @Inject constructor(
                         traceSyncState = parseEnumOrDefault(b.traceSyncState, TraceSyncState.NOT_NEEDED),
                         initialQty = b.initialQty.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         currentQty = b.currentQty.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-                        qtyUnit = b.qtyUnit.ifBlank { UnitAndProfileLocalization.localizeUnit("tablet", isZh = true) },
+                        qtyUnit = b.qtyUnit.ifBlank {
+                            UnitAndProfileLocalization.localizeUnit(
+                                "tablet",
+                                isZh = SubstanceLocalizationHelper.isChinese()
+                            )
+                        },
                         strengthPerUnit = b.strengthPerUnit?.takeIf { it.isFinite() && it > 0.0 },
                         strengthUnit = b.strengthUnit,
                         pharmacyId = b.pharmacyId,
