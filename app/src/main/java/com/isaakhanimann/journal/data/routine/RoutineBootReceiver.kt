@@ -14,7 +14,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -35,7 +37,11 @@ class RoutineBootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
-                schedulerManager.reconcileAndRescheduleAll()
+                withTimeout(RECONCILE_TIMEOUT_MS) {
+                    schedulerManager.reconcileAndRescheduleAll()
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "reconcileAndRescheduleAll timed out after ${RECONCILE_TIMEOUT_MS}ms on action=$action", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -48,6 +54,7 @@ class RoutineBootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "RoutineBootReceiver"
+        internal const val RECONCILE_TIMEOUT_MS = 8_000L
         private val SUPPORTED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_USER_UNLOCKED,

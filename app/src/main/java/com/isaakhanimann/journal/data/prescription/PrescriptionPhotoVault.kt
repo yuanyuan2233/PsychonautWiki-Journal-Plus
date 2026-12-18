@@ -51,6 +51,21 @@ class PrescriptionPhotoVault @Inject constructor(
     private val vaultDir: File
         get() = File(appContext.filesDir, VAULT_DIR_NAME).apply { mkdirs() }
 
+    private val fallbackKeyDir: File
+        get() {
+            val baseDir = runCatching { appContext.noBackupFilesDir }.getOrNull() ?: appContext.filesDir
+            return File(baseDir, FALLBACK_KEY_DIR_NAME).apply {
+                mkdirs()
+                tightenOwnerOnlyPermissions(this, isDirectory = true)
+            }
+        }
+
+    private val fallbackKeyFile: File
+        get() = File(fallbackKeyDir, FALLBACK_KEY_FILE)
+
+    private val legacyFallbackKeyFile: File
+        get() = File(vaultDir, FALLBACK_KEY_FILE)
+
     /**
      * 解码原始拍照/相册图片，按旋转角矫正并压缩后加密保存，返回安全单段文件名。
      */
@@ -85,10 +100,7 @@ class PrescriptionPhotoVault @Inject constructor(
             ?: throw SecurityException("Invalid prescription photo filename: $fileName")
 
         val key = getOrCreateSecretKey()
-        val iv = ByteArray(GCM_IV_LENGTH).also { random.nextBytes(it) }
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        val ciphertext = cipher.doFinal(jpegBytes)
+        val (iv, ciphertext) = encryptAesGcm(key, jpegBytes, random)
 
         val payload = ByteArray(1 + GCM_IV_LENGTH + ciphertext.size)
         payload[0] = FORMAT_VERSION_V1
@@ -98,7 +110,8 @@ class PrescriptionPhotoVault @Inject constructor(
         writeFileAtomically(
             targetFile = targetFile,
             prefix = "${safeUid.take(24)}_p${pageIndex.coerceAtLeast(0)}_",
-            bytes = payload
+            bytes = payload,
+            ownerOnlyPermissions = true
         )
         fileName
     }
@@ -126,14 +139,11 @@ class PrescriptionPhotoVault @Inject constructor(
         }.getOrNull()
     }
 
-    private fun decryptPayload(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-        return cipher.doFinal(ciphertext)
-    }
+    private fun decryptPayload(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray =
+        decryptAesGcm(key, iv, ciphertext)
 
     private fun loadSecondaryExistingKeyIfPresent(primaryKey: SecretKey): SecretKey? {
-        val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
+        val fallbackFile = migrateLegacyFallbackKeyIfNeeded()
         val isPrimaryFallback = primaryKey is SecretKeySpec
         return if (isPrimaryFallback) {
             (lookupAndroidKeyStoreKey() as? KeyStoreLookupResult.Found)?.key
@@ -173,7 +183,7 @@ class PrescriptionPhotoVault @Inject constructor(
         cachedSecretKey?.let { return it }
         return keyMutex.withLock {
             cachedSecretKey?.let { return@withLock it }
-            val fallbackFile = File(vaultDir, FALLBACK_KEY_FILE)
+            val fallbackFile = migrateLegacyFallbackKeyIfNeeded()
             val hasValidFallback = fallbackFile.isFile && fallbackFile.length() == 32L
             val hasEncryptedPhotos = vaultDir.listFiles()
                 ?.any { it.isFile && it.name.endsWith(".enc") } == true
@@ -205,6 +215,18 @@ class PrescriptionPhotoVault @Inject constructor(
             cachedSecretKey = loaded
             loaded
         }
+    }
+
+    /**
+     * 将历史版本存放在密文同目录（`filesDir/prescriptions/.vault_key`）的兜底密钥
+     * 原子迁移至 `noBackupFilesDir/prescription_vault_keys/.vault_key`，并清理旧明文文件。
+     */
+    private fun migrateLegacyFallbackKeyIfNeeded(): File {
+        return migrateLegacyFallbackKey(
+            legacyFile = legacyFallbackKeyFile,
+            targetFile = fallbackKeyFile,
+            onFailure = { err -> Log.w(TAG, "Failed to migrate legacy fallback vault key: ${err.message}") }
+        )
     }
 
     private fun lookupAndroidKeyStoreKey(): KeyStoreLookupResult {
@@ -246,37 +268,28 @@ class PrescriptionPhotoVault @Inject constructor(
 
     private fun createFallbackFileKey(keyFile: File): SecretKey {
         val raw = ByteArray(32).also { random.nextBytes(it) }
-        writeFileAtomically(targetFile = keyFile, prefix = "vault_key_", bytes = raw)
+        writeFileAtomically(
+            targetFile = keyFile,
+            prefix = "vault_key_",
+            bytes = raw,
+            ownerOnlyPermissions = true
+        )
         return SecretKeySpec(raw, "AES")
     }
 
-    private fun writeFileAtomically(targetFile: File, prefix: String, bytes: ByteArray) {
-        val dir = targetFile.parentFile ?: vaultDir
-        dir.mkdirs()
-        val tempFile = File.createTempFile(prefix, ".tmp", dir)
-        try {
-            FileOutputStream(tempFile).use { fos ->
-                fos.write(bytes)
-                fos.fd.sync()
-            }
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(
-                    tempFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            }
-        } catch (e: Exception) {
-            runCatching { tempFile.delete() }
-            throw e
-        }
+    private fun writeFileAtomically(
+        targetFile: File,
+        prefix: String,
+        bytes: ByteArray,
+        ownerOnlyPermissions: Boolean = false
+    ) {
+        writeFileAtomicallyInternal(
+            targetFile = targetFile,
+            fallbackDir = vaultDir,
+            prefix = prefix,
+            bytes = bytes,
+            ownerOnlyPermissions = ownerOnlyPermissions
+        )
     }
 
     private fun compressToJpeg(rawBytes: ByteArray, rotationDegrees: Int): ByteArray? {
@@ -342,6 +355,7 @@ class PrescriptionPhotoVault @Inject constructor(
     companion object {
         private const val TAG = "PrescriptionPhotoVault"
         private const val VAULT_DIR_NAME = "prescriptions"
+        private const val FALLBACK_KEY_DIR_NAME = "prescription_vault_keys"
         private const val FALLBACK_KEY_FILE = ".vault_key"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEYSTORE_ALIAS = "journal_prescription_vault_v1"
@@ -356,6 +370,117 @@ class PrescriptionPhotoVault @Inject constructor(
         fun computeSha256Hex(bytes: ByteArray): String {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        internal fun encryptAesGcm(
+            key: SecretKey,
+            plaintext: ByteArray,
+            random: SecureRandom = SecureRandom()
+        ): Pair<ByteArray, ByteArray> {
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            val iv: ByteArray
+            if (key !is SecretKeySpec) {
+                // AndroidKeyStore 密钥默认启用 setRandomizedEncryptionRequired(true)，
+                // 禁止调用方传入自定义 IV；由 KeyStore 内部生成 12 字节随机 IV 并通过 cipher.iv 取回。
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+                iv = cipher.iv?.takeIf { it.size == GCM_IV_LENGTH }
+                    ?: throw IOException("AndroidKeyStore cipher did not generate a $GCM_IV_LENGTH-byte GCM IV")
+            } else {
+                iv = ByteArray(GCM_IV_LENGTH).also { random.nextBytes(it) }
+                cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            }
+            val ciphertext = cipher.doFinal(plaintext)
+            return iv to ciphertext
+        }
+
+        internal fun decryptAesGcm(key: SecretKey, iv: ByteArray, ciphertext: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance(CIPHER_TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            return cipher.doFinal(ciphertext)
+        }
+
+        internal fun migrateLegacyFallbackKey(
+            legacyFile: File,
+            targetFile: File,
+            onFailure: (Throwable) -> Unit = {}
+        ): File {
+            if (!legacyFile.isFile) return targetFile
+            if (targetFile.isFile && targetFile.length() == 32L) {
+                runCatching { legacyFile.delete() }
+                return targetFile
+            }
+            if (legacyFile.length() == 32L) {
+                runCatching {
+                    val raw = legacyFile.readBytes()
+                    if (raw.size == 32) {
+                        writeFileAtomicallyInternal(
+                            targetFile = targetFile,
+                            fallbackDir = targetFile.parentFile ?: legacyFile.parentFile ?: File("."),
+                            prefix = "vault_key_mig_",
+                            bytes = raw,
+                            ownerOnlyPermissions = true
+                        )
+                        if (targetFile.isFile && targetFile.length() == 32L) {
+                            legacyFile.delete()
+                        }
+                    }
+                }.onFailure(onFailure)
+            }
+            return if (targetFile.isFile && targetFile.length() == 32L) targetFile else legacyFile
+        }
+
+        private fun writeFileAtomicallyInternal(
+            targetFile: File,
+            fallbackDir: File,
+            prefix: String,
+            bytes: ByteArray,
+            ownerOnlyPermissions: Boolean
+        ) {
+            val dir = targetFile.parentFile ?: fallbackDir
+            dir.mkdirs()
+            val tempFile = File.createTempFile(prefix, ".tmp", dir)
+            try {
+                if (ownerOnlyPermissions) {
+                    tightenOwnerOnlyPermissions(tempFile, isDirectory = false)
+                }
+                FileOutputStream(tempFile).use { fos ->
+                    fos.write(bytes)
+                    fos.fd.sync()
+                }
+                try {
+                    Files.move(
+                        tempFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        tempFile.toPath(),
+                        targetFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING
+                    )
+                }
+                if (ownerOnlyPermissions) {
+                    tightenOwnerOnlyPermissions(targetFile, isDirectory = false)
+                }
+            } catch (e: Exception) {
+                runCatching { tempFile.delete() }
+                throw e
+            }
+        }
+
+        internal fun tightenOwnerOnlyPermissions(file: File, isDirectory: Boolean) {
+            runCatching {
+                file.setReadable(false, false)
+                file.setReadable(true, true)
+                file.setWritable(false, false)
+                file.setWritable(true, true)
+                file.setExecutable(false, false)
+                if (isDirectory) {
+                    file.setExecutable(true, true)
+                }
+            }
         }
     }
 }

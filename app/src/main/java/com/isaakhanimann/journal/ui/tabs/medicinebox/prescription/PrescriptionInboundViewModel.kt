@@ -52,6 +52,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -893,7 +894,9 @@ class PrescriptionInboundViewModel @Inject constructor(
                 }
             } catch (e: CancellationException) {
                 if (savedPhotoFiles.isNotEmpty()) {
-                    runCatching { photoVault.deletePhotoFiles(savedPhotoFiles) }
+                    withContext(NonCancellable) {
+                        runCatching { photoVault.deletePhotoFiles(savedPhotoFiles) }
+                    }
                 }
                 throw e
             } catch (_: Exception) {

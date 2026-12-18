@@ -61,59 +61,76 @@ class NcnnOfflineOcrEngine @Inject constructor(
     override suspend fun recognizeTextBlocks(frame: OfflineOcrFrameInput): List<DrugBoxTextBlock> =
         withContext(Dispatchers.Default) {
             if (frame.imageBytes.isEmpty()) return@withContext emptyList()
-            engineMutex.withLock {
-                if (pendingRelease) {
-                    releaseLocked()
-                }
-                if (!ensureInitializedLocked()) {
-                    Log.w(TAG, "ncnn PP-OCRv5 model is not ready; returning empty text blocks")
-                    return@withLock emptyList()
-                }
-                val decoded = decodeAndNormalizeBitmap(frame.imageBytes, frame.rotationDegrees)
-                    ?: return@withLock emptyList()
-                try {
-                    val primaryBlocks = runSinglePassLocked(decoded)
-                    val totalChars = primaryBlocks.sumOf { it.text.length }
-
-                    // 若首通文本较少（常见于侧面喷码/钢印效期或拍摄距离偏远），对中心区域做对比度增强后二次识别补充
-                    val merged = if (primaryBlocks.size < 4 || totalChars < 18) {
-                        val enhancedCrop = buildEnhancedCenterCrop(decoded)
-                        val secondBlocks = if (enhancedCrop != null) {
-                            try {
-                                runSinglePassLocked(enhancedCrop)
-                            } finally {
-                                if (!enhancedCrop.isRecycled) enhancedCrop.recycle()
-                            }
-                        } else {
-                            emptyList()
+            try {
+                engineMutex.withLock {
+                    try {
+                        if (pendingRelease) {
+                            releaseLocked()
                         }
-                        mergeDistinctBlocks(primaryBlocks, secondBlocks)
-                    } else {
-                        primaryBlocks
-                    }
+                        if (!ensureInitializedLocked()) {
+                            Log.w(TAG, "ncnn PP-OCRv5 model is not ready; returning empty text blocks")
+                            return@withLock emptyList()
+                        }
+                        val decoded = decodeAndNormalizeBitmap(frame.imageBytes, frame.rotationDegrees)
+                            ?: return@withLock emptyList()
+                        try {
+                            val primaryBlocks = runSinglePassLocked(decoded)
+                            val totalChars = primaryBlocks.sumOf { it.text.length }
 
-                    merged.sortedWith(compareBy<DrugBoxTextBlock> { it.top }.thenBy { it.left })
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "ncnn PP-OCRv5 detectBitmap failed: ${e.message}", e)
-                    emptyList()
-                } finally {
-                    if (!decoded.isRecycled) {
-                        decoded.recycle()
-                    }
-                    if (pendingRelease) {
-                        releaseLocked()
+                            // 若首通文本较少（常见于侧面喷码/钢印效期或拍摄距离偏远），对中心区域做对比度增强后二次识别补充
+                            val merged = if (primaryBlocks.size < 4 || totalChars < 18) {
+                                val enhancedCrop = buildEnhancedCenterCrop(decoded)
+                                val secondBlocks = if (enhancedCrop != null) {
+                                    try {
+                                        runSinglePassLocked(enhancedCrop)
+                                    } finally {
+                                        if (!enhancedCrop.isRecycled) enhancedCrop.recycle()
+                                    }
+                                } else {
+                                    emptyList()
+                                }
+                                mergeDistinctBlocks(primaryBlocks, secondBlocks)
+                            } else {
+                                primaryBlocks
+                            }
+
+                            merged.sortedWith(compareBy<DrugBoxTextBlock> { it.top }.thenBy { it.left })
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "ncnn PP-OCRv5 detectBitmap failed: ${e.message}", e)
+                            emptyList()
+                        } finally {
+                            if (!decoded.isRecycled) {
+                                decoded.recycle()
+                            }
+                        }
+                    } finally {
+                        if (pendingRelease) {
+                            releaseLocked()
+                        }
                     }
                 }
+            } finally {
+                // 解锁后二次检查 pendingRelease，彻底消除与并发 release() 之间的 TOCTOU 竞态窗口
+                drainPendingReleaseIfIdle()
             }
         }
 
     fun release() {
         pendingRelease = true
-        if (engineMutex.tryLock()) {
+        drainPendingReleaseIfIdle()
+    }
+
+    private fun drainPendingReleaseIfIdle() {
+        while (pendingRelease) {
+            if (!engineMutex.tryLock()) {
+                return
+            }
             try {
-                releaseLocked()
+                if (pendingRelease) {
+                    releaseLocked()
+                }
             } finally {
                 engineMutex.unlock()
             }
