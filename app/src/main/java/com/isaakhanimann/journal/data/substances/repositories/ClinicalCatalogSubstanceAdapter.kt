@@ -124,6 +124,7 @@ object ClinicalCatalogSubstanceAdapter {
             }
         }
 
+        val interactionRuleIndex = buildInteractionRuleIndex(snapshot.interactionRules)
         val addedSubstances = ArrayList<Substance>()
         val referencedCategoryKeys = LinkedHashSet<String>()
 
@@ -174,7 +175,7 @@ object ClinicalCatalogSubstanceAdapter {
                 moiety = moiety,
                 classCodes = classCodes,
                 formulations = primaryFormulations,
-                rules = snapshot.interactionRules,
+                ruleIndex = interactionRuleIndex,
                 moietiesById = moietiesById,
                 isZh = isZh
             )
@@ -269,7 +270,7 @@ object ClinicalCatalogSubstanceAdapter {
             val interactions = buildInteractionsForCompound(
                 compMoieties = compMoieties,
                 formulations = groupFormulations,
-                rules = snapshot.interactionRules,
+                ruleIndex = interactionRuleIndex,
                 moietiesById = moietiesById,
                 isZh = isZh
             )
@@ -605,15 +606,52 @@ object ClinicalCatalogSubstanceAdapter {
         return cats.take(4)
     }
 
+    private class InteractionRuleIndex(
+        val byMoiety: Map<String, List<DrugInteractionRuleDto>>,
+        val byPharmaClass: Map<String, List<DrugInteractionRuleDto>>,
+        val byCypSubstrate: Map<String, List<DrugInteractionRuleDto>>,
+    )
+
+    private fun buildInteractionRuleIndex(rules: List<DrugInteractionRuleDto>): InteractionRuleIndex {
+        val byMoiety = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+        val byPharmaClass = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+        val byCypSubstrate = HashMap<String, MutableList<DrugInteractionRuleDto>>()
+
+        fun indexEndpoint(type: InteractionTargetType, rawId: String, rule: DrugInteractionRuleDto) {
+            val trimmed = rawId.trim()
+            if (trimmed.isEmpty()) return
+            when (type) {
+                InteractionTargetType.MOIETY ->
+                    byMoiety.getOrPut(trimmed.lowercase(Locale.ROOT)) { ArrayList() }.add(rule)
+                InteractionTargetType.PHARMA_CLASS ->
+                    byPharmaClass.getOrPut(trimmed.uppercase(Locale.ROOT)) { ArrayList() }.add(rule)
+                InteractionTargetType.CYP_SUBSTRATE ->
+                    byCypSubstrate.getOrPut(trimmed.uppercase(Locale.ROOT)) { ArrayList() }.add(rule)
+            }
+        }
+
+        for (rule in rules) {
+            if (rule.severityLevel == InteractionSeverityLevel.INFO) continue
+            indexEndpoint(rule.subjectType, rule.subjectId, rule)
+            indexEndpoint(rule.objectType, rule.objectId, rule)
+        }
+
+        return InteractionRuleIndex(
+            byMoiety = byMoiety,
+            byPharmaClass = byPharmaClass,
+            byCypSubstrate = byCypSubstrate,
+        )
+    }
+
     private fun buildInteractionsForMoiety(
         moiety: ActiveMoietyDto,
         classCodes: List<String>,
         formulations: List<ClinicalFormulationDto>,
-        rules: List<DrugInteractionRuleDto>,
+        ruleIndex: InteractionRuleIndex,
         moietiesById: Map<String, ActiveMoietyDto>,
         isZh: Boolean
     ): Interactions? {
-        val midLower = moiety.moietyId.lowercase(Locale.ROOT)
+        val midLower = moiety.moietyId.trim().lowercase(Locale.ROOT)
         val upperClasses = classCodes.map { it.trim().uppercase(Locale.ROOT) }.toSet()
         val cypSubstrates = parseCypMap(moiety.cyp450ProfileJson)["substrates"]
             .orEmpty().map { it.trim().uppercase(Locale.ROOT) }.toSet()
@@ -621,6 +659,16 @@ object ClinicalCatalogSubstanceAdapter {
             .map { it.route.trim().uppercase(Locale.ROOT) }
             .filter { it.isNotEmpty() }
             .toSet()
+
+        val candidateRules = LinkedHashSet<DrugInteractionRuleDto>()
+        ruleIndex.byMoiety[midLower]?.let { candidateRules.addAll(it) }
+        for (cls in upperClasses) {
+            ruleIndex.byPharmaClass[cls]?.let { candidateRules.addAll(it) }
+        }
+        for (enz in cypSubstrates) {
+            ruleIndex.byCypSubstrate[enz]?.let { candidateRules.addAll(it) }
+        }
+        if (candidateRules.isEmpty()) return null
 
         val dangerous = LinkedHashSet<String>()
         val unsafe = LinkedHashSet<String>()
@@ -632,7 +680,7 @@ object ClinicalCatalogSubstanceAdapter {
             InteractionTargetType.CYP_SUBSTRATE -> id.trim().uppercase(Locale.ROOT) in cypSubstrates
         }
 
-        for (rule in rules) {
+        for (rule in candidateRules) {
             val requiredSubjectRoute = rule.subjectRoute?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
             val subjectRouteCompatible = requiredSubjectRoute == null ||
                 availableRoutes.isEmpty() ||
@@ -670,7 +718,7 @@ object ClinicalCatalogSubstanceAdapter {
     private fun buildInteractionsForCompound(
         compMoieties: List<ActiveMoietyDto>,
         formulations: List<ClinicalFormulationDto>,
-        rules: List<DrugInteractionRuleDto>,
+        ruleIndex: InteractionRuleIndex,
         moietiesById: Map<String, ActiveMoietyDto>,
         isZh: Boolean
     ): Interactions? {
@@ -683,7 +731,7 @@ object ClinicalCatalogSubstanceAdapter {
                 moiety = m,
                 classCodes = parseStringArray(m.pharmaClassCodesJson),
                 formulations = formulations,
-                rules = rules,
+                ruleIndex = ruleIndex,
                 moietiesById = moietiesById,
                 isZh = isZh
             ) ?: continue
