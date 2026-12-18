@@ -51,6 +51,141 @@ def map_formulation_id(raw_id: str) -> str:
     return FORMULATION_ID_REMAP.get(raw_id, raw_id)
 
 
+_DOSAGE_FORM_EN_TO_ZH: dict[str, str] = {
+    "tablet": "片剂",
+    "tablets": "片剂",
+    "capsule": "胶囊",
+    "capsules": "胶囊",
+    "injection": "注射液",
+    "injectable": "注射液",
+    "solution": "溶液剂",
+    "oral solution": "口服溶液",
+    "suspension": "混悬液",
+    "oral suspension": "口服混悬液",
+    "powder": "散剂",
+    "powder for injection": "注射用粉针",
+    "granule": "颗粒剂",
+    "granules": "颗粒剂",
+    "syrup": "糖浆剂",
+    "cream": "乳膏剂",
+    "ointment": "软膏剂",
+    "gel": "凝胶剂",
+    "lotion": "洗剂",
+    "patch": "贴剂",
+    "transdermal patch": "透皮贴剂",
+    "suppository": "栓剂",
+    "spray": "喷雾剂",
+    "nasal spray": "鼻喷雾剂",
+    "aerosol": "气雾剂",
+    "inhaler": "吸入剂",
+    "drops": "滴剂",
+    "lozenge": "含片",
+    "film": "膜剂",
+    "emulsion": "乳剂",
+    "liquid": "液体制剂",
+    "pill": "丸剂",
+    "implant": "植入剂",
+    "enema": "灌肠剂",
+    "paste": "糊剂",
+    "foam": "泡沫剂",
+}
+
+_ZH_TRAILING_EN_PAREN_RE = re.compile(r"\s*[（(][A-Za-z0-9 ,./+\-']+[）)]\s*$")
+_CHEM_PREFIX_RE = re.compile(r"^(?:[dlnomprs]|dl|cis|trans|sec|tert|alpha|beta|gamma|delta|α|β|γ|δ|[0-9]+(?:,[0-9]+)*)-(.+)$", re.IGNORECASE)
+_LOWER_CONNECTORS = frozenset({"and", "with", "in", "of", "for", "to", "or", "sodium", "hydrochloride", "sulfate", "maleate", "tartrate", "citrate", "phosphate", "acetate", "fumarate", "mesylate", "succinate", "calcium", "potassium", "magnesium", "disodium"})
+
+
+def _normalize_dosage_form(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return s
+    return _DOSAGE_FORM_EN_TO_ZH.get(s.lower(), s)
+
+
+def _clean_canonical_zh(raw: str) -> str:
+    s = (raw or "").strip()
+    if not s:
+        return s
+    if any("\u4e00" <= ch <= "\u9fff" for ch in s):
+        cleaned = _ZH_TRAILING_EN_PAREN_RE.sub("", s).strip()
+        if cleaned:
+            return cleaned
+    return s
+
+
+_UPPERCASE_ACRONYMS = frozenset({
+    "htp", "dmt", "lsd", "thc", "cbd", "cbn", "gaba", "ghb", "gbl", "nmda",
+    "maoi", "ssri", "snri", "nsaid", "ace", "arb", "b1", "b2", "b3", "b5",
+    "b6", "b9", "b12", "d2", "d3", "k1", "k2", "atp", "nad", "nadh", "dna",
+    "rna", "mrna", "edta", "peg", "hiv", "hcv", "hbv", "pvp", "mdp", "mdma",
+    "mda", "pcp", "pce", "dxm", "dph", "nbome", "nboh", "tca", "cns",
+})
+_LONG_ASCII_TAIL_RE = re.compile(r"^(?P<prefix>[^A-Za-z]*[\u4e00-\u9fff][^：:]*[：:])\s*(?P<tail>[A-Za-z0-9 ,.;:!?()'\"/\-\[\]%]+)$")
+
+
+def _title_case_token(token: str, is_first_word: bool) -> str:
+    if not token:
+        return token
+    if "/" in token:
+        parts = token.split("/")
+        return "/".join(_title_case_token(p, is_first_word=(i == 0 and is_first_word)) for i, p in enumerate(parts))
+    lead = ""
+    trail = ""
+    core = token
+    while core and core[0] in "([":
+        lead += core[0]
+        core = core[1:]
+    while core and core[-1] in ")].,;":
+        trail = core[-1] + trail
+        core = core[:-1]
+    if not core:
+        return token
+    low = core.lower()
+    if not is_first_word and low in _LOWER_CONNECTORS:
+        return lead + low + trail
+    if low in _UPPERCASE_ACRONYMS:
+        return lead + low.upper() + trail
+    m = _CHEM_PREFIX_RE.match(core)
+    if m:
+        prefix = core[: len(core) - len(m.group(1))]
+        body = m.group(1)
+        body_low = body.lower()
+        formatted_body = body_low.upper() if body_low in _UPPERCASE_ACRONYMS else (body[0].upper() + body[1:] if body else "")
+        return lead + prefix + formatted_body + trail
+    return lead + core[0].upper() + core[1:] + trail
+
+
+def _normalize_en_title_case(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    s = raw.strip()
+    if not s or any(ch.isupper() for ch in s):
+        return s
+    words = [w for w in s.split(" ") if w]
+    return " ".join(_title_case_token(w, is_first_word=(idx == 0)) for idx, w in enumerate(words))
+
+
+def _clean_ddi_zh_text(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    s = raw.strip()
+    if not s:
+        return s
+    s = s.replace("重度（Major）", "重度").replace("中度（Moderate）", "中度").replace("轻度（Minor）", "轻度")
+    s = s.replace("DDInter 静态库分级：Major", "DDInter 静态库分级：重度")
+    s = s.replace("DDInter 静态库分级：Moderate", "DDInter 静态库分级：中度")
+    s = s.replace("DDInter 静态库分级：Minor", "DDInter 静态库分级：轻度")
+    s = s.replace("TripSit：DANGEROUS", "TripSit：危险")
+    s = s.replace("TripSit：UNSAFE", "TripSit：不安全")
+    s = s.replace("TripSit：CAUTION", "TripSit：需谨慎")
+    s = s.replace("TripSit：INFO", "TripSit：提示")
+    m = _LONG_ASCII_TAIL_RE.match(s)
+    if m and len(m.group("tail").strip()) >= 24:
+        prefix = m.group("prefix").rstrip("：:")
+        return f"{prefix}（详见英文临床说明）。"
+    return s
+
+
 def _normalize_cyp_dict(cyp: dict[str, Any] | None) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     if not cyp:
@@ -64,8 +199,8 @@ def _normalize_cyp_dict(cyp: dict[str, Any] | None) -> dict[str, list[str]]:
 def _convert_moiety(m: dict[str, Any]) -> dict[str, Any]:
     return {
         "moiety_id": map_moiety_id(m["moiety_id"]),
-        "canonical_name_zh": m["canonical_name_zh"],
-        "canonical_name_en": m.get("canonical_name_en"),
+        "canonical_name_zh": _clean_canonical_zh(m["canonical_name_zh"]),
+        "canonical_name_en": _normalize_en_title_case(m.get("canonical_name_en")),
         "inn_name": m.get("inn_name"),
         "atc_code": m.get("atc_code"),
         "pharma_class_codes_json": json.dumps(m.get("pharma_class_codes") or [], ensure_ascii=False, separators=(",", ":")),
@@ -165,9 +300,9 @@ def _convert_formulation(f: dict[str, Any]) -> dict[str, Any]:
         )
     return {
         "formulation_id": fid,
-        "generic_name_zh": f["generic_name_zh"],
-        "generic_name_en": f.get("generic_name_en"),
-        "dosage_form": f["dosage_form"],
+        "generic_name_zh": _clean_canonical_zh(f["generic_name_zh"]),
+        "generic_name_en": _normalize_en_title_case(f.get("generic_name_en")),
+        "dosage_form": _normalize_dosage_form(f["dosage_form"]),
         "release_mechanism": f["release_mechanism"],
         "route": f["route"],
         "is_compound": int(f.get("is_compound") or 0),
@@ -377,8 +512,8 @@ def _convert_rule(r: dict[str, Any]) -> dict[str, Any]:
         "active_metabolite_multiplier": r.get("active_metabolite_multiplier"),
         "is_prodrug_blocked": int(r.get("is_prodrug_blocked") or 0),
         "severity_level": r["severity_level"],
-        "summary_zh": r["summary_zh"],
-        "detail_zh": r.get("detail_zh"),
+        "summary_zh": _clean_ddi_zh_text(r["summary_zh"]) or r["summary_zh"],
+        "detail_zh": _clean_ddi_zh_text(r.get("detail_zh")),
         "summary_en": r.get("summary_en"),
         "detail_en": r.get("detail_en"),
         "source_ref": r.get("source_ref"),
@@ -440,6 +575,7 @@ def load_staging_bundle(
                     continue
                 conv = _convert_moiety(m)
                 mid = conv["moiety_id"]
+                deprecated_l1.discard(mid)
                 if "tcm_ext" in jf.name:
                     tcm_only_l1_ids.add(mid)
                 staging_l1_raw_by_task.append((tname, jf.name, conv))
@@ -460,9 +596,6 @@ def load_staging_bundle(
             d = json.loads(jf.read_text(encoding="utf-8"))
             for f in d.get("clinical_formulations", []):
                 if f.get("deprecated_at"):
-                    continue
-                raw_fid = f["formulation_id"]
-                if raw_fid.startswith("frm:sub_"):
                     continue
                 conv = _convert_formulation(f)
                 if tname == "task03_pubmed_poppk" and _is_poppk_physically_invalid(conv):

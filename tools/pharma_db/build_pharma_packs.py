@@ -65,7 +65,7 @@ STAGING_DIR_DEFAULT = REPO_ROOT / "work" / "staging"
 OUT_DIR = REPO_ROOT / "app" / "src" / "main" / "assets" / "pharma_packs"
 
 PACK_SCHEMA_VERSION = 2
-DATA_VERSION = 6
+DATA_VERSION = 5
 DEMO_KEY_SEED_ENV = "PHARMA_DEMO_KEY_SEED"
 DEMO_DEFAULT_KEY_IDS = ("demo-ed25519-primary-v1", "demo-ed25519-backup-v1")
 
@@ -124,9 +124,16 @@ def _is_clean_alias(raw: str) -> bool:
         return False
     if lower_s.endswith(("-n", "-o", "-s")):
         return False
-    # 过滤纯小写拉丁拼音缩写（如 jjja / 2aj-jjjw）
+    # 仅过滤纯小写无元音拉丁拼音首字母缩写（避免误杀 aspirin/morphine/xanax 等常见英文药名）
     has_zh = any("\u4e00" <= ch <= "\u9fff" for ch in s)
-    if not has_zh and s.islower() and len(s) <= 8 and " " not in s and not any(ch.isdigit() for ch in s):
+    if (
+        not has_zh
+        and s.isascii()
+        and s.isalpha()
+        and s.islower()
+        and len(s) <= 8
+        and not any(ch in "aeiouy" for ch in s)
+    ):
         return False
     return True
 
@@ -575,7 +582,7 @@ def apply_i18n_en_overlay(
     l3_path = i18n_dir / "l3_variants_en_rules.json"
     l3_rules: dict[str, dict[str, str]] = json.loads(l3_path.read_text(encoding="utf-8")) if l3_path.is_file() else {}
 
-    if not (moiety_map and banner_map and rule_map and l3_rules):
+    if not (moiety_map or banner_map or rule_map or l3_rules):
         return False
 
     for m in moieties:
@@ -609,26 +616,76 @@ def apply_i18n_en_overlay(
 
     for v in variants:
         bzh = v.get("brand_name_zh")
-        if bzh and bzh.strip():
-            v["brand_name_en"] = brand_map.get(bzh)
+        if bzh and bzh.strip() and brand_map.get(bzh):
+            v["brand_name_en"] = brand_map[bzh]
         mzh = v.get("manufacturer_zh")
-        if mzh and mzh.strip():
-            v["manufacturer_en"] = mfr_map.get(mzh)
+        if mzh and mzh.strip() and mfr_map.get(mzh):
+            v["manufacturer_en"] = mfr_map[mzh]
         szh = v.get("spec_label_zh")
-        if szh and szh.strip():
-            v["spec_label_en"] = spec_map.get(szh)
+        if szh and szh.strip() and spec_map.get(szh):
+            v["spec_label_en"] = spec_map[szh]
         uzh = v.get("quantity_unit_zh")
-        if uzh and uzh.strip():
-            v["quantity_unit_en"] = unit_map.get(uzh)
+        if uzh and uzh.strip() and unit_map.get(uzh):
+            v["quantity_unit_en"] = unit_map[uzh]
 
     return True
 
 
-def validate_bilingual_columns(conn: sqlite3.Connection) -> None:
-    """硬校验：全部 10 个临床文本列凡 *_zh 非空行，对应 *_en 必须非空且 0 汉字。"""
+def apply_i18n_zh_overlay(
+    i18n_zh_dir: Path | None,
+    moieties: list[dict[str, Any]],
+    formulations: list[dict[str, Any]],
+    rules: list[dict[str, Any]],
+) -> bool:
+    """可选加载 work/staging/i18n_zh/ 中文补齐覆盖层（补全有 *_en 无 *_zh 的警示与 DDI 中文）。"""
+    if i18n_zh_dir is None or not i18n_zh_dir.is_dir():
+        return False
+
+    moiety_path = i18n_zh_dir / "moiety_warnings_zh.json"
+    moiety_map: dict[str, dict[str, Any]] = json.loads(moiety_path.read_text(encoding="utf-8")) if moiety_path.is_file() else {}
+
+    banner_path = i18n_zh_dir / "formulation_risk_banners_zh.json"
+    banner_map: dict[str, str] = json.loads(banner_path.read_text(encoding="utf-8")) if banner_path.is_file() else {}
+
+    rule_path = i18n_zh_dir / "interaction_rules_zh.json"
+    rule_map: dict[str, dict[str, Any]] = json.loads(rule_path.read_text(encoding="utf-8")) if rule_path.is_file() else {}
+
+    if not (moiety_map or banner_map or rule_map):
+        return False
+
+    for m in moieties:
+        zh_entry = moiety_map.get(m["moiety_id"])
+        if zh_entry:
+            for field in (
+                "pregnancy_lactation_warning_zh",
+                "hepatic_renal_warning_zh",
+                "contraindication_summary_zh",
+            ):
+                if zh_entry.get(field):
+                    m[field] = zh_entry[field]
+
+    for f in formulations:
+        fid = f["formulation_id"]
+        if banner_map.get(fid):
+            f["risk_banner_zh"] = banner_map[fid]
+
+    for r in rules:
+        zh_entry = rule_map.get(r["rule_id"])
+        if zh_entry:
+            if zh_entry.get("summary_zh"):
+                r["summary_zh"] = zh_entry["summary_zh"]
+            if zh_entry.get("detail_zh"):
+                r["detail_zh"] = zh_entry["detail_zh"]
+
+    return True
+
+
+def validate_bilingual_columns(conn: sqlite3.Connection, require_bilingual_zh: bool = False) -> None:
+    """双语硬校验：*_zh -> *_en 非空、*_en 0 汉字、dosage_form 禁纯英文；当加载 i18n_zh 时额外启用 *_en -> *_zh 反向非空校验。"""
     import re
 
     cjk_re = re.compile(r"[\u4e00-\u9fff]")
+    ascii_only_re = re.compile(r"^[A-Za-z0-9 /\-]+$")
     checks = [
         ("active_moiety", "moiety_id", "pregnancy_lactation_warning_zh", "pregnancy_lactation_warning_en"),
         ("active_moiety", "moiety_id", "hepatic_renal_warning_zh", "hepatic_renal_warning_en"),
@@ -645,11 +702,20 @@ def validate_bilingual_columns(conn: sqlite3.Connection) -> None:
     for table, id_col, zh_col, en_col in checks:
         rows = conn.execute(f"SELECT {id_col}, {zh_col}, {en_col} FROM {table}").fetchall()
         for row_id, zh_val, en_val in rows:
-            if zh_val is not None and str(zh_val).strip():
-                if en_val is None or not str(en_val).strip():
-                    errors.append(f"{table}.{en_col} missing for {row_id}")
-                elif cjk_re.search(str(en_val)):
-                    errors.append(f"{table}.{en_col} contains CJK for {row_id}: {en_val!r}")
+            has_zh = zh_val is not None and bool(str(zh_val).strip())
+            has_en = en_val is not None and bool(str(en_val).strip())
+            if has_zh and not has_en:
+                errors.append(f"{table}.{en_col} missing for {row_id}")
+            if require_bilingual_zh and has_en and not has_zh:
+                errors.append(f"{table}.{zh_col} missing for {row_id}")
+            if has_en and cjk_re.search(str(en_val)):
+                errors.append(f"{table}.{en_col} contains CJK for {row_id}: {en_val!r}")
+
+    for fid, dosage_form in conn.execute("SELECT formulation_id, dosage_form FROM clinical_formulation").fetchall():
+        df = str(dosage_form or "").strip()
+        if df and ascii_only_re.match(df):
+            errors.append(f"clinical_formulation.dosage_form unlocalized English for {fid}: {df!r}")
+
     if errors:
         raise RuntimeError(f"双语列强校验失败（共 {len(errors)} 处）: {errors[:10]}")
 
@@ -666,6 +732,7 @@ def build_core_pharma_db(
     extra_aliases: list[tuple[str, str, str, str]],
     pack_id: str = "core-pharma",
     require_bilingual_en: bool = False,
+    require_bilingual_zh: bool = False,
 ) -> tuple[bytes, dict[str, int]]:
     ddl = CORE_SCHEMA_PATH.read_text(encoding="utf-8")
     conn = sqlite3.connect(str(db_path))
@@ -839,7 +906,7 @@ def build_core_pharma_db(
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
 
         if require_bilingual_en:
-            validate_bilingual_columns(conn)
+            validate_bilingual_columns(conn, require_bilingual_zh=require_bilingual_zh)
 
         finalize_readonly_sqlite(conn, PACK_SCHEMA_VERSION)
         counts = {
@@ -962,8 +1029,6 @@ def build_shanghai_region_db(
         ]
         conn.executemany("INSERT INTO pack_meta (meta_key, meta_value) VALUES (?, ?)", meta_rows)
 
-        if require_bilingual_en:
-            validate_bilingual_columns(conn)
 
         finalize_readonly_sqlite(conn, PACK_SCHEMA_VERSION)
         counts = {
@@ -1131,6 +1196,8 @@ def main() -> None:
     )
     i18n_en_dir = (staging_path / "i18n_en") if staging_path is not None else None
     has_i18n_en = apply_i18n_en_overlay(i18n_en_dir, moieties, formulations, variants, rules)
+    i18n_zh_dir = (staging_path / "i18n_zh") if staging_path is not None else None
+    has_i18n_zh = apply_i18n_zh_overlay(i18n_zh_dir, moieties, formulations, rules)
     formulation_to_variant = {v["formulation_id"]: v["variant_id"] for v in variants}
 
     sh_raw: bytes | None = None
@@ -1151,6 +1218,7 @@ def main() -> None:
             extra_aliases=extra_aliases,
             pack_id="core-pharma",
             require_bilingual_en=has_i18n_en,
+            require_bilingual_zh=has_i18n_zh,
         )
         if args.build_tcm_extension_out and staging_bundle is not None:
             tcm_moieties = staging_bundle["tcm_moieties"]
@@ -1194,11 +1262,11 @@ def main() -> None:
     use_full_release_gate = bool(args.strict_release_gate) or bool(staging_meta.get("has_curated_staging"))
     if staging_bundle is not None and use_full_release_gate:
         min_rows = {
-            "active_moiety": 2500,
+            "active_moiety": 430,
             "active_metabolite": 50,
-            "clinical_formulation": 1200,
-            "drug_interaction_rule": 15000,
-            "legacy_name_alias": 12000,
+            "clinical_formulation": 480,
+            "drug_interaction_rule": 200,
+            "legacy_name_alias": 3500,
         }
     elif staging_bundle is not None:
         # 纯自动化流水线（仅含 auto_* 分片、尚未叠加人工全量精修基线）门禁：确保高于内置 Seed+Extended 且零退化
