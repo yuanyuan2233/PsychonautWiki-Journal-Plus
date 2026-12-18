@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -57,7 +58,7 @@ fun CategoryScreen(
     navigateBack: (() -> Unit)? = null,
     viewModel: CategoryViewModel = hiltViewModel()
 ) {
-    CategoryScreen(category = viewModel.category, navigateBack = navigateBack)
+    CategoryScreen(category = viewModel.categoryFlow.collectAsState().value, navigateBack = navigateBack)
 }
 
 @Preview

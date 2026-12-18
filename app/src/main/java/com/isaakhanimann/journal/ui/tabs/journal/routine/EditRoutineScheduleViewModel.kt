@@ -25,9 +25,12 @@ import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepositor
 import com.isaakhanimann.journal.ui.main.navigation.graphs.EditRoutineScheduleRoute
 import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -61,7 +64,18 @@ class EditRoutineScheduleViewModel @Inject constructor(
     private val routeArgs = savedStateHandle.toRoute<EditRoutineScheduleRoute>()
     val isEditMode: Boolean = routeArgs.scheduleId != null
 
-    val builtInSubstances: List<Substance> = substanceRepository.getAllSubstances()
+    val builtInSubstancesFlow: StateFlow<List<Substance>> =
+        substanceRepository.catalogRevisionFlow
+            .map { substanceRepository.getAllSubstances() }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = substanceRepository.getAllSubstances()
+            )
+
+    val builtInSubstances: List<Substance>
+        get() = builtInSubstancesFlow.value
 
     val customSubstancesFlow: StateFlow<List<CustomSubstance>> =
         experienceRepository.getCustomSubstancesFlow().stateIn(

@@ -20,10 +20,18 @@ package com.isaakhanimann.journal.ui.tabs.search.substance.category
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.substances.classes.Category
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.main.navigation.graphs.CategoryRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
 @HiltViewModel
@@ -32,5 +40,17 @@ class CategoryViewModel @Inject constructor(
     state: SavedStateHandle
 ) : ViewModel() {
     private val categoryName = state.toRoute<CategoryRoute>().categoryName
-    val category = substanceRepo.getCategory(categoryName)
+
+    val categoryFlow: StateFlow<Category?> =
+        substanceRepo.catalogRevisionFlow
+            .map { substanceRepo.getCategory(categoryName) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = substanceRepo.getCategory(categoryName)
+            )
+
+    val category: Category?
+        get() = categoryFlow.value
 }

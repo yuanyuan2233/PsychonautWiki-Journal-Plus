@@ -108,6 +108,7 @@ object ClinicalCatalogSubstanceAdapter {
         }
 
         val moietiesById = snapshot.moieties.associateBy { it.moietyId }
+        val moietiesByLowerId = snapshot.moieties.associateBy { it.moietyId.trim().lowercase(Locale.ROOT) }
         val formulationsById = snapshot.formulations.associateBy { it.formulationId }
         val metabolitesByParent = snapshot.metabolites.groupBy { it.parentMoietyId }
         val componentsByFormulation = snapshot.components.groupBy { it.formulationId }
@@ -126,6 +127,7 @@ object ClinicalCatalogSubstanceAdapter {
 
         val interactionRuleIndex = buildInteractionRuleIndex(snapshot.interactionRules)
         val addedSubstances = ArrayList<Substance>()
+        val clinicalNamePairs = ArrayList<Pair<String, String>>(snapshot.moieties.size + snapshot.formulations.size)
         val referencedCategoryKeys = LinkedHashSet<String>()
 
         for (moiety in snapshot.moieties) {
@@ -140,7 +142,7 @@ object ClinicalCatalogSubstanceAdapter {
                 .distinctBy { it.formulationId }
                 .sortedWith(compareBy<ClinicalFormulationDto> { it.isCompound }.thenBy { it.formulationId })
 
-            val primaryFormulations = linkedFormulations.filter { !it.isCompound }.ifEmpty { linkedFormulations }
+            val primaryFormulations = linkedFormulations.filter { !it.isCompound }
             val canonicalName = pickUniqueSubstanceName(
                 preferredEn = moiety.canonicalNameEn,
                 fallbackInn = moiety.innName,
@@ -176,7 +178,7 @@ object ClinicalCatalogSubstanceAdapter {
                 classCodes = classCodes,
                 formulations = primaryFormulations,
                 ruleIndex = interactionRuleIndex,
-                moietiesById = moietiesById,
+                moietiesByLowerId = moietiesByLowerId,
                 isZh = isZh
             )
 
@@ -212,6 +214,10 @@ object ClinicalCatalogSubstanceAdapter {
             emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
             registerMatchKeys(existingMatchKeys, canonicalName)
             registerMatchKeys(existingMatchKeys, moiety.canonicalNameZh)
+            clinicalNamePairs.add(canonicalName to moiety.canonicalNameZh)
+            moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let {
+                clinicalNamePairs.add(it to moiety.canonicalNameZh)
+            }
             addedSubstances.add(sub)
         }
 
@@ -219,8 +225,10 @@ object ClinicalCatalogSubstanceAdapter {
             .filter { it.isCompound || it.formulationId.startsWith("frm:tcm_") }
             .groupBy { compoundGroupKey(it) }
 
-        for ((_, groupFormulations) in compoundGroups) {
-            val primary = groupFormulations.first()
+        for ((_, rawGroupFormulations) in compoundGroups) {
+            val sortedGroup = rawGroupFormulations.sortedBy { it.formulationId }
+            val primary = selectReferenceFormulation(sortedGroup) ?: sortedGroup.first()
+            val groupFormulations = listOf(primary) + sortedGroup.filterNot { it.formulationId == primary.formulationId }
             val formAliases = groupFormulations.flatMap { aliasesByFormulation[it.formulationId].orEmpty() }
             val candidateKeys = listOfNotNull(
                 primary.genericNameEn,
@@ -271,7 +279,7 @@ object ClinicalCatalogSubstanceAdapter {
                 compMoieties = compMoieties,
                 formulations = groupFormulations,
                 ruleIndex = interactionRuleIndex,
-                moietiesById = moietiesById,
+                moietiesByLowerId = moietiesByLowerId,
                 isZh = isZh
             )
 
@@ -307,7 +315,15 @@ object ClinicalCatalogSubstanceAdapter {
             emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
             registerMatchKeys(existingMatchKeys, canonicalName)
             registerMatchKeys(existingMatchKeys, primary.genericNameZh)
+            clinicalNamePairs.add(canonicalName to primary.genericNameZh)
+            primary.genericNameEn?.takeIf { it.isNotBlank() }?.let {
+                clinicalNamePairs.add(it to primary.genericNameZh)
+            }
             addedSubstances.add(sub)
+        }
+
+        if (clinicalNamePairs.isNotEmpty()) {
+            SubstanceLocalizationHelper.registerClinicalNames(clinicalNamePairs)
         }
 
         if (addedSubstances.isEmpty()) {
@@ -648,7 +664,7 @@ object ClinicalCatalogSubstanceAdapter {
         classCodes: List<String>,
         formulations: List<ClinicalFormulationDto>,
         ruleIndex: InteractionRuleIndex,
-        moietiesById: Map<String, ActiveMoietyDto>,
+        moietiesByLowerId: Map<String, ActiveMoietyDto>,
         isZh: Boolean
     ): Interactions? {
         val midLower = moiety.moietyId.trim().lowercase(Locale.ROOT)
@@ -683,18 +699,28 @@ object ClinicalCatalogSubstanceAdapter {
         for (rule in candidateRules) {
             val requiredSubjectRoute = rule.subjectRoute?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
             val subjectRouteCompatible = requiredSubjectRoute == null ||
-                availableRoutes.isEmpty() ||
-                requiredSubjectRoute in availableRoutes
+                (availableRoutes.isNotEmpty() && requiredSubjectRoute in availableRoutes)
             val hitSubject = matches(rule.subjectType, rule.subjectId) && subjectRouteCompatible
             val hitObject = matches(rule.objectType, rule.objectId)
             if (!hitSubject && !hitObject) continue
 
-            val otherLabel = if (hitSubject && !hitObject) {
-                formatTargetLabel(rule.objectType, rule.objectId, moietiesById, isZh)
-            } else if (hitObject && !hitSubject) {
-                formatTargetLabel(rule.subjectType, rule.subjectId, moietiesById, isZh)
-            } else {
-                formatTargetLabel(rule.objectType, rule.objectId, moietiesById, isZh)
+            val otherLabel = when {
+                hitSubject && !hitObject ->
+                    formatTargetLabel(rule.objectType, rule.objectId, moietiesByLowerId, isZh)
+                hitObject && !hitSubject ->
+                    formatTargetLabel(rule.subjectType, rule.subjectId, moietiesByLowerId, isZh)
+                else -> {
+                    val subjIsSelfMoiety = rule.subjectType == InteractionTargetType.MOIETY &&
+                        rule.subjectId.trim().lowercase(Locale.ROOT) == midLower
+                    val objIsSelfMoiety = rule.objectType == InteractionTargetType.MOIETY &&
+                        rule.objectId.trim().lowercase(Locale.ROOT) == midLower
+                    when {
+                        subjIsSelfMoiety && objIsSelfMoiety -> continue
+                        subjIsSelfMoiety -> formatTargetLabel(rule.objectType, rule.objectId, moietiesByLowerId, isZh)
+                        objIsSelfMoiety -> formatTargetLabel(rule.subjectType, rule.subjectId, moietiesByLowerId, isZh)
+                        else -> formatTargetLabel(rule.objectType, rule.objectId, moietiesByLowerId, isZh)
+                    }
+                }
             }
 
             val entry = otherLabel.trim()
@@ -719,7 +745,7 @@ object ClinicalCatalogSubstanceAdapter {
         compMoieties: List<ActiveMoietyDto>,
         formulations: List<ClinicalFormulationDto>,
         ruleIndex: InteractionRuleIndex,
-        moietiesById: Map<String, ActiveMoietyDto>,
+        moietiesByLowerId: Map<String, ActiveMoietyDto>,
         isZh: Boolean
     ): Interactions? {
         if (compMoieties.isEmpty()) return null
@@ -732,7 +758,7 @@ object ClinicalCatalogSubstanceAdapter {
                 classCodes = parseStringArray(m.pharmaClassCodesJson),
                 formulations = formulations,
                 ruleIndex = ruleIndex,
-                moietiesById = moietiesById,
+                moietiesByLowerId = moietiesByLowerId,
                 isZh = isZh
             ) ?: continue
             dangerous.addAll(subInter.dangerous)
@@ -750,12 +776,12 @@ object ClinicalCatalogSubstanceAdapter {
     private fun formatTargetLabel(
         type: InteractionTargetType,
         id: String,
-        moietiesById: Map<String, ActiveMoietyDto>,
+        moietiesByLowerId: Map<String, ActiveMoietyDto>,
         isZh: Boolean
     ): String {
         return when (type) {
-            InteractionTargetType.MOIETY -> moietiesById[id]?.localizedName(isZh)
-                ?: id.removePrefix("moi:").replace('_', ' ')
+            InteractionTargetType.MOIETY -> moietiesByLowerId[id.trim().lowercase(Locale.ROOT)]?.localizedName(isZh)
+                ?: id.trim().removePrefix("moi:").replace('_', ' ')
             InteractionTargetType.PHARMA_CLASS -> UnitAndProfileLocalization.localizePharmaClass(id, isZh)
             InteractionTargetType.CYP_SUBSTRATE -> UnitAndProfileLocalization.formatClinicalCypSubstrateLabel(id, isZh)
         }
@@ -914,13 +940,20 @@ object ClinicalCatalogSubstanceAdapter {
         formulations: List<ClinicalFormulationDto>,
         isZh: Boolean
     ): String {
-        val classText = classCodes.take(3).joinToString(" / ") {
-            UnitAndProfileLocalization.localizePharmaClass(it, isZh)
-        }
+        val classText = classCodes
+            .map { UnitAndProfileLocalization.localizePharmaClass(it, isZh) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(3)
+            .joinToString(" / ")
         val formLabels = if (isZh) {
-            formulations.map { "${it.dosageForm}(${it.releaseMechanism.name})" }.distinct().take(4)
+            formulations.map {
+                "${UnitAndProfileLocalization.localizeDosageForm(it.dosageForm, true)}(${it.releaseMechanism.name})"
+            }.distinct().take(4)
         } else {
-            formulations.map { "${it.localizedGenericName(false)} (${it.releaseMechanism.name})" }.distinct().take(3)
+            formulations.map {
+                "${UnitAndProfileLocalization.localizeDosageForm(it.dosageForm, false)} (${it.releaseMechanism.name})"
+            }.distinct().take(3)
         }
         return UnitAndProfileLocalization.formatClinicalMoietySummary(
             classText = classText,
@@ -939,7 +972,7 @@ object ClinicalCatalogSubstanceAdapter {
         val compNames = compMoieties.joinToString(" + ") { it.localizedName(isZh) }
         return UnitAndProfileLocalization.formatClinicalCompoundSummary(
             componentNames = compNames,
-            dosageForm = primary.dosageForm,
+            dosageForm = UnitAndProfileLocalization.localizeDosageForm(primary.dosageForm, isZh),
             releaseMechanism = primary.releaseMechanism.name,
             isTcm = isTcm,
             isZh = isZh
@@ -1077,10 +1110,11 @@ object ClinicalCatalogSubstanceAdapter {
 
     private fun isReadableAlias(raw: String): Boolean {
         val s = raw.trim()
-        if (s.length < 2 || s.length > 48) return false
+        if (s.isEmpty() || s.length > 48) return false
         if (s.contains('\'')) return false
         val hasZh = CJK_REGEX.containsMatchIn(s)
-        if (!hasZh && s.all { it.isLowerCase() } && s.length <= 8 && !s.contains(' ')) return false
+        if (!hasZh && s.length < 2) return false
+        if (!hasZh && s.length <= 8 && s.all { it in 'a'..'z' } && s.none { it in "aeiouy" }) return false
         return true
     }
 
@@ -1088,9 +1122,10 @@ object ClinicalCatalogSubstanceAdapter {
         UnitAndProfileLocalization.formatClinicalHours(formatNumber(hours), isZh)
 
     private fun formatNumber(v: Double): String {
-        val rounded = v.roundToInt().toDouble()
-        return if (kotlin.math.abs(v - rounded) < 1e-6) {
-            rounded.toInt().toString()
+        if (!v.isFinite()) return "0"
+        val rounded = kotlin.math.round(v)
+        return if (kotlin.math.abs(v - rounded) < 1e-6 && rounded >= Long.MIN_VALUE.toDouble() && rounded <= Long.MAX_VALUE.toDouble()) {
+            rounded.toLong().toString()
         } else {
             String.format(Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.')
         }

@@ -132,7 +132,7 @@ fun SubstanceScreen(
         navigateToCategoryScreen = navigateToCategoryScreen,
         navigateToExplainTimeline = navigateToExplainTimeline,
         navigateBack = navigateBack,
-        substanceWithCategories = viewModel.substanceWithCategories,
+        substanceWithCategories = viewModel.substanceWithCategoriesFlow.collectAsState().value,
         customUnits = viewModel.customUnitsFlow.collectAsState().value,
         navigateToCreateRoutineSchedule = navigateToCreateRoutineSchedule,
     )

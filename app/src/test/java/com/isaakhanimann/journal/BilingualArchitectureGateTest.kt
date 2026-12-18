@@ -163,14 +163,26 @@ class BilingualArchitectureGateTest {
 
         val dbBytes = dbFile.readBytes()
         val manifest = JSONObject(manifestFile.readText(Charsets.UTF_8))
-        val payload = manifest.optJSONObject("payload") ?: manifest
+        val payloadUtf8 = manifest.optString("payload_utf8", "")
+        val payload = if (payloadUtf8.isNotBlank()) {
+            JSONObject(payloadUtf8)
+        } else {
+            manifest.optJSONObject("payload") ?: manifest
+        }
+        val corePack = payload.optJSONArray("packs")?.let { packs ->
+            (0 until packs.length())
+                .map { packs.getJSONObject(it) }
+                .firstOrNull { it.optString("pack_id") == "core-pharma" }
+        }
+        val dataVersion = corePack?.optInt("data_version", 0) ?: 0
         val actualSha256 = MessageDigest.getInstance("SHA-256")
             .digest(dbBytes)
             .joinToString("") { "%02x".format(it) }
-        val manifestSha256 = payload.optString("sha256", "")
-        if (manifestSha256.isNotBlank()) {
-            assertEquals("core-pharma-v2.db SHA-256 mismatch with manifest.json", manifestSha256.lowercase(Locale.ROOT), actualSha256)
-        }
+        val manifestSha256 = corePack?.optJSONArray("artifacts")?.optJSONObject(0)?.optString("sha256", "")
+            ?.takeIf { it.isNotBlank() }
+            ?: payload.optString("sha256", "")
+        assertTrue("core-pharma sha256 missing in manifest.json", manifestSha256.isNotBlank())
+        assertEquals("core-pharma-v2.db SHA-256 mismatch with manifest.json", manifestSha256.lowercase(Locale.ROOT), actualSha256)
 
         val reader = MinimalReadOnlySqliteReader(dbBytes)
         assertEquals("core-pharma-v2.db user_version must remain 2", 2, reader.userVersion)
@@ -233,12 +245,16 @@ class BilingualArchitectureGateTest {
                 assertTrue("Missing column $enCol in ${spec.table}", enIdx >= 0)
 
                 var missingEn = 0
+                var missingZh = 0
                 var cjkInEn = 0
                 for (row in tableData.rows) {
                     val zhVal = row.getOrNull(zhIdx)?.trim().orEmpty()
                     val enVal = row.getOrNull(enIdx)?.trim().orEmpty()
                     if (zhVal.isNotEmpty() && enVal.isEmpty()) {
                         missingEn++
+                    }
+                    if (enVal.isNotEmpty() && zhVal.isEmpty()) {
+                        missingZh++
                     }
                     if (enVal.isNotEmpty() && cjkRegex.containsMatchIn(enVal)) {
                         cjkInEn++
@@ -247,11 +263,30 @@ class BilingualArchitectureGateTest {
                 if (missingEn > 0) {
                     failures += "${spec.table}.$enCol has $missingEn rows with non-empty $zhCol but blank $enCol"
                 }
+                if (dataVersion >= 7 && missingZh > 0) {
+                    failures += "${spec.table}.$zhCol has $missingZh rows with non-empty $enCol but blank $zhCol"
+                }
                 if (cjkInEn > 0) {
                     failures += "${spec.table}.$enCol has $cjkInEn rows containing CJK characters"
                 }
             }
         }
+
+        if (dataVersion >= 7) {
+            val asciiDosageRegex = Regex("^[A-Za-z0-9 /\\-]+$")
+            val formTable = reader.readTable("clinical_formulation")
+            val dosageFormIdx = formTable.columns.indexOf("dosage_form")
+            if (dosageFormIdx >= 0) {
+                val englishDosageCount = formTable.rows.count { row ->
+                    val df = row.getOrNull(dosageFormIdx)?.trim().orEmpty()
+                    df.isNotEmpty() && asciiDosageRegex.matches(df)
+                }
+                if (englishDosageCount > 0) {
+                    failures += "clinical_formulation.dosage_form has $englishDosageCount unlocalized pure-ASCII English rows"
+                }
+            }
+        }
+
         assertTrue(
             "core-pharma-v2.db bilingual gate failures:\n${failures.joinToString("\n")}",
             failures.isEmpty()

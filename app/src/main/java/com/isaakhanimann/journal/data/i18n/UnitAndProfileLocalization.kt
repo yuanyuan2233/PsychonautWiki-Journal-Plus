@@ -261,66 +261,417 @@ object UnitAndProfileLocalization {
         }
     }
 
+    private val ATC_CODE_REGEX = Regex("^[A-Z]\\d{2}[A-Z]{0,2}$")
+
+    private val DOSAGE_FORM_BILINGUAL: List<Pair<String, String>> = listOf(
+        "片剂" to "Tablet",
+        "缓释片" to "Extended-Release Tablet",
+        "控释片" to "Controlled-Release Tablet",
+        "肠溶片" to "Enteric-Coated Tablet",
+        "口崩片" to "Orally Disintegrating Tablet",
+        "分散片" to "Dispersible Tablet",
+        "咀嚼片" to "Chewable Tablet",
+        "泡腾片" to "Effervescent Tablet",
+        "舌下片" to "Sublingual Tablet",
+        "含片" to "Lozenge",
+        "薄膜衣片" to "Film-Coated Tablet",
+        "胶囊" to "Capsule",
+        "缓释胶囊" to "Extended-Release Capsule",
+        "肠溶胶囊" to "Enteric-Coated Capsule",
+        "软胶囊" to "Soft Capsule",
+        "注射液" to "Injection",
+        "注射用粉针" to "Powder for Injection",
+        "混悬注射液" to "Injectable Suspension",
+        "口服液" to "Oral Solution",
+        "口服溶液" to "Oral Solution",
+        "溶液剂" to "Solution",
+        "混悬液" to "Suspension",
+        "糖浆剂" to "Syrup",
+        "颗粒剂" to "Granules",
+        "散剂" to "Powder",
+        "干混悬剂" to "Dry Suspension",
+        "气雾剂" to "Aerosol",
+        "吸入粉雾剂" to "Inhalation Powder",
+        "喷雾剂" to "Spray",
+        "鼻喷雾剂" to "Nasal Spray",
+        "滴眼液" to "Ophthalmic Drops",
+        "滴耳液" to "Otic Drops",
+        "滴剂" to "Drops",
+        "贴剂" to "Patch",
+        "透皮贴剂" to "Transdermal Patch",
+        "乳膏剂" to "Cream",
+        "软膏剂" to "Ointment",
+        "凝胶剂" to "Gel",
+        "洗剂" to "Lotion",
+        "栓剂" to "Suppository",
+        "丸剂" to "Pill",
+        "膜剂" to "Film",
+        "乳剂" to "Emulsion",
+        "灌肠剂" to "Enema",
+        "植入剂" to "Implant",
+        "糊剂" to "Paste",
+        "泡沫剂" to "Foam",
+    )
+
+    private val DOSAGE_FORM_ALIASES: Map<String, Pair<String, String>> = buildMap {
+        for (pair in DOSAGE_FORM_BILINGUAL) {
+            putIfAbsent(pair.first.lowercase(Locale.ROOT), pair)
+            putIfAbsent(pair.second.lowercase(Locale.ROOT), pair)
+        }
+        val extra = mapOf(
+            "tablet" to ("片剂" to "Tablet"),
+            "tablets" to ("片剂" to "Tablet"),
+            "capsule" to ("胶囊" to "Capsule"),
+            "capsules" to ("胶囊" to "Capsule"),
+            "injection" to ("注射液" to "Injection"),
+            "injectable" to ("注射液" to "Injection"),
+            "solution" to ("溶液剂" to "Solution"),
+            "oral solution" to ("口服溶液" to "Oral Solution"),
+            "suspension" to ("混悬液" to "Suspension"),
+            "oral suspension" to ("口服混悬液" to "Oral Suspension"),
+            "powder" to ("散剂" to "Powder"),
+            "granule" to ("颗粒剂" to "Granules"),
+            "granules" to ("颗粒剂" to "Granules"),
+            "syrup" to ("糖浆剂" to "Syrup"),
+            "cream" to ("乳膏剂" to "Cream"),
+            "ointment" to ("软膏剂" to "Ointment"),
+            "gel" to ("凝胶剂" to "Gel"),
+            "lotion" to ("洗剂" to "Lotion"),
+            "patch" to ("贴剂" to "Patch"),
+            "suppository" to ("栓剂" to "Suppository"),
+            "spray" to ("喷雾剂" to "Spray"),
+            "aerosol" to ("气雾剂" to "Aerosol"),
+            "inhaler" to ("吸入剂" to "Inhaler"),
+            "drops" to ("滴剂" to "Drops"),
+            "lozenge" to ("含片" to "Lozenge"),
+            "film" to ("膜剂" to "Film"),
+            "emulsion" to ("乳剂" to "Emulsion"),
+            "liquid" to ("液体制剂" to "Liquid"),
+            "pill" to ("丸剂" to "Pill"),
+            "implant" to ("植入剂" to "Implant"),
+            "enema" to ("灌肠剂" to "Enema"),
+            "paste" to ("糊剂" to "Paste"),
+            "foam" to ("泡沫剂" to "Foam"),
+            "片" to ("片剂" to "Tablet"),
+            "粒" to ("胶囊" to "Capsule"),
+            "胶囊剂" to ("胶囊" to "Capsule"),
+            "注射剂" to ("注射液" to "Injection"),
+            "颗粒" to ("颗粒剂" to "Granules"),
+            "软膏" to ("软膏剂" to "Ointment"),
+            "乳膏" to ("乳膏剂" to "Cream"),
+            "凝胶" to ("凝胶剂" to "Gel"),
+            "糖浆" to ("糖浆剂" to "Syrup"),
+            "栓" to ("栓剂" to "Suppository"),
+            "丸" to ("丸剂" to "Pill"),
+        )
+        extra.forEach { (k, v) -> put(k, v) }
+    }
+
+    fun localizeDosageForm(raw: String, isZh: Boolean): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val matched = DOSAGE_FORM_ALIASES[trimmed.lowercase(Locale.ROOT)]
+        if (matched != null) return if (isZh) matched.first else matched.second
+        return trimmed
+    }
+
+    private val ATC_LEVEL1_LABELS: Map<Char, Pair<String, String>> = mapOf(
+        'A' to ("消化道及代谢用药" to "Alimentary Tract & Metabolism"),
+        'B' to ("血液及造血器官用药" to "Blood & Blood-Forming Organs"),
+        'C' to ("心血管系统用药" to "Cardiovascular System"),
+        'D' to ("皮肤病用药" to "Dermatologicals"),
+        'G' to ("泌尿生殖系统及性激素" to "Genito-Urinary & Sex Hormones"),
+        'H' to ("全身用激素制剂" to "Systemic Hormonal Preparations"),
+        'J' to ("全身用抗感染药" to "Anti-Infectives for Systemic Use"),
+        'L' to ("抗肿瘤及免疫调节剂" to "Antineoplastic & Immunomodulating"),
+        'M' to ("肌肉骨骼系统用药" to "Musculo-Skeletal System"),
+        'N' to ("神经系统用药" to "Nervous System"),
+        'P' to ("抗寄生虫药" to "Antiparasitic Products"),
+        'R' to ("呼吸系统用药" to "Respiratory System"),
+        'S' to ("感觉器官用药" to "Sensory Organs"),
+        'V' to ("其他临床用药" to "Various Clinical Agents"),
+    )
+
+    private val ATC_PREFIX_LABELS: Map<String, Pair<String, String>> = mapOf(
+        "A02" to ("抗酸及抑酸用药" to "Acid-Related Disorder Agents"),
+        "A03" to ("胃肠解痉及促动力药" to "Functional GI Agents"),
+        "A04" to ("止吐药" to "Antiemetics"),
+        "A05" to ("肝胆治疗用药" to "Bile & Liver Therapy"),
+        "A06" to ("泻药" to "Laxatives"),
+        "A07" to ("止泻及肠道抗炎药" to "Antidiarrheals & Intestinal Anti-Inflammatories"),
+        "A10" to ("降糖及糖尿病用药" to "Antidiabetic Agents"),
+        "A11" to ("维生素制剂" to "Vitamins"),
+        "A12" to ("矿物质补充剂" to "Mineral Supplements"),
+        "B01" to ("抗血栓形成药" to "Antithrombotic Agents"),
+        "B01A" to ("抗凝/抗血小板药" to "Antithrombotic Agents"),
+        "B02" to ("抗出血药" to "Antihemorrhagics"),
+        "B03" to ("抗贫血药" to "Antianemic Preparations"),
+        "C01" to ("心脏病治疗药" to "Cardiac Therapy"),
+        "C02" to ("抗高血压药" to "Antihypertensives"),
+        "C03" to ("利尿剂" to "Diuretics"),
+        "C04" to ("外周血管扩张药" to "Peripheral Vasodilators"),
+        "C07" to ("β 受体阻滞剂" to "Beta-Blocking Agents"),
+        "C08" to ("钙通道阻滞剂" to "Calcium Channel Blockers"),
+        "C09" to ("肾素-血管紧张素系统药物" to "RAAS Agents"),
+        "C10" to ("调脂药" to "Lipid-Modifying Agents"),
+        "D01" to ("皮肤抗真菌药" to "Topical Antifungals"),
+        "D07" to ("皮肤用皮质激素" to "Topical Corticosteroids"),
+        "G03" to ("性激素及生殖系统调节剂" to "Sex Hormones"),
+        "G04" to ("泌尿系统用药" to "Urologicals"),
+        "H02" to ("全身用糖皮质激素" to "Systemic Corticosteroids"),
+        "H03" to ("甲状腺治疗药" to "Thyroid Therapy"),
+        "J01" to ("全身用抗菌药" to "Systemic Antibacterials"),
+        "J02" to ("全身用抗真菌药" to "Systemic Antimycotics"),
+        "J04" to ("抗分枝杆菌药" to "Antimycobacterials"),
+        "J05" to ("全身用抗病毒药" to "Systemic Antivirals"),
+        "J05AF" to ("核苷类逆转录酶抑制剂" to "Nucleoside Reverse Transcriptase Inhibitors"),
+        "L01" to ("抗肿瘤药" to "Antineoplastic Agents"),
+        "L02" to ("内分泌抗肿瘤药" to "Endocrine Therapy"),
+        "L03" to ("免疫刺激剂" to "Immunostimulants"),
+        "L04" to ("免疫抑制剂" to "Immunosuppressants"),
+        "M01" to ("抗炎抗风湿药" to "Anti-Inflammatory & Antirheumatic"),
+        "M03" to ("肌肉松弛药" to "Muscle Relaxants"),
+        "M04" to ("抗痛风药" to "Antigout Preparations"),
+        "M05" to ("骨病治疗药" to "Bone Structure & Mineralization Agents"),
+        "N01" to ("麻醉药" to "Anesthetics"),
+        "N02" to ("镇痛药" to "Analgesics"),
+        "N03" to ("抗癫痫药" to "Antiepileptics"),
+        "N04" to ("抗帕金森病药" to "Anti-Parkinson Drugs"),
+        "N05" to ("精神安定及镇静催眠药" to "Psycholeptics"),
+        "N06" to ("精神兴奋及抗抑郁药" to "Psychoanaleptics"),
+        "N07" to ("其他神经系统用药" to "Other Nervous System Drugs"),
+        "P01" to ("抗原虫药" to "Antiprotozoals"),
+        "P02" to ("驱肠虫药" to "Anthelmintics"),
+        "R01" to ("鼻用制剂" to "Nasal Preparations"),
+        "R03" to ("阻塞性气道疾病用药" to "Obstructive Airway Disease Agents"),
+        "R05" to ("止咳祛痰药" to "Cough & Cold Preparations"),
+        "R06" to ("全身用抗组胺药" to "Systemic Antihistamines"),
+        "S01" to ("眼科用药" to "Ophthalmologicals"),
+        "V03" to ("临床解毒及辅助药" to "Clinical Antidotes & Adjuncts"),
+    )
+
+    private val PHARMA_CLASS_ZH_MAP: Map<String, String> = mapOf(
+        "NSAID" to "非甾体抗炎药 (NSAID)",
+        "SSRI" to "SSRI 抗抑郁药",
+        "SNRI" to "SNRI 抗抑郁药",
+        "TCA" to "三环类抗抑郁药 (TCA)",
+        "MAOI" to "单胺氧化酶抑制剂 (MAOI)",
+        "MAOI_B" to "单胺氧化酶 B 抑制剂 (MAO-B)",
+        "RIMA" to "可逆性单胺氧化酶 A 抑制剂",
+        "OPIOID" to "阿片类镇痛药",
+        "OPIOID_ANALGESIC" to "阿片类镇痛药",
+        "BENZODIAZEPINE" to "苯二氮䓬类",
+        "Z_DRUG" to "Z 类催眠药",
+        "BARBITURATE" to "巴比妥类",
+        "CNS_DEPRESSANT" to "中枢抑制剂",
+        "DOAC" to "直接口服抗凝药 (DOAC)",
+        "FACTOR_XA_INHIBITOR" to "Xa 因子抑制剂 (DOAC)",
+        "DIRECT_THROMBIN_INHIBITOR" to "直接凝血酶抑制剂",
+        "VITAMIN_K_ANTAGONIST" to "维生素 K 拮抗剂",
+        "HEPARIN" to "肝素类抗凝药",
+        "LMWH" to "低分子肝素",
+        "ANTICOAGULANT" to "抗凝血药",
+        "ANTIPLATELET" to "抗血小板药",
+        "P2Y12_INHIBITOR" to "P2Y12 受体拮抗剂",
+        "THROMBOLYTIC" to "溶栓药",
+        "ANTIFIBRINOLYTIC" to "抗纤溶药",
+        "ANTIHYPERTENSIVE" to "降压药",
+        "ACEI" to "ACEI 降压药",
+        "ARB" to "ARB 降压药",
+        "BETA_BLOCKER" to "β 受体阻滞剂",
+        "CCB" to "钙通道阻滞剂",
+        "CCB_DIHYDROPYRIDINE" to "二氢吡啶类钙通道阻滞剂",
+        "CCB_NON_DIHYDROPYRIDINE" to "非二氢吡啶类钙通道阻滞剂",
+        "DIURETIC" to "利尿剂",
+        "LOOP_DIURETIC" to "袢利尿剂",
+        "THIAZIDE_DIURETIC" to "噻嗪类利尿剂",
+        "POTASSIUM_SPARING_DIURETIC" to "保钾利尿剂",
+        "ALPHA_BLOCKER" to "α 受体阻滞剂",
+        "ALPHA2_AGONIST" to "α2 受体激动剂",
+        "CENTRAL_ALPHA_AGONIST" to "中枢 α2 受体激动剂",
+        "ANTIARRHYTHMIC" to "抗心律失常药",
+        "CARDIAC_GLYCOSIDE" to "强心苷类",
+        "VASODILATOR" to "血管扩张剂",
+        "PULMONARY_ANTIHYPERTENSIVE" to "肺动脉高压用药",
+        "STATIN" to "他汀类降脂药",
+        "HMG_COA_REDUCTASE_INHIBITOR" to "他汀类降脂药",
+        "HMG_COA_INHIBITOR" to "他汀类降脂药",
+        "FIBRATE" to "贝特类降脂药",
+        "LIPID_LOWERING" to "调脂药",
+        "CHOLESTEROL_ABSORPTION_INHIBITOR" to "胆固醇吸收抑制剂",
+        "BILE_ACID_SEQUESTRANT" to "胆汁酸螯合剂",
+        "PCSK9_INHIBITOR" to "PCSK9 抑制剂",
+        "ORGANIC_NITRATE" to "有机硝酸酯",
+        "PDE5_INHIBITOR" to "PDE5 抑制剂",
+        "PPI" to "质子泵抑制剂 (PPI)",
+        "PCAB" to "钾离子竞争性酸阻滞剂 (P-CAB)",
+        "H2_ANTAGONIST" to "H2 受体拮抗剂",
+        "ACID_SUPPRESSANT" to "抑酸药",
+        "ANTACID" to "抗酸药",
+        "ANTIEMETIC" to "止吐药",
+        "PROKINETIC" to "促胃肠动力药",
+        "ANTIDIARRHEAL" to "止泻药",
+        "LAXATIVE" to "泻药",
+        "ANTISPASMODIC" to "解痉药",
+        "HEPATOPROTECTIVE" to "护肝药",
+        "BILE_ACID" to "胆汁酸制剂",
+        "ANTIDIABETIC" to "降糖药",
+        "BIGUANIDE" to "双胍类降糖药",
+        "SGLT2_INHIBITOR" to "SGLT2 抑制剂",
+        "GLP1_RA" to "GLP-1 受体激动剂",
+        "DPP4_INHIBITOR" to "DPP-4 抑制剂",
+        "SULFONYLUREA" to "磺脲类降糖药",
+        "MEGLITINIDE" to "格列奈类降糖药",
+        "ALPHA_GLUCOSIDASE_INHIBITOR" to "α-糖苷酶抑制剂",
+        "THIAZOLIDINEDIONE" to "噻唑烷二酮类降糖药",
+        "INSULIN" to "胰岛素制剂",
+        "ANTIBIOTIC" to "抗菌药",
+        "ANTIBACTERIAL" to "抗菌药",
+        "FLUOROQUINOLONE" to "氟喹诺酮类抗菌药",
+        "MACROLIDE" to "大环内酯类抗菌药",
+        "BETA_LACTAM_ANTIBIOTIC" to "β-内酰胺类抗菌药",
+        "PENICILLIN" to "青霉素类抗菌药",
+        "CEPHALOSPORIN" to "头孢菌素类抗菌药",
+        "CARBAPENEM" to "碳青霉烯类抗菌药",
+        "TETRACYCLINE_ANTIBIOTIC" to "四环素类抗菌药",
+        "TETRACYCLINE" to "四环素类抗菌药",
+        "AMINOGLYCOSIDE" to "氨基糖苷类抗菌药",
+        "GLYCOPEPTIDE" to "糖肽类抗菌药",
+        "LINCOSAMIDE" to "林可酰胺类抗菌药",
+        "NITROIMIDAZOLE" to "硝基咪唑类抗菌药",
+        "SULFONAMIDE" to "磺胺类抗菌药",
+        "OXAZOLIDINONE" to "恶唑烷酮类抗菌药",
+        "ANTITUBERCULAR" to "抗结核药",
+        "ANTIMYCOBACTERIAL" to "抗分枝杆菌药",
+        "ANTIVIRAL" to "抗病毒药",
+        "ANTIRETROVIRAL" to "抗逆转录病毒药",
+        "NUCLEOSIDE_ANALOGUE" to "核苷类似物",
+        "NRTI" to "核苷类逆转录酶抑制剂",
+        "NNRTI" to "非核苷类逆转录酶抑制剂",
+        "PROTEASE_INHIBITOR" to "蛋白酶抑制剂",
+        "INTEGRASE_INHIBITOR" to "整合酶抑制剂",
+        "NEURAMINIDASE_INHIBITOR" to "神经氨酸酶抑制剂",
+        "ANTIFUNGAL" to "抗真菌药",
+        "AZOLE_ANTIFUNGAL" to "三唑类抗真菌药",
+        "ECHINOCANDIN" to "棘白菌素类抗真菌药",
+        "ANTIPARASITIC" to "抗寄生虫药",
+        "ANTIMALARIAL" to "抗疟药",
+        "ANTHELMINTIC" to "驱虫药",
+        "GLUCOCORTICOID" to "糖皮质激素",
+        "CORTICOSTEROID" to "糖皮质激素",
+        "IMMUNOSUPPRESSANT" to "免疫抑制剂",
+        "CALCINEURIN_INHIBITOR" to "钙调磷酸酶抑制剂",
+        "MTOR_INHIBITOR" to "mTOR 抑制剂",
+        "IMMUNOMODULATOR" to "免疫调节剂",
+        "ANTINEOPLASTIC" to "抗肿瘤药",
+        "KINASE_INHIBITOR" to "激酶抑制剂",
+        "MONOCLONAL_ANTIBODY" to "单克隆抗体",
+        "ANTIMETABOLITE" to "抗代谢抗肿瘤药",
+        "ALKYLATING_AGENT" to "烷化剂",
+        "QT_PROLONGING" to "致 QT 延长药物",
+        "SEROTONERGIC" to "血清素能药物",
+        "HABIT_FORMING" to "潜在依赖性药物",
+        "CYP3A4_STRONG_INHIBITOR" to "强效 CYP3A4 抑制剂",
+        "CYP3A4_MODERATE_INHIBITOR" to "中度 CYP3A4 抑制剂",
+        "CYP3A4_STRONG_INDUCER" to "强效 CYP3A4 诱导剂",
+        "CYP_INDUCER" to "强效 CYP 酶诱导剂",
+        "CYP2D6_STRONG_INHIBITOR" to "强效 CYP2D6 抑制剂",
+        "CYP1A2_STRONG_INHIBITOR" to "强效 CYP1A2 抑制剂",
+        "CYP2C19_STRONG_INHIBITOR" to "强效 CYP2C19 抑制剂",
+        "ANTIDEPRESSANT" to "抗抑郁药",
+        "NDRI" to "NDRI 抗抑郁药",
+        "SARI" to "SARI 抗抑郁药",
+        "NASSA" to "NaSSA 抗抑郁药",
+        "SPARI" to "SPARI 抗抑郁药",
+        "ANTIPSYCHOTIC" to "抗精神病药",
+        "ATYPICAL_ANTIPSYCHOTIC" to "非典型抗精神病药",
+        "TYPICAL_ANTIPSYCHOTIC" to "典型抗精神病药",
+        "MOOD_STABILIZER" to "心境稳定剂",
+        "ANXIOLYTIC" to "抗焦虑药",
+        "HYPNOTIC" to "催眠药",
+        "SEDATIVE" to "镇静药",
+        "STIMULANT" to "中枢兴奋剂",
+        "NOOTROPIC" to "促智药",
+        "ANTICONVULSANT" to "抗癫痫药",
+        "ANTIEPILEPTIC" to "抗癫痫药",
+        "GABAPENTINOID" to "加巴喷丁类",
+        "TRIPTAN" to "曲普坦类抗偏头痛药",
+        "ANTIMIGRAINE" to "抗偏头痛药",
+        "CGRP_ANTAGONIST" to "CGRP 受体拮抗剂",
+        "ANTIPARKINSONIAN" to "抗帕金森病药",
+        "DOPAMINE_AGONIST" to "多巴胺受体激动剂",
+        "COMT_INHIBITOR" to "COMT 抑制剂",
+        "CHOLINESTERASE_INHIBITOR" to "胆碱酯酶抑制剂",
+        "NMDA_ANTAGONIST" to "NMDA 受体拮抗剂",
+        "MUSCLE_RELAXANT" to "肌肉松弛药",
+        "ANALGESIC" to "镇痛药",
+        "ANTIPYRETIC" to "解热药",
+        "ANESTHETIC" to "麻醉药",
+        "LOCAL_ANESTHETIC" to "局部麻醉药",
+        "GENERAL_ANESTHETIC" to "全身麻醉药",
+        "BRONCHODILATOR" to "支气管扩张剂",
+        "SABA" to "短效 β2 受体激动剂",
+        "LABA" to "长效 β2 受体激动剂",
+        "SAMA" to "短效抗胆碱支气管扩张剂",
+        "LAMA" to "长效抗胆碱支气管扩张剂",
+        "INHALED_CORTICOSTEROID" to "吸入糖皮质激素",
+        "LEUKOTRIENE_RECEPTOR_ANTAGONIST" to "白三烯受体拮抗剂",
+        "MUCOLYTIC" to "黏液溶解剂",
+        "EXPECTORANT" to "祛痰药",
+        "ANTITUSSIVE" to "镇咳药",
+        "DECONGESTANT" to "减充血剂",
+        "ANTIHISTAMINE" to "抗组胺药",
+        "ANTIHISTAMINE_1ST" to "第一代抗组胺药",
+        "ANTIHISTAMINE_2ND" to "第二代抗组胺药",
+        "ANTICHOLINERGIC" to "抗胆碱药",
+        "ANTIMUSCARINIC" to "抗毒蕈碱药",
+        "SYMPATHOMIMETIC" to "拟交感神经药",
+        "THYROID_HORMONE" to "甲状腺激素制剂",
+        "ANTITHYROID" to "抗甲状腺药",
+        "ESTROGEN" to "雌激素制剂",
+        "PROGESTIN" to "孕激素制剂",
+        "ANDROGEN" to "雄激素制剂",
+        "ANTIANDROGEN" to "抗雄激素药",
+        "SERM" to "选择性雌激素受体调节剂",
+        "AROMATASE_INHIBITOR" to "芳香化酶抑制剂",
+        "BISPHOSPHONATE" to "双膦酸盐类",
+        "ANTIGOUT" to "抗痛风药",
+        "XANTHINE_OXIDASE_INHIBITOR" to "黄嘌呤氧化酶抑制剂",
+        "5_ALPHA_REDUCTASE_INHIBITOR" to "5α-还原酶抑制剂",
+        "BETA3_AGONIST" to "β3 受体激动剂",
+        "VITAMIN" to "维生素制剂",
+        "MINERAL" to "矿物质制剂",
+        "ELECTROLYTE" to "电解质制剂",
+        "ANTIDOTE" to "解毒药",
+        "CHELATING_AGENT" to "螯合剂",
+        "CONTRACEPTIVE" to "避孕药",
+        "HORMONE" to "激素类制剂",
+        "MELATONIN_RECEPTOR_AGONIST" to "褪黑素受体激动剂",
+        "OREXIN_RECEPTOR_ANTAGONIST" to "食欲素受体拮抗剂",
+    )
+
+    private fun localizeAtcClass(norm: String, isZh: Boolean): String? {
+        if (!ATC_CODE_REGEX.matches(norm)) return null
+        val matched = ATC_PREFIX_LABELS[norm]
+            ?: (if (norm.length >= 4) ATC_PREFIX_LABELS[norm.substring(0, 4)] else null)
+            ?: (if (norm.length >= 3) ATC_PREFIX_LABELS[norm.substring(0, 3)] else null)
+            ?: ATC_LEVEL1_LABELS[norm[0]]
+            ?: return null
+        val label = if (isZh) matched.first else matched.second
+        return "$label ($norm)"
+    }
+
     fun localizePharmaClass(code: String, isZh: Boolean): String {
         val norm = code.trim().uppercase(Locale.ROOT)
+        if (norm.isEmpty()) return ""
+        localizeAtcClass(norm, isZh)?.let { return it }
         if (!isZh) {
             return norm.replace('_', ' ').lowercase(Locale.ROOT)
                 .split(' ')
                 .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase(Locale.ROOT) } }
         }
-        return when (norm) {
-            "NSAID" -> "非甾体抗炎药 (NSAID)"
-            "SSRI" -> "SSRI 抗抑郁药"
-            "SNRI" -> "SNRI 抗抑郁药"
-            "TCA" -> "三环类抗抑郁药 (TCA)"
-            "MAOI", "MAOI_B", "RIMA" -> "单胺氧化酶抑制剂 (MAOI)"
-            "OPIOID", "OPIOID_ANALGESIC" -> "阿片类镇痛药"
-            "BENZODIAZEPINE" -> "苯二氮䓬类"
-            "Z_DRUG" -> "Z 类催眠药"
-            "BARBITURATE" -> "巴比妥类"
-            "CNS_DEPRESSANT" -> "中枢抑制剂"
-            "DOAC", "FACTOR_XA_INHIBITOR" -> "直接口服抗凝药 (DOAC)"
-            "ANTICOAGULANT" -> "抗凝血药"
-            "ANTIPLATELET", "P2Y12_INHIBITOR" -> "抗血小板药"
-            "ACEI" -> "ACEI 降压药"
-            "ARB" -> "ARB 降压药"
-            "BETA_BLOCKER" -> "β 受体阻滞剂"
-            "CCB_DIHYDROPYRIDINE" -> "二氢吡啶类钙通道阻滞剂"
-            "CCB_NON_DIHYDROPYRIDINE" -> "非二氢吡啶类钙通道阻滞剂"
-            "LOOP_DIURETIC" -> "袢利尿剂"
-            "THIAZIDE_DIURETIC" -> "噻嗪类利尿剂"
-            "POTASSIUM_SPARING_DIURETIC" -> "保钾利尿剂"
-            "STATIN", "HMG_COA_REDUCTASE_INHIBITOR", "HMG_COA_INHIBITOR" -> "他汀类降脂药"
-            "FIBRATE" -> "贝特类降脂药"
-            "ORGANIC_NITRATE" -> "有机硝酸酯"
-            "PDE5_INHIBITOR" -> "PDE5 抑制剂"
-            "PPI" -> "质子泵抑制剂 (PPI)"
-            "PCAB" -> "钾离子竞争性酸阻滞剂 (P-CAB)"
-            "H2_ANTAGONIST" -> "H2 受体拮抗剂"
-            "SGLT2_INHIBITOR" -> "SGLT2 抑制剂"
-            "GLP1_RA" -> "GLP-1 受体激动剂"
-            "DPP4_INHIBITOR" -> "DPP-4 抑制剂"
-            "SULFONYLUREA" -> "磺脲类降糖药"
-            "FLUOROQUINOLONE" -> "氟喹诺酮类抗菌药"
-            "MACROLIDE" -> "大环内酯类抗菌药"
-            "BETA_LACTAM_ANTIBIOTIC" -> "β-内酰胺类抗菌药"
-            "TETRACYCLINE_ANTIBIOTIC" -> "四环素类抗菌药"
-            "AZOLE_ANTIFUNGAL" -> "三唑类抗真菌药"
-            "GLUCOCORTICOID", "CORTICOSTEROID" -> "糖皮质激素"
-            "IMMUNOSUPPRESSANT", "CALCINEURIN_INHIBITOR" -> "免疫抑制剂"
-            "QT_PROLONGING" -> "致 QT 延长药物"
-            "SEROTONERGIC" -> "血清素能药物"
-            "CYP3A4_STRONG_INHIBITOR" -> "强效 CYP3A4 抑制剂"
-            "CYP3A4_MODERATE_INHIBITOR" -> "中度 CYP3A4 抑制剂"
-            "CYP3A4_STRONG_INDUCER", "CYP_INDUCER" -> "强效 CYP 酶诱导剂"
-            "CYP2D6_STRONG_INHIBITOR" -> "强效 CYP2D6 抑制剂"
-            "CYP1A2_STRONG_INHIBITOR" -> "强效 CYP1A2 抑制剂"
-            "CYP2C19_STRONG_INHIBITOR" -> "强效 CYP2C19 抑制剂"
-            "ANTICONVULSANT" -> "抗癫痫药"
-            "TRIPTAN" -> "曲普坦类抗偏头痛药"
-            "ANTIHISTAMINE_2ND", "ANTIHISTAMINE_1ST" -> "抗组胺药"
-            else -> norm.replace('_', ' ')
-        }
+        PHARMA_CLASS_ZH_MAP[norm]?.let { return it }
+        return norm.replace('_', ' ')
     }
 
     fun localizeClinicalFoodEffect(code: String, isZh: Boolean): String? = when (code) {
@@ -425,4 +776,25 @@ object UnitAndProfileLocalization {
         "PREG_LACT" -> if (isZh) "妊娠与哺乳：$body" else "Pregnancy & Lactation: $body"
         else -> body
     }
+
+    fun formatSafetyInvalidTimeZh(drugNameZh: String): String =
+        "${drugNameZh}的服药时间无效，已跳过安全时间窗计算（非处方参考）"
+
+    fun formatSafetyInvalidDoseZh(drugNameZh: String): String =
+        "${drugNameZh}的剂量输入无效，请核对后再记录（非处方参考）"
+
+    fun formatSafetyUnconvertibleUnitZh(drugNameZh: String, unitText: String): String =
+        "${drugNameZh}的组分单位“$unitText”无法自动换算为 mg，已排除出毫克累计上限统计（非处方参考）"
+
+    fun formatSafetyMinIntervalZh(drugNameZh: String, actualStr: String, limitStr: String): String =
+        "${drugNameZh}距同活性成分相邻给药仅 $actualStr 小时，低于 $limitStr 小时参考最短间隔（非处方参考）"
+
+    fun formatSafetySingleDoseExceededZh(drugNameZh: String, actualStr: String, limitStr: String): String =
+        "${drugNameZh}单次剂量（$actualStr mg）超过 $limitStr mg 参考上限（非处方参考）"
+
+    fun formatSafetyDuplicateMoietyZh(moietyNameZh: String): String =
+        "24 小时内多个制剂含相同活性成分“$moietyNameZh”，请注意重复用药风险（非处方参考）"
+
+    fun formatSafetyDailyCumulativeExceededZh(moietyNameZh: String, actualStr: String, limitStr: String): String =
+        "24 小时内“$moietyNameZh”累计剂量（$actualStr mg）超过每日 $limitStr mg 参考上限（非处方参考）"
 }

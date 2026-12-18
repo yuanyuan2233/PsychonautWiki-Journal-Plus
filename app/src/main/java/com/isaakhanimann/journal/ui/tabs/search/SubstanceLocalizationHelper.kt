@@ -5,7 +5,10 @@
 
 package com.isaakhanimann.journal.ui.tabs.search
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 object SubstanceLocalizationHelper {
     private val ZH_NAME_MAP: Map<String, String> = mapOf(
@@ -801,6 +804,44 @@ object SubstanceLocalizationHelper {
             }
         }
 
+    private val dynamicLowerEnToZhMap = ConcurrentHashMap<String, String>()
+    private val dynamicLowerEnToCanonicalMap = ConcurrentHashMap<String, String>()
+    private val dynamicLowerZhToEnMap = ConcurrentHashMap<String, String>()
+    private val dynamicMappingRevision = mutableIntStateOf(0)
+
+    /**
+     * 线程安全注册来自离线临床药理库的中英名称映射，不覆盖静态精选词典；
+     * 发生新增时递增 Compose 可观察版本号，驱动已渲染页面自动重组刷新。
+     */
+    fun registerClinicalNames(pairs: Iterable<Pair<String, String>>) {
+        var changed = false
+        for ((rawEn, rawZh) in pairs) {
+            val en = rawEn.trim()
+            val zh = rawZh.trim()
+            if (en.isEmpty() || zh.isEmpty()) continue
+            val enLower = en.lowercase(Locale.ROOT)
+            val zhLower = zh.lowercase(Locale.ROOT)
+            if (!LOWER_KEY_TO_ZH_MAP.containsKey(enLower) && containsChinese(zh)) {
+                if (dynamicLowerEnToZhMap.putIfAbsent(enLower, zh) == null) changed = true
+            }
+            if (!LOWER_KEY_TO_CANONICAL_MAP.containsKey(enLower) && !containsChinese(en)) {
+                if (dynamicLowerEnToCanonicalMap.putIfAbsent(enLower, en) == null) changed = true
+            }
+            if (!LOWER_ZH_TO_EN_MAP.containsKey(zhLower) && !containsChinese(en)) {
+                if (dynamicLowerZhToEnMap.putIfAbsent(zhLower, en) == null) changed = true
+            }
+        }
+        if (changed) {
+            runCatching {
+                Snapshot.withMutableSnapshot {
+                    dynamicMappingRevision.intValue += 1
+                }
+            }.onFailure {
+                dynamicMappingRevision.intValue += 1
+            }
+        }
+    }
+
     /**
      * 快捷获取中文名称
      */
@@ -810,12 +851,16 @@ object SubstanceLocalizationHelper {
      * 将中文名称、别名或包含注释的交互词条反向归一化为英文 Canonical Name 或标准类别标识
      */
     fun getCanonicalEnglishName(name: String): String? {
+        // 读取 Compose 可观察版本号，使调用方在临床词典异步就绪后自动重组
+        dynamicMappingRevision.intValue
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return null
 
         // 1. 如果本身就是标准英文键
         if (ZH_NAME_MAP.containsKey(trimmed)) return trimmed
-        LOWER_KEY_TO_CANONICAL_MAP[trimmed.lowercase(Locale.ROOT)]?.let { return it }
+        val trimmedLower = trimmed.lowercase(Locale.ROOT)
+        LOWER_KEY_TO_CANONICAL_MAP[trimmedLower]?.let { return it }
+        dynamicLowerEnToCanonicalMap[trimmedLower]?.let { return it }
 
         // 2. 去除括号中的临床说明或化学注释
         val clean = trimmed.replace(PAREN_REGEX, "").trim()
@@ -823,14 +868,18 @@ object SubstanceLocalizationHelper {
             if (ZH_NAME_MAP.containsKey(clean)) return clean
             val cleanLower = clean.lowercase(Locale.ROOT)
             LOWER_KEY_TO_CANONICAL_MAP[cleanLower]?.let { return it }
+            dynamicLowerEnToCanonicalMap[cleanLower]?.let { return it }
 
             // 反查字典
             LOWER_ZH_TO_EN_MAP[cleanLower]?.let { return it }
+            dynamicLowerZhToEnMap[cleanLower]?.let { return it }
 
             // 针对 "/"、"、" 拆分部分进行反查
             val parts = clean.split(SPLIT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
             for (part in parts) {
-                LOWER_ZH_TO_EN_MAP[part.lowercase(Locale.ROOT)]?.let { return it }
+                val partLower = part.lowercase(Locale.ROOT)
+                LOWER_ZH_TO_EN_MAP[partLower]?.let { return it }
+                dynamicLowerZhToEnMap[partLower]?.let { return it }
             }
 
             // 常见大类词条归一化
@@ -851,7 +900,8 @@ object SubstanceLocalizationHelper {
         }
 
         // 3. 全词反查
-        LOWER_ZH_TO_EN_MAP[trimmed.lowercase(Locale.ROOT)]?.let { return it }
+        LOWER_ZH_TO_EN_MAP[trimmedLower]?.let { return it }
+        dynamicLowerZhToEnMap[trimmedLower]?.let { return it }
 
         return null
     }
@@ -864,6 +914,8 @@ object SubstanceLocalizationHelper {
      * 获取物质的主要展示名称（中文环境优先返回中文标准名，英文环境优先返回英文名）
      */
     fun getSubstanceDisplayName(name: String, commonNames: List<String> = emptyList()): String {
+        // 读取 Compose 可观察版本号，使调用方在临床词典异步就绪后自动重组
+        dynamicMappingRevision.intValue
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return ""
 
@@ -878,22 +930,25 @@ object SubstanceLocalizationHelper {
                     return prefix
                 }
             }
-            val enName = LOWER_ZH_TO_EN_MAP[trimmed.lowercase(Locale.ROOT)]
+            val trimmedLower = trimmed.lowercase(Locale.ROOT)
+            val enName = LOWER_ZH_TO_EN_MAP[trimmedLower] ?: dynamicLowerZhToEnMap[trimmedLower]
             if (enName != null) return enName
             val enInCommon = commonNames.firstOrNull { !containsChinese(it) && !isPinyinToken(it) }
             if (enInCommon != null) return enInCommon.trim()
             return trimmed
         }
         
-        // 1. 查静态字典
+        // 1. 查静态与动态临床字典
         ZH_NAME_MAP[trimmed]?.let { return it }
         val trimmedLower = trimmed.lowercase(Locale.ROOT)
         LOWER_KEY_TO_ZH_MAP[trimmedLower]?.let { return it }
+        dynamicLowerEnToZhMap[trimmedLower]?.let { return it }
 
         // 1.1 尝试去除末尾复数 's' 再次匹配
         if (trimmed.endsWith("s", ignoreCase = true) && trimmed.length > 2) {
             val singularLower = trimmedLower.substring(0, trimmedLower.length - 1)
             LOWER_KEY_TO_ZH_MAP[singularLower]?.let { return it }
+            dynamicLowerEnToZhMap[singularLower]?.let { return it }
         }
 
         // 1.2 如果包含 '|'，尝试拆分翻译后用 '/' 拼接
@@ -915,8 +970,10 @@ object SubstanceLocalizationHelper {
             val suffix = trimmed.substring(parenIndex).trim()
             val translatedPrefix = ZH_NAME_MAP[prefix]
                 ?: LOWER_KEY_TO_ZH_MAP[prefixLower]
+                ?: dynamicLowerEnToZhMap[prefixLower]
                 ?: if (prefix.endsWith("s", ignoreCase = true) && prefix.length > 2) {
-                    LOWER_KEY_TO_ZH_MAP[prefixLower.substring(0, prefixLower.length - 1)]
+                    val singular = prefixLower.substring(0, prefixLower.length - 1)
+                    LOWER_KEY_TO_ZH_MAP[singular] ?: dynamicLowerEnToZhMap[singular]
                 } else null
             if (translatedPrefix != null) {
                 return "$translatedPrefix $suffix"
@@ -973,8 +1030,8 @@ object SubstanceLocalizationHelper {
         if (str.all { it.isUpperCase() || it.isDigit() || it == '-' || it == '+' || it == ' ' }) return false
         // 首字母大写的专有名词（如 Lyrica, Xanax），保留
         if (str.isNotEmpty() && str[0].isUpperCase() && !str.contains('(')) return false
-        // 全小写字母且长度>=3（如 prbl, puruibalin, lrk），属于检索拼音标记，过滤
-        if (str.length >= 2 && str.all { it.isLowerCase() }) return true
+        // 纯小写无元音简拼（如 prbl, lrk, jjjd）属于检索拼音标记，过滤；保留常见英文药名
+        if (str.length in 2..8 && str.all { it in 'a'..'z' } && str.none { it in "aeiouy" }) return true
         // 含有括号杂项的拼音标记
         if (str.contains('(') || str.contains(')')) return true
         return false

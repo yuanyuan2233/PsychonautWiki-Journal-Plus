@@ -407,9 +407,18 @@ class DefaultReplenishmentMemoryEngine private constructor(
     ): Double {
         val dose = slotDose?.takeIf { it.isFinite() && it > 0.0 } ?: return 1.0
         val batch = referenceBatch ?: return dose
-        val cleanSlotUnit = slotUnits?.trim()?.lowercase(Locale.ROOT)
-        val cleanQtyUnit = batch.qtyUnit.trim().lowercase(Locale.ROOT)
-        val cleanStrengthUnit = batch.strengthUnit?.trim()?.lowercase(Locale.ROOT)
+        val rawSlotUnit = slotUnits?.trim()?.lowercase(Locale.ROOT)
+        val rawQtyUnit = batch.qtyUnit.trim().lowercase(Locale.ROOT)
+        val rawStrengthUnit = batch.strengthUnit?.trim()?.lowercase(Locale.ROOT)
+        val cleanSlotUnit = rawSlotUnit?.takeIf { it.isNotEmpty() }?.let {
+            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
+        }
+        val cleanQtyUnit = rawQtyUnit.takeIf { it.isNotEmpty() }?.let {
+            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
+        }.orEmpty()
+        val cleanStrengthUnit = rawStrengthUnit?.takeIf { it.isNotEmpty() }?.let {
+            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
+        }
         val strengthPerUnit = batch.strengthPerUnit?.takeIf { it.isFinite() && it > 0.0 }
 
         return when {

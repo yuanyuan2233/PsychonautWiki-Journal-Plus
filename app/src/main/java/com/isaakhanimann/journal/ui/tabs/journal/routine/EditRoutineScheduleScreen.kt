@@ -841,8 +841,9 @@ private fun SubstanceAndCustomSubstancePickerDialog(
                 SubstanceLocalizationHelper.getSubstanceDisplayName(name).contains(searchQuery, ignoreCase = true)
         }
     }
-    val matchingBuiltIn = remember(searchQuery) {
-        viewModel.builtInSubstances.filter { viewModel.matchesSearch(it, searchQuery) }.take(80)
+    val builtInSubstances by viewModel.builtInSubstancesFlow.collectAsState()
+    val matchingBuiltIn = remember(searchQuery, builtInSubstances) {
+        builtInSubstances.filter { viewModel.matchesSearch(it, searchQuery) }.take(80)
     }
 
     AlertDialog(

@@ -34,6 +34,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -50,8 +52,18 @@ class SubstanceViewModel @Inject constructor(
 
     val substanceName = state.toRoute<SubstanceRoute>().substanceName
 
-    val substanceWithCategories: SubstanceWithCategories? =
-        substanceRepo.getSubstanceWithCategories(substanceName)
+    val substanceWithCategoriesFlow: StateFlow<SubstanceWithCategories?> =
+        substanceRepo.catalogRevisionFlow
+            .map { substanceRepo.getSubstanceWithCategories(substanceName) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000),
+                initialValue = substanceRepo.getSubstanceWithCategories(substanceName)
+            )
+
+    val substanceWithCategories: SubstanceWithCategories?
+        get() = substanceWithCategoriesFlow.value
 
     val customUnitsFlow = experienceRepo.getUnArchivedCustomUnitsFlow(substanceName).stateIn(
         initialValue = emptyList(),
@@ -67,9 +79,9 @@ class SubstanceViewModel @Inject constructor(
         }
     }
 
-    val timelineDisplayOptionFlow = ingestionTimeFlow.map { ingestionTime ->
-        val substance = substanceWithCategories?.substance
-            ?: return@map TimelineDisplayOption.NotWorthDrawing
+    val timelineDisplayOptionFlow = combine(ingestionTimeFlow, substanceWithCategoriesFlow) { ingestionTime, currentSubstanceWithCategories ->
+        val substance = currentSubstanceWithCategories?.substance
+            ?: return@combine TimelineDisplayOption.NotWorthDrawing
         val roasWithDurationsDefined = substance.roas.filter { roa ->
             val roaDuration = roa.roaDuration
             val isEveryDurationNull =
@@ -98,7 +110,7 @@ class SubstanceViewModel @Inject constructor(
             )
         }
         if (dataForEffectLines.isEmpty()) {
-            return@map TimelineDisplayOption.NotWorthDrawing
+            return@combine TimelineDisplayOption.NotWorthDrawing
         } else {
             val model = AllTimelinesModel(
                 dataForLines = dataForEffectLines,
@@ -106,7 +118,7 @@ class SubstanceViewModel @Inject constructor(
                 timedNotes = emptyList(),
                 areSubstanceHeightsIndependent = false
             )
-            return@map TimelineDisplayOption.Shown(model)
+            return@combine TimelineDisplayOption.Shown(model)
         }
     }.flowOn(Dispatchers.Default)
         .stateIn(

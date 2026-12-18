@@ -512,7 +512,7 @@ object ClinicalInteractionAndSafetyEngine {
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
                 moietyId = resolvePrimaryMoietyId(candidate),
-                messageZh = msgEn,
+                messageZh = UnitAndProfileLocalization.formatSafetyInvalidTimeZh(candForm.genericNameZh),
                 actualValue = 0.0,
                 referenceLimit = 0.0,
                 messageEn = msgEn,
@@ -533,7 +533,7 @@ object ClinicalInteractionAndSafetyEngine {
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.INVALID_DOSE_INPUT,
                 moietyId = resolvePrimaryMoietyId(candidate),
-                messageZh = msgEn,
+                messageZh = UnitAndProfileLocalization.formatSafetyInvalidDoseZh(candForm.genericNameZh),
                 actualValue = Double.NaN,
                 referenceLimit = candForm.maxSingleDoseMg ?: 0.0,
                 messageEn = msgEn,
@@ -548,7 +548,7 @@ object ClinicalInteractionAndSafetyEngine {
             alerts += SafetyGuardAlert(
                 flagType = SafetyGuardFlagType.UNCONVERTIBLE_UNIT_WARNING,
                 moietyId = unconv.moietyId,
-                messageZh = msgEn,
+                messageZh = UnitAndProfileLocalization.formatSafetyUnconvertibleUnitZh(candForm.genericNameZh, unitText),
                 actualValue = unconv.rawValue,
                 referenceLimit = 0.0,
                 messageEn = msgEn,
@@ -646,7 +646,7 @@ object ClinicalInteractionAndSafetyEngine {
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.MIN_INTERVAL_VIOLATION,
                     moietyId = minElapsedMoietyId ?: resolvePrimaryMoietyId(candidate),
-                    messageZh = msgEn,
+                    messageZh = UnitAndProfileLocalization.formatSafetyMinIntervalZh(candForm.genericNameZh, actualStr, limitStr),
                     actualValue = minElapsedSameMoiety,
                     referenceLimit = minInterval,
                     messageEn = msgEn,
@@ -672,7 +672,7 @@ object ClinicalInteractionAndSafetyEngine {
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.SINGLE_DOSE_EXCEEDED,
                     moietyId = primaryMoietyId,
-                    messageZh = msgEn,
+                    messageZh = UnitAndProfileLocalization.formatSafetySingleDoseExceededZh(candForm.genericNameZh, actualStr, limitStr),
                     actualValue = singleMg,
                     referenceLimit = maxSingle,
                     messageEn = msgEn,
@@ -707,7 +707,7 @@ object ClinicalInteractionAndSafetyEngine {
                 alerts += SafetyGuardAlert(
                     flagType = SafetyGuardFlagType.DUPLICATE_ACTIVE_MOIETY,
                     moietyId = moietyId,
-                    messageZh = msgEn,
+                    messageZh = UnitAndProfileLocalization.formatSafetyDuplicateMoietyZh(moietyNameZh),
                     actualValue = cumulative24h[moietyId] ?: 0.0,
                     referenceLimit = effectiveDailyLimit ?: 0.0,
                     messageEn = msgEn,
@@ -726,7 +726,7 @@ object ClinicalInteractionAndSafetyEngine {
                     alerts += SafetyGuardAlert(
                         flagType = SafetyGuardFlagType.DAILY_CUMULATIVE_EXCEEDED,
                         moietyId = moietyId,
-                        messageZh = msgEn,
+                        messageZh = UnitAndProfileLocalization.formatSafetyDailyCumulativeExceededZh(moietyNameZh, actualStr, limitStr),
                         actualValue = total24h,
                         referenceLimit = maxDaily,
                         messageEn = msgEn,

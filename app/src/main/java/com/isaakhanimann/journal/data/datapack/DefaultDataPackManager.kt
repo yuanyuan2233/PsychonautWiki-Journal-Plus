@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -428,6 +429,7 @@ class DefaultDataPackManager @Inject constructor(
             val targetFile = File(targetDir, immutableName)
             atomicMove(tempDb, targetFile)
             writeSha256Marker(targetFile, dbSha256)
+            writeGoldenSpecMarker(targetFile, goldenSpec)
 
             val record = ActivePackRecord(
                 packId = effectivePackId,
@@ -606,18 +608,16 @@ class DefaultDataPackManager @Inject constructor(
             val integrityOk = targetDb.isFile &&
                 targetDb.length() == artifact.uncompressedSize &&
                 verifyExistingFileMarker(targetDb)
-            if (!integrityOk) {
-                extractAndVerifyBuiltInAsset(
-                    assetPath = assetPath,
-                    encoding = artifact.encoding,
-                    descriptor = descriptor,
-                    expectedSha256 = artifact.sha256,
-                    expectedUncompressedSize = artifact.uncompressedSize,
-                    targetDb = targetDb
-                )
-            }
+            val verified = integrityOk || extractAndVerifyBuiltInAsset(
+                assetPath = assetPath,
+                encoding = artifact.encoding,
+                descriptor = descriptor,
+                expectedSha256 = artifact.sha256,
+                expectedUncompressedSize = artifact.uncompressedSize,
+                targetDb = targetDb
+            )
 
-            if (targetDb.isFile && targetDb.length() > 0L) {
+            if (verified && targetDb.isFile && targetDb.length() > 0L) {
                 resolved[descriptor.packId] = ActivePackRecord(
                     packId = descriptor.packId,
                     packType = packType,
@@ -628,6 +628,7 @@ class DefaultDataPackManager @Inject constructor(
                     isBuiltInFallback = true,
                     updatedAtMillis = targetDb.lastModified()
                 )
+                cleanupOlderVersionFiles(packDir, keepDbFile = targetDb)
             }
         }
         return resolved
@@ -640,7 +641,7 @@ class DefaultDataPackManager @Inject constructor(
         expectedSha256: String,
         expectedUncompressedSize: Long,
         targetDb: File
-    ) {
+    ): Boolean {
         val tempDb = File(targetDb.parentFile, "${targetDb.name}.tmp")
         try {
             val maxBytes = expectedUncompressedSize.coerceAtLeast(1L)
@@ -677,7 +678,7 @@ class DefaultDataPackManager @Inject constructor(
 
                 else -> {
                     Log.e(TAG, "Unsupported built-in asset encoding '$encoding' for ${descriptor.packId}")
-                    return
+                    return false
                 }
             }
 
@@ -686,17 +687,17 @@ class DefaultDataPackManager @Inject constructor(
                     TAG,
                     "Built-in asset sha256 mismatch for ${descriptor.packId}: $artifactSha256 != $expectedSha256"
                 )
-                return
+                return false
             }
             if (expectedUncompressedSize > 0L && tempDb.length() != expectedUncompressedSize) {
                 Log.e(
                     TAG,
                     "Built-in uncompressed size mismatch for ${descriptor.packId}: ${tempDb.length()} != $expectedUncompressedSize"
                 )
-                return
+                return false
             }
 
-            val packType = parsePackType(descriptor.packType) ?: return
+            val packType = parsePackType(descriptor.packType) ?: return false
             val (probeTable, probeColumn) = probeTargetFor(packType)
             val golden = SqliteGoldenPackValidator.validate(
                 dbFile = tempDb,
@@ -707,10 +708,11 @@ class DefaultDataPackManager @Inject constructor(
             )
             if (!golden.isValid) {
                 Log.e(TAG, "Built-in golden validation failed for ${descriptor.packId}: ${golden.errors}")
-                return
+                return false
             }
             atomicMove(tempDb, targetDb)
             writeSha256Marker(targetDb, uncompressedSha256)
+            return true
         } finally {
             tempDb.delete()
         }
@@ -741,12 +743,13 @@ class DefaultDataPackManager @Inject constructor(
                     continue
                 }
                 val (probeTable, probeColumn) = probeTargetFor(packType)
+                val persistedGoldenSpec = readGoldenSpecMarker(candidate) ?: GoldenCheckSpecDto()
                 val golden = SqliteGoldenPackValidator.validate(
                     dbFile = candidate,
                     expectedUserVersion = EXPECTED_SCHEMA_VERSION,
                     probeTable = probeTable,
                     probeColumn = probeColumn,
-                    goldenCheck = GoldenCheckSpecDto()
+                    goldenCheck = persistedGoldenSpec
                 )
                 if (!golden.isValid) {
                     Log.w(TAG, "Skipping imported pack failing golden/schema check (${candidate.name}): ${golden.errors}")
@@ -758,7 +761,7 @@ class DefaultDataPackManager @Inject constructor(
                     ?: parseVersionFromFilename(candidate.name).coerceAtLeast(1)
                 synchronized(activePacksLock) {
                     val existing = activePackFiles[packId]
-                    if (existing == null || existing.isBuiltInFallback || version >= existing.version) {
+                    if (existing == null || version >= existing.version) {
                         activePackFiles[packId] = ActivePackRecord(
                             packId = packId,
                             packType = packType,
@@ -1040,10 +1043,31 @@ class DefaultDataPackManager @Inject constructor(
 
     private fun sha256MarkerFile(dbFile: File): File = File("${dbFile.absolutePath}.sha256")
 
+    private fun goldenSpecMarkerFile(dbFile: File): File = File("${dbFile.absolutePath}.golden.json")
+
     private fun writeSha256Marker(dbFile: File, hexSha256: String) {
         runCatching {
             sha256MarkerFile(dbFile).writeText(hexSha256, Charsets.UTF_8)
         }
+    }
+
+    private fun writeGoldenSpecMarker(dbFile: File, spec: GoldenCheckSpecDto) {
+        runCatching {
+            if (spec.minTableRows.isEmpty() && spec.requiredProbeIds.isEmpty()) {
+                goldenSpecMarkerFile(dbFile).delete()
+                return
+            }
+            val payload = GOLDEN_SPEC_JSON.encodeToString(GoldenCheckSpecDto.serializer(), spec)
+            goldenSpecMarkerFile(dbFile).writeText(payload, Charsets.UTF_8)
+        }
+    }
+
+    private fun readGoldenSpecMarker(dbFile: File): GoldenCheckSpecDto? {
+        val marker = goldenSpecMarkerFile(dbFile)
+        if (!marker.isFile) return null
+        return runCatching {
+            GOLDEN_SPEC_JSON.decodeFromString(GoldenCheckSpecDto.serializer(), marker.readText(Charsets.UTF_8))
+        }.getOrNull()
     }
 
     private fun verifyExistingFileMarker(dbFile: File): Boolean {
@@ -1057,8 +1081,9 @@ class DefaultDataPackManager @Inject constructor(
 
     private fun cleanupOlderVersionFiles(packDir: File, keepDbFile: File) {
         val keepMarker = sha256MarkerFile(keepDbFile).name
+        val keepGolden = goldenSpecMarkerFile(keepDbFile).name
         packDir.listFiles()?.forEach { f ->
-            if (f.isFile && f.name != keepDbFile.name && f.name != keepMarker) {
+            if (f.isFile && f.name != keepDbFile.name && f.name != keepMarker && f.name != keepGolden) {
                 runCatching { f.delete() }
             }
         }
@@ -1103,5 +1128,6 @@ class DefaultDataPackManager @Inject constructor(
         private const val MAX_MANIFEST_BYTES = 1024L * 1024L
         private val UNSAFE_SEGMENT_REGEX = Regex("[^a-zA-Z0-9_-]")
         private val VERSIONED_DB_NAME_REGEX = Regex("^v(\\d+)_")
+        private val GOLDEN_SPEC_JSON = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }
