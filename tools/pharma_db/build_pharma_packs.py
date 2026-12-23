@@ -117,10 +117,10 @@ def _is_clean_alias(raw: str) -> bool:
     s = raw.strip()
     if len(s) < 2 or len(s) > 48:
         return False
-    if "'" in s or s.endswith("-") or "--" in s:
+    if "'" in s or s.startswith("-") or s.endswith("-") or "--" in s:
         return False
     lower_s = s.lower()
-    if lower_s in {"user", "nor", "alpha-o"} or "skeletal" in lower_s or lower_s.startswith("or "):
+    if lower_s in {"user", "nor", "alpha-o", "1r", "1s", "2r", "2s", "3r", "3s", "4r", "4s"} or "skeletal" in lower_s or lower_s.startswith("or "):
         return False
     if lower_s.endswith(("-n", "-o", "-s")):
         return False
@@ -243,6 +243,31 @@ def validate_clinical_catalog(
             if cid not in moieties_by_id:
                 raise RuntimeError(f"制剂 {fid} 引用未知组分: {cid}")
             formulations_by_moiety.setdefault(cid, []).append(f)
+
+        # 剂量安全边界一致性校验（拒绝零/负值及单次极量 > 每日极量倒挂）
+        ms_dose = f.get("max_single_dose_mg")
+        md_dose = f.get("max_daily_dose_mg")
+        min_iv = f.get("min_interval_hours")
+        if ms_dose is not None and float(ms_dose) <= 0:
+            raise RuntimeError(f"{fid} max_single_dose_mg={ms_dose} 必须为正数")
+        if md_dose is not None and float(md_dose) <= 0:
+            raise RuntimeError(f"{fid} max_daily_dose_mg={md_dose} 必须为正数")
+        if min_iv is not None and float(min_iv) <= 0:
+            raise RuntimeError(f"{fid} min_interval_hours={min_iv} 必须为正数")
+        if ms_dose is not None and md_dose is not None and float(ms_dose) > float(md_dose):
+            raise RuntimeError(
+                f"{fid} 剂量安全边界倒挂: max_single_dose_mg={ms_dose} > max_daily_dose_mg={md_dose}"
+            )
+
+        # 非 Depot 缓控释制剂必须提供正值 release_duration_hours（供 ClinicalPkSimulator 缓释积分）
+        if (
+            f.get("release_mechanism") in ("ER", "CR")
+            and f.get("pk_role") != "DEPOT_FLIP_FLOP"
+            and float(f.get("release_duration_hours") or 0.0) <= 0.0
+        ):
+            raise RuntimeError(
+                f"{fid} ({f.get('release_mechanism')}) 缺少正值 release_duration_hours"
+            )
 
         # 非 Depot 单室制剂 half_life_hours 与 ke / (CL/Vd) 自洽性校验（偏差上限 10%）
         if (
@@ -370,6 +395,16 @@ def validate_clinical_catalog(
                 raise RuntimeError(f"规则 {r['rule_id']} 引用未知 MOIETY: {tid}")
             if ttype == "PHARMA_CLASS" and tid.strip().upper() not in all_classes:
                 raise RuntimeError(f"规则 {r['rule_id']} 引用未定义的 PHARMA_CLASS: {tid}")
+        mech = r.get("mechanism_type")
+        hlm = r.get("half_life_multiplier")
+        amm = r.get("active_metabolite_multiplier")
+        if mech in ("PK_CYP_INHIBITION", "PK_CYP_INDUCTION") and r.get("severity_level") != "INFO":
+            if hlm is None and amm is None:
+                raise RuntimeError(f"PK 机制规则 {r['rule_id']} ({mech}) 缺少定量乘子")
+            if mech == "PK_CYP_INHIBITION" and hlm is not None and float(hlm) < 1.0:
+                raise RuntimeError(f"抑制规则 {r['rule_id']} half_life_multiplier={hlm} < 1.0")
+            if mech == "PK_CYP_INDUCTION" and hlm is not None and float(hlm) > 1.0:
+                raise RuntimeError(f"诱导规则 {r['rule_id']} half_life_multiplier={hlm} > 1.0")
 
 
 def collect_combined_clinical_catalog(
@@ -458,6 +493,11 @@ def build_legacy_aliases(
         ("methylguanidoaceticacid", "MOIETY", "moi:sam_e"),
         ("甲基胍基乙酸", "MOIETY", "moi:sam_e"),
         ("jiajiguajiyisuan", "MOIETY", "moi:sam_e"),
+        ("莫达非尼", "MOIETY", "moi:armodafinil"),
+        ("modafeini", "MOIETY", "moi:armodafinil"),
+        ("1s", "MOIETY", "moi:pseudoephedrine"),
+        ("2s", "MOIETY", "moi:pseudoephedrine"),
+        ("2r", "MOIETY", "moi:n_acetylcysteine"),
     }
 
     def add(raw: str | None, target_type: str, target_id: str, locale: str) -> None:
@@ -490,7 +530,10 @@ def build_legacy_aliases(
     for v in variants:
         vid = v["variant_id"]
         add(v.get("brand_name_zh"), "VARIANT", vid, "zh")
-        add(v.get("approval_number"), "VARIANT", vid, "zh")
+        appr = v.get("approval_number")
+        if appr:
+            appr_loc = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in appr) else "en"
+            add(appr, "VARIANT", vid, appr_loc)
 
     for alias_text, target_type, target_id, locale in extra_aliases:
         add(alias_text, target_type, target_id, locale)
