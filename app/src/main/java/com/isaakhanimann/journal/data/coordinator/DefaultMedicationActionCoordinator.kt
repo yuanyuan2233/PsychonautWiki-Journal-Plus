@@ -2,10 +2,12 @@ package com.isaakhanimann.journal.data.coordinator
 
 import android.util.Log
 import androidx.room.withTransaction
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
 import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
+import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
@@ -33,6 +35,8 @@ import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.room.v2.TraceSyncState
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
+import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxGroupKeyResolver
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,10 +60,12 @@ import kotlin.math.min
 @Singleton
 class DefaultMedicationActionCoordinator @Inject constructor(
     private val appDatabase: AppDatabase,
+    private val experienceDao: ExperienceDao,
     private val routineDao: RoutineDao,
     private val inventoryDao: InventoryDao,
     private val memoryTransitionDao: MemoryTransitionDao,
     private val prescriptionDao: PrescriptionDao,
+    private val catalogReader: ClinicalDrugCatalogReader,
     private val memoryEngine: MedicationMemoryEngine,
     private val schedulerManager: RoutineSchedulerManager,
     private val notificationHelper: RoutineNotificationHelper
@@ -478,23 +484,10 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     val slot = schedule.decodedSlots().firstOrNull { it.id == occurrence.slotId }
                         ?: schedule.decodedSlots().firstOrNull()
 
-                    val ingestionId: Int = if (occurrence.ingestionId != null) {
-                        val existing = routineDao.getIngestionById(occurrence.ingestionId)
-                        if (existing != null) {
-                            routineDao.setIngestionConfirmed(existing.id, true)
-                            existing.id
-                        } else {
-                            insertRoutineExperienceAndIngestion(
-                                schedule = schedule,
-                                slot = slot,
-                                profileId = profileId,
-                                formulationId = effectiveFormulationId,
-                                legacySubstanceName = legacySubstanceName,
-                                scheduledEpochMillis = occurrence.scheduledEpochMillis,
-                                actionTime = actionTime,
-                                note = note
-                            )
-                        }
+                    val existingIngestion = occurrence.ingestionId?.let { routineDao.getIngestionById(it) }
+                    val ingestionId: Int = if (existingIngestion != null) {
+                        routineDao.setIngestionConfirmed(existingIngestion.id, true)
+                        existingIngestion.id
                     } else {
                         insertRoutineExperienceAndIngestion(
                             schedule = schedule,
@@ -528,14 +521,22 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         handledAt = actionTime
                     )
 
-                    val requestedDeduct = (doseUnitsToDeduct ?: slot?.dose)?.takeIf { it.isFinite() && it > 0.0 }
-                    val deduction = if (requestedDeduct != null) {
+                    val requestedDeduct = (doseUnitsToDeduct ?: existingIngestion?.dose ?: slot?.dose)
+                        ?.takeIf { it.isFinite() && it > 0.0 }
+                    val requestedUnit = existingIngestion?.units ?: slot?.units
+                    val requestedCustomUnitId = existingIngestion?.customUnitId ?: schedule.customUnitId
+                    val hasExistingNetConsume = computeNetRevertQtyByBatch(
+                        inventoryDao.getTransactionsForIngestion(ingestionId)
+                    ).isNotEmpty()
+                    val deduction = if (requestedDeduct != null && !hasExistingNetConsume) {
                         deductFefoLocked(
                             profileId = profileId,
                             formulationId = effectiveFormulationId,
                             legacySubstanceName = legacySubstanceName,
                             ingestionId = ingestionId,
-                            targetDeductQty = requestedDeduct,
+                            doseValue = requestedDeduct,
+                            doseUnit = requestedUnit,
+                            customUnitId = requestedCustomUnitId,
                             actionTime = actionTime,
                             note = note
                         )
@@ -634,49 +635,23 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         }
 
                         val nowMillis = request.actionTime.toEpochMilli()
-                        var firstRevertTxId: Long? = null
-                        var totalRevertedQty = 0.0
-                        var skippedDeletedBatchCount = 0
-
                         val ingestionId = occurrence.ingestionId
-                        if (ingestionId != null) {
-                            val txs = inventoryDao.getTransactionsForIngestion(ingestionId)
-                            val netByBatch = computeNetRevertQtyByBatch(txs)
-                            for ((batchId, netToRestore) in netByBatch) {
-                                if (netToRestore <= EPSILON) continue
-                                val batch = inventoryDao.getBatchById(batchId)
-                                if (batch == null) {
-                                    skippedDeletedBatchCount++
-                                    Log.w(TAG, "revertConfirmedDose: batch #$batchId not found for ingestion #$ingestionId")
-                                    continue
-                                }
-                                val newBalance = batch.currentQty + netToRestore
-                                // 若上次因扣空自动归档，撤回冲销时对称恢复为活跃批次
-                                val shouldUnarchive = batch.isArchived && batch.currentQty <= EPSILON
-                                inventoryDao.updateBatchQty(
-                                    batchId = batch.id,
-                                    currentQty = newBalance,
-                                    isArchived = if (shouldUnarchive) false else batch.isArchived,
-                                    updatedAt = nowMillis
-                                )
-                                val revertTxId = inventoryDao.insertTransaction(
-                                    InventoryTransaction(
-                                        profileId = request.profileId,
-                                        batchId = batch.id,
-                                        ingestionId = ingestionId,
-                                        txType = InventoryTxType.REVERT,
-                                        deltaQty = netToRestore,
-                                        balanceAfter = newBalance,
-                                        reasonCode = "REVERT_OCCURRENCE_${occurrence.id}",
-                                        note = request.reason?.takeIf { it.isNotBlank() },
-                                        createdAt = nowMillis
-                                    )
-                                )
-                                if (firstRevertTxId == null) firstRevertTxId = revertTxId
-                                totalRevertedQty += netToRestore
-                            }
+                        val revertOutcome = if (ingestionId != null) {
+                            val outcome = revertIngestionInventoryLocked(
+                                profileId = request.profileId,
+                                ingestionId = ingestionId,
+                                reasonCode = "REVERT_OCCURRENCE_${occurrence.id}",
+                                note = request.reason,
+                                nowMillis = nowMillis
+                            )
                             routineDao.setIngestionConfirmed(ingestionId, false)
+                            outcome
+                        } else {
+                            RevertInventoryResult(0.0, null, 0)
                         }
+                        val firstRevertTxId = revertOutcome.firstRevertTxId
+                        val totalRevertedQty = revertOutcome.totalRevertedQty
+                        val skippedDeletedBatchCount = revertOutcome.skippedDeletedBatchCount
 
                         val updatedRows = routineDao.updateOccurrenceMemoryState(
                             id = occurrence.id,
@@ -838,6 +813,738 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             }
         }
 
+    override suspend fun recordManualIngestion(request: RecordManualIngestionRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val resolvedFormulationId = request.ingestion.formulationId?.takeIf { it.isNotBlank() }
+                    ?: runCatching { catalogReader.resolveLegacySubstanceName(request.ingestion.substanceName)?.formulationId }
+                        .getOrNull()
+
+                val result = schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    appDatabase.withTransaction {
+                        // 严守外键顺序：若需新建 Experience，先插父表再插子表 Ingestion
+                        val experienceId = if (request.newExperience != null) {
+                            val insertedExpId = experienceDao.insert(request.newExperience).toInt()
+                            if (request.newExperience.id > 0) request.newExperience.id else insertedExpId
+                        } else {
+                            request.ingestion.experienceId
+                        }
+
+                        val preparedIngestion = request.ingestion.copy(
+                            experienceId = experienceId,
+                            formulationId = resolvedFormulationId
+                        )
+                        val insertedIngestionId = experienceDao.insertIngestionReturningId(preparedIngestion).toInt()
+                        experienceDao.insert(request.substanceCompanion)
+
+                        val shouldDeduct = preparedIngestion.isConfirmed &&
+                            preparedIngestion.consumerName.isNullOrBlank() &&
+                            preparedIngestion.dose != null &&
+                            preparedIngestion.dose!! > EPSILON
+
+                        val deduction = if (shouldDeduct) {
+                            deductFefoLocked(
+                                profileId = preparedIngestion.profileId,
+                                formulationId = preparedIngestion.formulationId,
+                                legacySubstanceName = preparedIngestion.substanceName,
+                                ingestionId = insertedIngestionId,
+                                doseValue = preparedIngestion.dose,
+                                doseUnit = preparedIngestion.units,
+                                customUnitId = preparedIngestion.customUnitId,
+                                actionTime = request.actionTime,
+                                note = preparedIngestion.notes
+                            )
+                        } else {
+                            FefoDeductionResult(0.0, null)
+                        }
+
+                        val summary = if (deduction.deductedQty > 0.0) {
+                            "Recorded ingestion; deducted ${formatQty(deduction.deductedQty)} from inventory"
+                        } else {
+                            "Recorded ingestion"
+                        }
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = insertedIngestionId.toLong(),
+                            summary = summary,
+                            code = DomainMessageCode.COORDINATOR_DEDUCT_SUCCESS
+                        )
+                    }
+                }
+                schedulerManager.syncRoutineContainersWithExistingExperiences()
+                result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected(
+                    reason = "Record ingestion failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+        }
+
+    override suspend fun updateIngestionWithInventory(request: UpdateIngestionRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            try {
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    var cancelTarget: Triple<Int, Long, String>? = null
+                    val result = appDatabase.withTransaction {
+                        val updated = request.updatedIngestion
+                        val previous = routineDao.getIngestionById(updated.id)
+                            ?: return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Ingestion not found (#${updated.id})",
+                                code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                            )
+
+                        val resolvedFormulationId = updated.formulationId?.takeIf { it.isNotBlank() }
+                            ?: previous.formulationId?.takeIf { it.isNotBlank() }
+                            ?: runCatching { catalogReader.resolveLegacySubstanceName(updated.substanceName)?.formulationId }
+                                .getOrNull()
+                        val toPersist = updated.copy(formulationId = resolvedFormulationId)
+                        experienceDao.update(toPersist)
+
+                        val inventoryAffectingChanged =
+                            previous.dose != toPersist.dose ||
+                                previous.units != toPersist.units ||
+                                previous.customUnitId != toPersist.customUnitId ||
+                                previous.substanceName != toPersist.substanceName ||
+                                previous.formulationId != toPersist.formulationId ||
+                                previous.isConfirmed != toPersist.isConfirmed ||
+                                previous.consumerName != toPersist.consumerName ||
+                                previous.profileId != toPersist.profileId
+
+                        val nowMillis = request.actionTime.toEpochMilli()
+                        var firstInventoryTxId: Long? = null
+                        if (inventoryAffectingChanged) {
+                            val revertOutcome = revertIngestionInventoryLocked(
+                                profileId = previous.profileId,
+                                ingestionId = toPersist.id,
+                                reasonCode = "UPDATE_INGESTION_REBALANCE",
+                                note = toPersist.notes,
+                                nowMillis = nowMillis
+                            )
+                            firstInventoryTxId = revertOutcome.firstRevertTxId
+
+                            val shouldDeduct = toPersist.isConfirmed &&
+                                toPersist.consumerName.isNullOrBlank() &&
+                                toPersist.dose != null &&
+                                toPersist.dose!! > EPSILON
+                            if (shouldDeduct) {
+                                val deduction = deductFefoLocked(
+                                    profileId = toPersist.profileId,
+                                    formulationId = toPersist.formulationId,
+                                    legacySubstanceName = toPersist.substanceName,
+                                    ingestionId = toPersist.id,
+                                    doseValue = toPersist.dose,
+                                    doseUnit = toPersist.units,
+                                    customUnitId = toPersist.customUnitId,
+                                    actionTime = request.actionTime,
+                                    note = toPersist.notes
+                                )
+                                if (deduction.firstTxId != null) {
+                                    firstInventoryTxId = deduction.firstTxId
+                                }
+                            }
+                        }
+
+                        val occ = routineDao.getOccurrenceByIngestionId(toPersist.id)
+                        if (toPersist.routineScheduleId != null && occ != null && previous.isConfirmed != toPersist.isConfirmed) {
+                            val targetMemState = if (toPersist.isConfirmed) {
+                                MedicationMemoryState.TAKEN_CONFIRMED
+                            } else {
+                                MedicationMemoryState.DUE
+                            }
+                            val targetOccStatus = if (toPersist.isConfirmed) {
+                                RoutineOccurrenceStatus.CONFIRMED
+                            } else {
+                                RoutineOccurrenceStatus.RECORDED_UNCONFIRMED
+                            }
+                            routineDao.updateOccurrenceMemoryState(
+                                id = occ.id,
+                                expectedVersion = occ.stateVersion,
+                                memoryState = targetMemState,
+                                status = targetOccStatus,
+                                snoozeUntil = null,
+                                alarmDeliveredAt = occ.alarmDeliveredAt,
+                                graceWindowEnd = occ.graceWindowEnd,
+                                handledAt = request.actionTime
+                            )
+                            memoryTransitionDao.insert(
+                                MemoryStateTransition(
+                                    profileId = toPersist.profileId,
+                                    scheduleId = occ.scheduleId,
+                                    occurrenceId = occ.id,
+                                    ingestionId = toPersist.id,
+                                    inventoryTxId = firstInventoryTxId,
+                                    fromState = occ.memoryState,
+                                    toState = targetMemState,
+                                    eventType = if (toPersist.isConfirmed) "EDIT_CONFIRM_DOSE" else "EDIT_UNCONFIRM_DOSE",
+                                    triggerSource = MemoryTriggerSource.USER,
+                                    createdAt = nowMillis
+                                )
+                            )
+                            val schedMillis = toPersist.scheduledEpochMillis
+                            if (toPersist.isConfirmed && schedMillis != null) {
+                                cancelTarget = Triple(toPersist.routineScheduleId!!, schedMillis, occ.slotId)
+                            }
+                        }
+
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = toPersist.id.toLong(),
+                            summary = "Updated ingestion and synced inventory",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
+                    if (cancelTarget != null) {
+                        notificationHelper.cancelNotification(
+                            cancelTarget!!.first,
+                            cancelTarget!!.second,
+                            cancelTarget!!.third
+                        )
+                    }
+                    result
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected(
+                    reason = "Update ingestion failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+        }
+
+    override suspend fun deleteIngestionWithInventory(
+        ingestionId: Int,
+        reason: String?,
+        actionTime: Instant
+    ): CoordinatorActionResult = withContext(Dispatchers.IO) {
+        try {
+            schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                var cancelTarget: Triple<Int, Long, String>? = null
+                val result = appDatabase.withTransaction {
+                    val ingestion = routineDao.getIngestionById(ingestionId)
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Ingestion not found (#$ingestionId)",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
+                    val nowMillis = actionTime.toEpochMilli()
+
+                    // 关键顺序：必须在删除 Ingestion 前先完成 REVERT 冲销，否则外键 ON DELETE SET NULL 会抹掉 ingestionId
+                    val revertOutcome = revertIngestionInventoryLocked(
+                        profileId = ingestion.profileId,
+                        ingestionId = ingestion.id,
+                        reasonCode = "DELETE_INGESTION_REVERT",
+                        note = reason,
+                        nowMillis = nowMillis
+                    )
+
+                    val occ = routineDao.getOccurrenceByIngestionId(ingestion.id)
+                    if (occ != null) {
+                        val updatedRows = routineDao.updateOccurrenceMemoryState(
+                            id = occ.id,
+                            expectedVersion = occ.stateVersion,
+                            memoryState = MedicationMemoryState.SKIPPED,
+                            status = RoutineOccurrenceStatus.SKIPPED,
+                            snoozeUntil = null,
+                            alarmDeliveredAt = occ.alarmDeliveredAt,
+                            graceWindowEnd = occ.graceWindowEnd,
+                            handledAt = actionTime
+                        )
+                        routineDao.updateOccurrenceStatus(
+                            id = occ.id,
+                            status = RoutineOccurrenceStatus.SKIPPED,
+                            ingestionId = null,
+                            handledAt = actionTime
+                        )
+                        if (updatedRows > 0 && occ.memoryState != MedicationMemoryState.SKIPPED) {
+                            memoryTransitionDao.insert(
+                                MemoryStateTransition(
+                                    profileId = ingestion.profileId,
+                                    scheduleId = occ.scheduleId,
+                                    occurrenceId = occ.id,
+                                    ingestionId = null,
+                                    inventoryTxId = revertOutcome.firstRevertTxId,
+                                    fromState = occ.memoryState,
+                                    toState = MedicationMemoryState.SKIPPED,
+                                    eventType = "DELETE_OR_SKIP_INGESTION",
+                                    triggerSource = MemoryTriggerSource.USER,
+                                    createdAt = nowMillis
+                                )
+                            )
+                        }
+                    }
+
+                    routineDao.deleteIngestionById(ingestion.id)
+                    cleanupEmptyRoutineExperienceLocked(ingestion.experienceId)
+
+                    val schedId = ingestion.routineScheduleId
+                    val schedMillis = ingestion.scheduledEpochMillis
+                    if (schedId != null && schedMillis != null) {
+                        cancelTarget = Triple(schedId, schedMillis, occ?.slotId.orEmpty())
+                    }
+
+                    val summary = if (revertOutcome.totalRevertedQty > 0.0) {
+                        "Deleted ingestion and restored ${formatQty(revertOutcome.totalRevertedQty)} to inventory"
+                    } else {
+                        "Deleted ingestion"
+                    }
+                    CoordinatorActionResult.Success(
+                        affectedRecordId = ingestion.id.toLong(),
+                        summary = summary,
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                    )
+                }
+                if (cancelTarget != null) {
+                    notificationHelper.cancelNotification(
+                        cancelTarget!!.first,
+                        cancelTarget!!.second,
+                        cancelTarget!!.third
+                    )
+                }
+                result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoordinatorActionResult.Rejected(
+                reason = "Delete ingestion failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
+        }
+    }
+
+    override suspend fun deleteExperienceWithInventory(
+        experienceId: Int,
+        reason: String?,
+        actionTime: Instant
+    ): CoordinatorActionResult = withContext(Dispatchers.IO) {
+        try {
+            schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                val cancelTargets = ArrayList<Triple<Int, Long, String>>()
+                val result = appDatabase.withTransaction {
+                    val ingestions = routineDao.getIngestionsByExperienceId(experienceId)
+                    val nowMillis = actionTime.toEpochMilli()
+                    var totalReverted = 0.0
+
+                    // 关键顺序：删除 Experience 会级联删除所有 Ingestion，必须先逐条冲销库存并更新日程
+                    for (ing in ingestions) {
+                        val revertOutcome = revertIngestionInventoryLocked(
+                            profileId = ing.profileId,
+                            ingestionId = ing.id,
+                            reasonCode = "DELETE_EXPERIENCE_REVERT",
+                            note = reason,
+                            nowMillis = nowMillis
+                        )
+                        totalReverted += revertOutcome.totalRevertedQty
+
+                        if (ing.routineScheduleId != null) {
+                            val occ = routineDao.getOccurrenceByIngestionId(ing.id)
+                            routineDao.markOccurrenceByIngestionId(
+                                ingestionId = ing.id,
+                                status = RoutineOccurrenceStatus.SKIPPED,
+                                handledAt = actionTime
+                            )
+                            if (occ != null) {
+                                routineDao.updateOccurrenceMemoryState(
+                                    id = occ.id,
+                                    expectedVersion = occ.stateVersion,
+                                    memoryState = MedicationMemoryState.SKIPPED,
+                                    status = RoutineOccurrenceStatus.SKIPPED,
+                                    snoozeUntil = null,
+                                    alarmDeliveredAt = occ.alarmDeliveredAt,
+                                    graceWindowEnd = occ.graceWindowEnd,
+                                    handledAt = actionTime
+                                )
+                                if (occ.memoryState != MedicationMemoryState.SKIPPED) {
+                                    memoryTransitionDao.insert(
+                                        MemoryStateTransition(
+                                            profileId = ing.profileId,
+                                            scheduleId = occ.scheduleId,
+                                            occurrenceId = occ.id,
+                                            ingestionId = null,
+                                            inventoryTxId = revertOutcome.firstRevertTxId,
+                                            fromState = occ.memoryState,
+                                            toState = MedicationMemoryState.SKIPPED,
+                                            eventType = "DELETE_EXPERIENCE",
+                                            triggerSource = MemoryTriggerSource.USER,
+                                            createdAt = nowMillis
+                                        )
+                                    )
+                                }
+                            }
+                            val schedMillis = ing.scheduledEpochMillis
+                            if (schedMillis != null) {
+                                cancelTargets += Triple(ing.routineScheduleId!!, schedMillis, occ?.slotId.orEmpty())
+                            }
+                        }
+                    }
+
+                    experienceDao.deleteEverythingOfExperience(experienceId)
+                    CoordinatorActionResult.Success(
+                        affectedRecordId = experienceId.toLong(),
+                        summary = if (totalReverted > 0.0) {
+                            "Deleted experience and restored ${formatQty(totalReverted)} to inventory"
+                        } else {
+                            "Deleted experience"
+                        },
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                    )
+                }
+                for (target in cancelTargets) {
+                    notificationHelper.cancelNotification(target.first, target.second, target.third)
+                }
+                result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoordinatorActionResult.Rejected(
+                reason = "Delete experience failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
+        }
+    }
+
+    override suspend fun confirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant
+    ): CoordinatorActionResult = withContext(Dispatchers.IO) {
+        try {
+            schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                var cancelTarget: Triple<Int, Long, String>? = null
+                val result = appDatabase.withTransaction {
+                    val outcome = confirmSingleRoutineIngestionLocked(
+                        ingestionId = ingestionId,
+                        actionTime = actionTime
+                    )
+                    cancelTarget = outcome.cancelTarget
+                    outcome.result
+                }
+                if (cancelTarget != null) {
+                    notificationHelper.cancelNotification(
+                        cancelTarget!!.first,
+                        cancelTarget!!.second,
+                        cancelTarget!!.third
+                    )
+                }
+                result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoordinatorActionResult.Rejected(
+                reason = "Confirm routine ingestion failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
+        }
+    }
+
+    override suspend fun unconfirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant
+    ): CoordinatorActionResult = withContext(Dispatchers.IO) {
+        try {
+            schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                appDatabase.withTransaction {
+                    val ingestion = routineDao.getIngestionById(ingestionId)
+                        ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Ingestion not found (#$ingestionId)",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
+                    val nowMillis = actionTime.toEpochMilli()
+                    val revertOutcome = revertIngestionInventoryLocked(
+                        profileId = ingestion.profileId,
+                        ingestionId = ingestion.id,
+                        reasonCode = "UNCONFIRM_ROUTINE_INGESTION",
+                        note = null,
+                        nowMillis = nowMillis
+                    )
+                    routineDao.setIngestionConfirmed(ingestion.id, false)
+
+                    val occ = routineDao.getOccurrenceByIngestionId(ingestion.id)
+                    if (occ != null) {
+                        val updatedRows = routineDao.updateOccurrenceMemoryState(
+                            id = occ.id,
+                            expectedVersion = occ.stateVersion,
+                            memoryState = MedicationMemoryState.DUE,
+                            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                            snoozeUntil = null,
+                            alarmDeliveredAt = occ.alarmDeliveredAt,
+                            graceWindowEnd = occ.graceWindowEnd,
+                            handledAt = actionTime
+                        )
+                        routineDao.updateOccurrenceStatus(
+                            id = occ.id,
+                            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                            ingestionId = ingestion.id,
+                            handledAt = actionTime
+                        )
+                        if (updatedRows > 0 && occ.memoryState != MedicationMemoryState.DUE) {
+                            memoryTransitionDao.insert(
+                                MemoryStateTransition(
+                                    profileId = ingestion.profileId,
+                                    scheduleId = occ.scheduleId,
+                                    occurrenceId = occ.id,
+                                    ingestionId = ingestion.id,
+                                    inventoryTxId = revertOutcome.firstRevertTxId,
+                                    fromState = occ.memoryState,
+                                    toState = MedicationMemoryState.DUE,
+                                    eventType = "UNCONFIRM_DOSE",
+                                    triggerSource = MemoryTriggerSource.USER,
+                                    createdAt = nowMillis
+                                )
+                            )
+                        }
+                    }
+
+                    CoordinatorActionResult.Success(
+                        affectedRecordId = ingestion.id.toLong(),
+                        summary = if (revertOutcome.totalRevertedQty > 0.0) {
+                            "Marked unconfirmed and restored ${formatQty(revertOutcome.totalRevertedQty)} to inventory"
+                        } else {
+                            "Marked unconfirmed"
+                        },
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                    )
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoordinatorActionResult.Rejected(
+                reason = "Unconfirm routine ingestion failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
+        }
+    }
+
+    override suspend fun confirmAllUnconfirmedRoutineIngestions(
+        actionTime: Instant
+    ): CoordinatorActionResult = withContext(Dispatchers.IO) {
+        try {
+            schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                val cancelTargets = ArrayList<Triple<Int, Long, String>>()
+                val result = appDatabase.withTransaction {
+                    val unconfirmed = routineDao.getUnconfirmedRoutineIngestions()
+                    var confirmedCount = 0
+                    for (ing in unconfirmed) {
+                        val outcome = confirmSingleRoutineIngestionLocked(
+                            ingestionId = ing.id,
+                            actionTime = actionTime
+                        )
+                        if (outcome.result is CoordinatorActionResult.Success) {
+                            confirmedCount++
+                        }
+                        outcome.cancelTarget?.let { cancelTargets += it }
+                    }
+                    CoordinatorActionResult.Success(
+                        affectedRecordId = confirmedCount.toLong(),
+                        summary = "Confirmed $confirmedCount routine dose(s)",
+                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                    )
+                }
+                for (target in cancelTargets) {
+                    notificationHelper.cancelNotification(target.first, target.second, target.third)
+                }
+                result
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CoordinatorActionResult.Rejected(
+                reason = "Batch confirm routine ingestions failed: ${e.message ?: e::class.java.simpleName}",
+                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+            )
+        }
+    }
+
+    private data class ConfirmByIdOutcome(
+        val result: CoordinatorActionResult,
+        val cancelTarget: Triple<Int, Long, String>?
+    )
+
+    private suspend fun confirmSingleRoutineIngestionLocked(
+        ingestionId: Int,
+        actionTime: Instant
+    ): ConfirmByIdOutcome {
+        val ingestion = routineDao.getIngestionById(ingestionId)
+            ?: return ConfirmByIdOutcome(
+                result = CoordinatorActionResult.Rejected(
+                    reason = "Ingestion not found (#$ingestionId)",
+                    code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                ),
+                cancelTarget = null
+            )
+
+        val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
+        val schedule = ingestion.routineScheduleId?.let { routineDao.getSchedule(it) }
+        val effectiveFormulationId = ingestion.formulationId?.takeIf { it.isNotBlank() }
+            ?: schedule?.formulationId?.takeIf { it.isNotBlank() }
+        val slot = if (schedule != null && occ != null) {
+            schedule.decodedSlots().firstOrNull { it.id == occ.slotId }
+        } else {
+            schedule?.decodedSlots()?.firstOrNull()
+        }
+
+        val alreadyConfirmed = ingestion.isConfirmed &&
+            (occ == null || occ.status == RoutineOccurrenceStatus.CONFIRMED)
+        val hasExistingNetConsume = computeNetRevertQtyByBatch(
+            inventoryDao.getTransactionsForIngestion(ingestionId)
+        ).isNotEmpty()
+
+        routineDao.setIngestionConfirmed(ingestionId, true)
+
+        val deduction = if (!hasExistingNetConsume && ingestion.consumerName.isNullOrBlank()) {
+            val doseValue = ingestion.dose ?: slot?.dose
+            val doseUnit = ingestion.units ?: slot?.units
+            val customUnitId = ingestion.customUnitId ?: schedule?.customUnitId
+            deductFefoLocked(
+                profileId = ingestion.profileId,
+                formulationId = effectiveFormulationId,
+                legacySubstanceName = ingestion.substanceName,
+                ingestionId = ingestionId,
+                doseValue = doseValue,
+                doseUnit = doseUnit,
+                customUnitId = customUnitId,
+                actionTime = actionTime,
+                note = ingestion.notes
+            )
+        } else {
+            FefoDeductionResult(0.0, null)
+        }
+
+        if (occ != null) {
+            val targetState = if (occ.memoryState == MedicationMemoryState.LATE_TAKEN) {
+                MedicationMemoryState.LATE_TAKEN
+            } else {
+                MedicationMemoryState.TAKEN_CONFIRMED
+            }
+            val updatedRows = routineDao.updateOccurrenceMemoryState(
+                id = occ.id,
+                expectedVersion = occ.stateVersion,
+                memoryState = targetState,
+                status = RoutineOccurrenceStatus.CONFIRMED,
+                snoozeUntil = null,
+                alarmDeliveredAt = occ.alarmDeliveredAt,
+                graceWindowEnd = occ.graceWindowEnd,
+                handledAt = actionTime
+            )
+            routineDao.updateOccurrenceStatus(
+                id = occ.id,
+                status = RoutineOccurrenceStatus.CONFIRMED,
+                ingestionId = ingestionId,
+                handledAt = actionTime
+            )
+            if (updatedRows > 0 && occ.memoryState != targetState) {
+                memoryTransitionDao.insert(
+                    MemoryStateTransition(
+                        profileId = ingestion.profileId,
+                        scheduleId = occ.scheduleId,
+                        occurrenceId = occ.id,
+                        ingestionId = ingestionId,
+                        inventoryTxId = deduction.firstTxId,
+                        fromState = occ.memoryState,
+                        toState = targetState,
+                        eventType = "CONFIRM_DOSE",
+                        triggerSource = MemoryTriggerSource.USER,
+                        createdAt = actionTime.toEpochMilli()
+                    )
+                )
+            }
+        }
+
+        val cancelTarget = if (ingestion.routineScheduleId != null && ingestion.scheduledEpochMillis != null) {
+            Triple(ingestion.routineScheduleId!!, ingestion.scheduledEpochMillis!!, occ?.slotId.orEmpty())
+        } else {
+            null
+        }
+
+        val summary = when {
+            alreadyConfirmed && deduction.deductedQty <= EPSILON -> "Dose already confirmed"
+            deduction.deductedQty > EPSILON -> "Dose confirmed; deducted ${formatQty(deduction.deductedQty)} from inventory"
+            else -> "Dose confirmed"
+        }
+        return ConfirmByIdOutcome(
+            result = CoordinatorActionResult.Success(
+                affectedRecordId = ingestionId.toLong(),
+                summary = summary,
+                code = DomainMessageCode.COORDINATOR_DEDUCT_SUCCESS
+            ),
+            cancelTarget = cancelTarget
+        )
+    }
+
+    private suspend fun cleanupEmptyRoutineExperienceLocked(experienceId: Int) {
+        val exp = routineDao.getExperienceById(experienceId) ?: return
+        if (!exp.isRoutineOnly) return
+        val remainingIngestions = routineDao.getIngestionsByExperienceId(experienceId)
+        if (remainingIngestions.isNotEmpty()) return
+        val ratings = routineDao.getRatingsCountForExperience(experienceId)
+        val notes = routineDao.getTimedNotesCountForExperience(experienceId)
+        if (ratings == 0 && notes == 0 && exp.text.isBlank()) {
+            routineDao.deleteExperienceById(experienceId)
+        }
+    }
+
+    private data class RevertInventoryResult(
+        val totalRevertedQty: Double,
+        val firstRevertTxId: Long?,
+        val skippedDeletedBatchCount: Int
+    )
+
+    private suspend fun revertIngestionInventoryLocked(
+        profileId: String,
+        ingestionId: Int,
+        reasonCode: String,
+        note: String?,
+        nowMillis: Long
+    ): RevertInventoryResult {
+        val txs = inventoryDao.getTransactionsForIngestion(ingestionId)
+        val netByBatch = computeNetRevertQtyByBatch(txs)
+        var firstRevertTxId: Long? = null
+        var totalRevertedQty = 0.0
+        var skippedDeletedBatchCount = 0
+
+        for ((batchId, netToRestore) in netByBatch) {
+            if (netToRestore <= EPSILON) continue
+            val batch = inventoryDao.getBatchById(batchId)
+            if (batch == null) {
+                skippedDeletedBatchCount++
+                Log.w(TAG, "revertIngestionInventoryLocked: batch #$batchId not found for ingestion #$ingestionId")
+                continue
+            }
+            val newBalance = batch.currentQty + netToRestore
+            val shouldUnarchive = batch.isArchived && batch.currentQty <= EPSILON
+            inventoryDao.updateBatchQty(
+                batchId = batch.id,
+                currentQty = newBalance,
+                isArchived = if (shouldUnarchive) false else batch.isArchived,
+                updatedAt = nowMillis
+            )
+            val revertTxId = inventoryDao.insertTransaction(
+                InventoryTransaction(
+                    profileId = profileId,
+                    batchId = batch.id,
+                    ingestionId = ingestionId,
+                    txType = InventoryTxType.REVERT,
+                    deltaQty = netToRestore,
+                    balanceAfter = newBalance,
+                    reasonCode = reasonCode,
+                    note = note?.takeIf { it.isNotBlank() },
+                    createdAt = nowMillis
+                )
+            )
+            if (firstRevertTxId == null) firstRevertTxId = revertTxId
+            totalRevertedQty += netToRestore
+        }
+
+        return RevertInventoryResult(
+            totalRevertedQty = totalRevertedQty,
+            firstRevertTxId = firstRevertTxId,
+            skippedDeletedBatchCount = skippedDeletedBatchCount
+        )
+    }
+
     private suspend fun insertRoutineExperienceAndIngestion(
         schedule: com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule,
         slot: com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot?,
@@ -899,39 +1606,64 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         formulationId: String?,
         legacySubstanceName: String,
         ingestionId: Int,
-        targetDeductQty: Double,
+        doseValue: Double?,
+        doseUnit: String?,
+        customUnitId: Int?,
         actionTime: Instant,
         note: String?
     ): FefoDeductionResult {
+        val validDose = doseValue?.takeIf { it.isFinite() && it > EPSILON }
+            ?: return FefoDeductionResult(0.0, null)
+
+        val customUnit = customUnitId?.let { routineDao.getCustomUnitById(it) }
+        val primaryUnit = doseUnit?.takeIf { it.isNotBlank() } ?: customUnit?.unit
+        val secondaryPureDose = customUnit?.dose
+            ?.takeIf { it.isFinite() && it > EPSILON }
+            ?.let { validDose * it }
+        val secondaryPureUnit = customUnit?.originalUnit?.takeIf { it.isNotBlank() }
+
         val todayEpochDay = actionTime.atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
-        val rawCandidates: List<InventoryBatch> = if (!formulationId.isNullOrBlank()) {
-            inventoryDao.getFefoCandidates(profileId, formulationId)
-        } else {
-            val normalizedName = legacySubstanceName.trim().lowercase(Locale.ROOT)
-            if (normalizedName.isEmpty()) {
-                emptyList()
-            } else {
-                inventoryDao.getFefoCandidatesByLegacyName(profileId, normalizedName)
-            }
+        val matchQuery = buildBatchMatchQuery(
+            profileId = profileId,
+            formulationId = formulationId,
+            legacySubstanceName = legacySubstanceName
+        )
+        val activeBatches = inventoryDao.getActivePositiveBatchesFefo(profileId)
+        val eligible = InventoryBatchMatcher.selectFefoCandidates(
+            allBatches = activeBatches,
+            query = matchQuery,
+            todayEpochDay = todayEpochDay
+        )
+        if (eligible.isEmpty()) {
+            return FefoDeductionResult(0.0, null)
         }
 
-        // FEFO 铁律：自动跳过已过期药盒
-        val eligible = rawCandidates.filter { batch ->
-            val exp = batch.expiryEpochDay
-            exp == null || exp >= todayEpochDay
-        }
-
-        var remaining = targetDeductQty
+        // 按剩余应服比例 remainingFraction (1.0 -> 0.0) 跨盒扣减，支持不同规格药盒无缝衔接
+        var remainingFraction = 1.0
         var totalDeducted = 0.0
         var firstTxId: Long? = null
         val nowMillis = actionTime.toEpochMilli()
 
         for (batch in eligible) {
-            if (remaining <= EPSILON) break
+            if (remainingFraction <= EPSILON) break
             val available = batch.currentQty
-            if (available <= EPSILON) continue
+            if (!available.isFinite() || available <= EPSILON) continue
 
-            val consume = min(available, remaining)
+            val fullPlan = InventoryDeductionCalculator.calculateDeductionForBatch(
+                primaryDose = validDose,
+                primaryUnit = primaryUnit,
+                batchQtyUnit = batch.qtyUnit,
+                batchStrengthPerUnit = batch.strengthPerUnit,
+                batchStrengthUnit = batch.strengthUnit,
+                secondaryDose = secondaryPureDose,
+                secondaryUnit = secondaryPureUnit
+            )
+            if (!fullPlan.isDeductible) continue
+
+            val neededFromBatch = fullPlan.deductQtyInBatchUnit * remainingFraction
+            if (!neededFromBatch.isFinite() || neededFromBatch <= EPSILON) continue
+
+            val consume = min(available, neededFromBatch)
             val nextQty = (available - consume).coerceAtLeast(0.0)
             val autoArchive = nextQty <= EPSILON
             inventoryDao.updateBatchQty(
@@ -954,13 +1686,65 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 )
             )
             if (firstTxId == null) firstTxId = txId
-            remaining -= consume
+            val fractionSatisfied = (consume / fullPlan.deductQtyInBatchUnit).coerceIn(0.0, remainingFraction)
+            remainingFraction = (remainingFraction - fractionSatisfied).coerceAtLeast(0.0)
             totalDeducted += consume
         }
 
         return FefoDeductionResult(
             deductedQty = totalDeducted,
             firstTxId = firstTxId
+        )
+    }
+
+    private suspend fun buildBatchMatchQuery(
+        profileId: String,
+        formulationId: String?,
+        legacySubstanceName: String
+    ): BatchMatchQuery {
+        val groupKeys = LinkedHashSet<String>()
+        val names = LinkedHashSet<String>()
+        val cleanFormId = formulationId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanLegacy = legacySubstanceName.trim()
+        if (cleanLegacy.isNotEmpty()) {
+            names += SubstanceLocalizationHelper.getEquivalentNames(cleanLegacy)
+            groupKeys += MedicineBoxGroupKeyResolver.buildLegacyGroupKey(cleanLegacy)
+        }
+
+        var isCompound = false
+        val detail = when {
+            cleanFormId != null -> runCatching { catalogReader.getFormulationDetail(cleanFormId) }.getOrNull()
+            cleanLegacy.isNotEmpty() -> runCatching {
+                catalogReader.resolveLegacySubstanceName(cleanLegacy)?.let { form ->
+                    catalogReader.getFormulationDetail(form.formulationId)
+                }
+            }.getOrNull()
+            else -> null
+        }
+
+        if (detail != null) {
+            val resolvedKey = MedicineBoxGroupKeyResolver.resolveGroupKey(
+                detail = detail,
+                fallbackFormulation = detail.formulation,
+                fallbackName = cleanLegacy
+            )
+            groupKeys += resolvedKey
+            isCompound = MedicineBoxGroupKeyResolver.isCompoundGroup(resolvedKey, listOf(detail))
+            detail.formulation.genericNameZh.takeIf { it.isNotBlank() }?.let { names += it }
+            detail.formulation.genericNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
+            for (moiety in detail.moieties) {
+                moiety.canonicalNameZh.takeIf { it.isNotBlank() }?.let { names += it }
+                moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
+                moiety.innName?.takeIf { it.isNotBlank() }?.let { names += it }
+            }
+        }
+
+        return BatchMatchQuery(
+            profileId = profileId,
+            formulationId = cleanFormId ?: detail?.formulation?.formulationId,
+            groupKeys = groupKeys,
+            normalizedNames = names,
+            isCompoundQuery = isCompound
         )
     }
 

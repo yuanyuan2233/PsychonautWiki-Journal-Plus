@@ -15,7 +15,9 @@ import com.isaakhanimann.journal.data.coordinator.InboundBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionRequest
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.coordinator.RecordManualIngestionRequest
 import com.isaakhanimann.journal.data.coordinator.RevertDoseRequest
+import com.isaakhanimann.journal.data.coordinator.UpdateIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
@@ -393,6 +395,15 @@ internal class FakeInventoryDao : InventoryDao {
                 .thenBy { it.id }
         )
 
+    override suspend fun getActivePositiveBatchesFefo(profileId: String): List<InventoryBatch> =
+        batchesFlow.value.filter {
+            it.profileId == profileId && !it.isArchived && it.currentQty > 0.0
+        }.sortedWith(
+            compareBy<InventoryBatch> { it.expiryEpochDay == null }
+                .thenBy { it.expiryEpochDay ?: Long.MAX_VALUE }
+                .thenBy { it.id }
+        )
+
     override suspend fun getBatchById(batchId: Long): InventoryBatch? =
         batchesFlow.value.firstOrNull { it.id == batchId }
 
@@ -729,4 +740,34 @@ internal class FakeMedicationActionCoordinator(
     override suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult = nextResult
 
     override suspend fun discardExpiredBatch(request: DiscardBatchRequest): CoordinatorActionResult = nextResult
+
+    override suspend fun recordManualIngestion(request: RecordManualIngestionRequest): CoordinatorActionResult = nextResult
+
+    override suspend fun updateIngestionWithInventory(request: UpdateIngestionRequest): CoordinatorActionResult = nextResult
+
+    override suspend fun deleteIngestionWithInventory(
+        ingestionId: Int,
+        reason: String?,
+        actionTime: Instant
+    ): CoordinatorActionResult = nextResult
+
+    override suspend fun deleteExperienceWithInventory(
+        experienceId: Int,
+        reason: String?,
+        actionTime: Instant
+    ): CoordinatorActionResult = nextResult
+
+    override suspend fun confirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant
+    ): CoordinatorActionResult = nextResult
+
+    override suspend fun unconfirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant
+    ): CoordinatorActionResult = nextResult
+
+    override suspend fun confirmAllUnconfirmedRoutineIngestions(
+        actionTime: Instant
+    ): CoordinatorActionResult = nextResult
 }

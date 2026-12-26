@@ -26,6 +26,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.coordinator.UpdateIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
@@ -55,7 +57,7 @@ import javax.inject.Inject
 class EditIngestionViewModel @Inject constructor(
     private val experienceRepo: ExperienceRepository,
     private val userPreferences: UserPreferences,
-    private val routineSchedulerManager: RoutineSchedulerManager,
+    private val medicationActionCoordinator: MedicationActionCoordinator,
     state: SavedStateHandle
 ) : ViewModel() {
     private var ingestionFlow: MutableStateFlow<Ingestion?> = MutableStateFlow(null)
@@ -207,25 +209,23 @@ class EditIngestionViewModel @Inject constructor(
             val timePickerOption = ingestionTimePickerOptionFlow.first()
             val endTime = if (timePickerOption == IngestionTimePickerOption.TIME_RANGE) selectedEndInstant else null
             ingestion?.let {
-                it.notes = note
-                it.isDoseAnEstimate = isEstimate
-                it.isConfirmed = isConfirmed
-                it.experienceId = experienceId
-                it.dose = if (isKnown) dose.replace(',', '.').trim().toDoubleOrNull()?.takeIf { d -> d.isFinite() && d >= 0.0 } else null
-                it.estimatedDoseStandardDeviation = if (isEstimate) estimatedDoseStandardDeviation.replace(',', '.').trim().toDoubleOrNull()?.takeIf { s -> s.isFinite() && s >= 0.0 } else null
-                it.units = units
-                it.customUnitId = customUnit?.id
-                it.time = selectedStartInstant
-                it.endTime = endTime
-                it.consumerName = consumerName.ifBlank { null }
-                experienceRepo.update(it)
-                if (it.routineScheduleId != null) {
-                    if (isConfirmed) {
-                        routineSchedulerManager.confirmDose(it.id)
-                    } else {
-                        routineSchedulerManager.markDoseUnconfirmed(it.id)
-                    }
-                }
+                val updated = it.copy(
+                    notes = note,
+                    isDoseAnEstimate = isEstimate,
+                    isConfirmed = isConfirmed,
+                    experienceId = experienceId,
+                    dose = if (isKnown) dose.replace(',', '.').trim().toDoubleOrNull()?.takeIf { d -> d.isFinite() && d >= 0.0 } else null,
+                    estimatedDoseStandardDeviation = if (isEstimate) estimatedDoseStandardDeviation.replace(',', '.').trim().toDoubleOrNull()?.takeIf { s -> s.isFinite() && s >= 0.0 } else null,
+                    units = units,
+                    customUnitId = customUnit?.id,
+                    time = selectedStartInstant,
+                    endTime = endTime,
+                    consumerName = consumerName.ifBlank { null }
+                )
+                ingestion = updated
+                medicationActionCoordinator.updateIngestionWithInventory(
+                    UpdateIngestionRequest(updatedIngestion = updated)
+                )
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 onDone()
@@ -236,11 +236,7 @@ class EditIngestionViewModel @Inject constructor(
     fun deleteIngestion(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             ingestion?.let {
-                if (it.routineScheduleId != null) {
-                    routineSchedulerManager.skipOrDeleteRoutineIngestion(it.id)
-                } else {
-                    experienceRepo.delete(ingestion = it)
-                }
+                medicationActionCoordinator.deleteIngestionWithInventory(it.id)
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 onDone()

@@ -36,6 +36,15 @@ interface InventoryDao {
         normalizedLegacyName: String
     ): List<InventoryBatch>
 
+    @Query(
+        "SELECT * FROM InventoryBatch WHERE profileId = :profileId " +
+            "AND isArchived = 0 AND currentQty > 0 " +
+            "ORDER BY CASE WHEN expiryEpochDay IS NULL THEN 1 ELSE 0 END ASC, expiryEpochDay ASC, id ASC"
+    )
+    suspend fun getActivePositiveBatchesFefo(
+        profileId: String
+    ): List<InventoryBatch>
+
     @Query("SELECT * FROM InventoryBatch WHERE id = :batchId LIMIT 1")
     suspend fun getBatchById(batchId: Long): InventoryBatch?
 
