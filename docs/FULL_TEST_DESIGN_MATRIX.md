@@ -94,6 +94,7 @@
 - `L1-OCR-01`：药盒双面 OCR、处方 OCR、国药准字/NDC/20位追溯码解析（现有回归全绿）。
 - `L1-GATE-01`：`BilingualArchitectureGateTest`、`StringResourcesParityTest`、`RoomSchemaAdditiveGateTest`、`AuditRemediationGateTest`、`AuditSecurityHardeningRegressionTest` 全绿。
 
-### 域 10：端到端 UI 与真实模拟器冒烟（L4）
+### 域 10：端到端 UI、真实系统闹钟与模拟器冒烟（L4）
 - `L4-E2E-01`：真实模拟器启动 App，完成「药箱手动入库 → 日志新增服药 → 返回药箱确认库存减少与流水记录 → 编辑/删除服药确认库存恢复」全闭环 UI/DB 验证。
 - `L4-E2E-02`：五大底部导航 Tab（日志、统计、药典搜索、药箱、设置）完整切换零崩溃验证。
+- `L4-ALM-01~03`：真实 Android 35 模拟器通过 `/system/xbin/su 0 cmd alarm set-time` 将系统时钟拨至闹钟触发前 2 秒，实测 `dumpsys alarm` 注册核验、`TIME_SET` 重调度保活、真实 `RTC_WAKEUP` 准点唤醒 `RoutineAlarmReceiver` 弹出系统通知栏提醒，并触发通知栏「确认服药」（真实扣库存 10→9 + 消通知 + 推记忆态）、「跳过」（不扣库存 + 标 `SKIPPED`）以及锁屏隐身模式脱敏保护，测试结束后精准恢复系统时钟与自动对时。
