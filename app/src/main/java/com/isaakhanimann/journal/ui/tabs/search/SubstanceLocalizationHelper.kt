@@ -848,6 +848,44 @@ object SubstanceLocalizationHelper {
     fun getLocalizedName(name: String): String = getSubstanceDisplayName(name)
 
     /**
+     * 无视当前系统 Locale，返回给定药名对应的中英文规范等价名称集合（用于跨模块药箱库存匹配）。
+     */
+    fun getEquivalentNames(name: String): Set<String> {
+        dynamicMappingRevision.intValue
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return emptySet()
+
+        val result = LinkedHashSet<String>()
+        result += trimmed
+
+        val clean = trimmed.replace(PAREN_REGEX, "").trim()
+        if (clean.isNotEmpty()) result += clean
+
+        val lookupSeeds = listOf(trimmed, clean).filter { it.isNotEmpty() }.distinct()
+        for (seed in lookupSeeds) {
+            val lower = seed.lowercase(Locale.ROOT)
+            ZH_NAME_MAP[seed]?.let { result += it }
+            LOWER_KEY_TO_ZH_MAP[lower]?.let { result += it }
+            dynamicLowerEnToZhMap[lower]?.let { result += it }
+            LOWER_ZH_TO_EN_MAP[lower]?.let { en ->
+                result += en
+                ZH_NAME_MAP[en]?.let { result += it }
+            }
+            dynamicLowerZhToEnMap[lower]?.let { en ->
+                result += en
+                dynamicLowerEnToZhMap[en.lowercase(Locale.ROOT)]?.let { result += it }
+            }
+            getCanonicalEnglishName(seed)?.let { canonicalEn ->
+                result += canonicalEn
+                val canonicalLower = canonicalEn.lowercase(Locale.ROOT)
+                LOWER_KEY_TO_ZH_MAP[canonicalLower]?.let { result += it }
+                dynamicLowerEnToZhMap[canonicalLower]?.let { result += it }
+            }
+        }
+        return result
+    }
+
+    /**
      * 将中文名称、别名或包含注释的交互词条反向归一化为英文 Canonical Name 或标准类别标识
      */
     fun getCanonicalEnglishName(name: String): String? {

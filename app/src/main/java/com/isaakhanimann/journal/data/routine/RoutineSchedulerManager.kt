@@ -9,7 +9,9 @@ import android.os.Build
 import android.util.Log
 import androidx.room.withTransaction
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
+import dagger.Lazy
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
@@ -48,7 +50,8 @@ class RoutineSchedulerManager @Inject constructor(
     private val substanceRepository: SubstanceRepository,
     private val userPreferences: UserPreferences,
     private val notificationHelper: RoutineNotificationHelper,
-    private val reminderController: MedicationReminderController
+    private val reminderController: MedicationReminderController,
+    private val actionCoordinator: Lazy<MedicationActionCoordinator>
 ) {
     private class SyncLockContextElement : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<SyncLockContextElement>
@@ -236,90 +239,20 @@ class RoutineSchedulerManager @Inject constructor(
 
     suspend fun confirmDose(ingestionId: Int, notificationId: Int = 0) {
         withSyncLock {
-            val cancelTarget = appDatabase.withTransaction {
-                val ingestion = routineDao.getIngestionById(ingestionId)
-                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-                if (ingestion != null) {
-                    routineDao.setIngestionConfirmed(ingestionId, true)
-                }
-                if (occ != null) {
-                    routineDao.updateOccurrenceStatus(
-                        id = occ.id,
-                        status = RoutineOccurrenceStatus.CONFIRMED,
-                        ingestionId = ingestionId,
-                        handledAt = Instant.now()
-                    )
-                }
-                val scheduleId = ingestion?.routineScheduleId
-                val scheduledMillis = ingestion?.scheduledEpochMillis
-                if (scheduleId != null && scheduledMillis != null) {
-                    Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
-                } else {
-                    null
-                }
-            }
-            if (cancelTarget != null) {
-                notificationHelper.cancelNotification(
-                    cancelTarget.first,
-                    cancelTarget.second,
-                    cancelTarget.third
-                )
-            }
+            actionCoordinator.get().confirmRoutineIngestionById(ingestionId)
             notificationHelper.cancelNotificationById(notificationId)
         }
     }
 
     suspend fun markDoseUnconfirmed(ingestionId: Int) {
         withSyncLock {
-            appDatabase.withTransaction {
-                routineDao.setIngestionConfirmed(ingestionId, false)
-                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-                if (occ != null) {
-                    routineDao.updateOccurrenceStatus(
-                        id = occ.id,
-                        status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
-                        ingestionId = ingestionId,
-                        handledAt = Instant.now()
-                    )
-                }
-            }
+            actionCoordinator.get().unconfirmRoutineIngestionById(ingestionId)
         }
     }
 
     suspend fun skipOrDeleteRoutineIngestion(ingestionId: Int, notificationId: Int = 0) {
         withSyncLock {
-            val cancelTarget = appDatabase.withTransaction {
-                val ingestion = routineDao.getIngestionById(ingestionId)
-                val occ = routineDao.getOccurrenceByIngestionId(ingestionId)
-                if (occ != null) {
-                    routineDao.updateOccurrenceStatus(
-                        id = occ.id,
-                        status = RoutineOccurrenceStatus.SKIPPED,
-                        ingestionId = null,
-                        handledAt = Instant.now()
-                    )
-                }
-                if (ingestion != null) {
-                    routineDao.deleteIngestionById(ingestionId)
-                    cleanupExperienceIfEmptyRoutineContainerLocked(ingestion.experienceId)
-                    val scheduleId = ingestion.routineScheduleId
-                    val scheduledMillis = ingestion.scheduledEpochMillis
-                    if (scheduleId != null && scheduledMillis != null) {
-                        Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty())
-                    } else {
-                        null
-                    }
-                } else {
-                    null
-                }
-            }
-            if (cancelTarget != null) {
-                notificationHelper.cancelNotification(
-                    cancelTarget.first,
-                    cancelTarget.second,
-                    cancelTarget.third
-                )
-            }
+            actionCoordinator.get().deleteIngestionWithInventory(ingestionId)
             notificationHelper.cancelNotificationById(notificationId)
         }
     }
@@ -353,32 +286,7 @@ class RoutineSchedulerManager @Inject constructor(
 
     suspend fun confirmAllUnconfirmed() {
         withSyncLock {
-            val cancelTargets = appDatabase.withTransaction {
-                val unconfirmed = routineDao.getUnconfirmedRoutineIngestions()
-                val now = Instant.now()
-                buildList {
-                    for (ing in unconfirmed) {
-                        routineDao.setIngestionConfirmed(ing.id, true)
-                        val occ = routineDao.getOccurrenceByIngestionId(ing.id)
-                        if (occ != null) {
-                            routineDao.updateOccurrenceStatus(
-                                id = occ.id,
-                                status = RoutineOccurrenceStatus.CONFIRMED,
-                                ingestionId = ing.id,
-                                handledAt = now
-                            )
-                        }
-                        val scheduleId = ing.routineScheduleId
-                        val scheduledMillis = ing.scheduledEpochMillis
-                        if (scheduleId != null && scheduledMillis != null) {
-                            add(Triple(scheduleId, scheduledMillis, occ?.slotId.orEmpty()))
-                        }
-                    }
-                }
-            }
-            for (target in cancelTargets) {
-                notificationHelper.cancelNotification(target.first, target.second, target.third)
-            }
+            actionCoordinator.get().confirmAllUnconfirmedRoutineIngestions()
         }
     }
 

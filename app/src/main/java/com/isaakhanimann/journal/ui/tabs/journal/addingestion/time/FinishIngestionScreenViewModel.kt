@@ -25,6 +25,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
+import com.isaakhanimann.journal.data.coordinator.RecordManualIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
@@ -68,7 +70,7 @@ enum class IngestionTimePickerOption {
 class FinishIngestionScreenViewModel @Inject constructor(
     private val experienceRepo: ExperienceRepository,
     userPreferences: UserPreferences,
-    private val routineSchedulerManager: RoutineSchedulerManager,
+    private val medicationActionCoordinator: MedicationActionCoordinator,
     state: SavedStateHandle
 ) : ViewModel() {
     var substanceName by mutableStateOf("")
@@ -288,7 +290,7 @@ class FinishIngestionScreenViewModel @Inject constructor(
             color = selectedColor
         )
         val oldIdToUse = selectedExperienceFlow.firstOrNull()?.experience?.id
-        if (oldIdToUse == null) {
+        val request = if (oldIdToUse == null) {
             val newIdToUse = newExperienceIdToUseFlow.firstOrNull() ?: 1
             val ingestionTime =
                 localDateTimeStartFlow.first().atZone(ZoneId.systemDefault()).toInstant()
@@ -301,19 +303,20 @@ class FinishIngestionScreenViewModel @Inject constructor(
                 location = null // todo: allow to add real location
             )
             val newIngestion = createNewIngestion(newExperience.id)
-            experienceRepo.insertIngestionExperienceAndCompanion(
+            RecordManualIngestionRequest(
                 ingestion = newIngestion,
-                experience = newExperience,
-                substanceCompanion = substanceCompanion
+                substanceCompanion = substanceCompanion,
+                newExperience = newExperience
             )
         } else {
             val newIngestion = createNewIngestion(oldIdToUse)
-            experienceRepo.insertIngestionAndCompanion(
+            RecordManualIngestionRequest(
                 ingestion = newIngestion,
-                substanceCompanion = substanceCompanion
+                substanceCompanion = substanceCompanion,
+                newExperience = null
             )
         }
-        routineSchedulerManager.syncRoutineContainersWithExistingExperiences()
+        medicationActionCoordinator.recordManualIngestion(request)
     }
 
     private suspend fun createNewIngestion(experienceId: Int): Ingestion {

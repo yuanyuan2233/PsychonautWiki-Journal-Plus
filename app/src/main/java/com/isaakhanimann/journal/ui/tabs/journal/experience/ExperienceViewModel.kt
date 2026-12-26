@@ -22,6 +22,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
@@ -92,6 +93,7 @@ class ExperienceViewModel @Inject constructor(
     private val combinationSettingsStorage: CombinationSettingsStorage,
     private val routineDao: RoutineDao,
     private val routineSchedulerManager: RoutineSchedulerManager,
+    private val medicationActionCoordinator: MedicationActionCoordinator,
     private val unifiedSubstanceResolver: UnifiedSubstanceResolver,
     private val pkCustomizationStore: PkCustomizationStore,
     private val livePkTimelineAssembler: LivePkTimelineAssembler,
@@ -617,8 +619,7 @@ class ExperienceViewModel @Inject constructor(
 
     fun deleteExperience(onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            routineSchedulerManager.onExperienceDeleted(experienceId)
-            experienceRepo.deleteEverythingOfExperience(experienceId = experienceId)
+            medicationActionCoordinator.deleteExperienceWithInventory(experienceId = experienceId)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 onDone()
             }

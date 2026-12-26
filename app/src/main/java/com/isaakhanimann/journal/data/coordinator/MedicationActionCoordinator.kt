@@ -1,7 +1,10 @@
 package com.isaakhanimann.journal.data.coordinator
 
 import com.isaakhanimann.journal.data.i18n.DomainMessageCode
+import com.isaakhanimann.journal.data.room.experiences.entities.Experience
+import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
+import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.room.v2.BatchCodeType
 import com.isaakhanimann.journal.data.room.v2.ExpirySource
 import com.isaakhanimann.journal.data.room.v2.UserProfile
@@ -100,6 +103,18 @@ data class DiscardBatchRequest(
     val actionTime: Instant = Instant.now()
 )
 
+data class RecordManualIngestionRequest(
+    val ingestion: Ingestion,
+    val substanceCompanion: SubstanceCompanion,
+    val newExperience: Experience? = null,
+    val actionTime: Instant = Instant.now()
+)
+
+data class UpdateIngestionRequest(
+    val updatedIngestion: Ingestion,
+    val actionTime: Instant = Instant.now()
+)
+
 sealed interface CoordinatorActionResult {
     data class Success(
         val affectedRecordId: Long? = null,
@@ -127,4 +142,27 @@ interface MedicationActionCoordinator {
     suspend fun revertConfirmedDose(request: RevertDoseRequest): CoordinatorActionResult
     suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult
     suspend fun discardExpiredBatch(request: DiscardBatchRequest): CoordinatorActionResult
+    suspend fun recordManualIngestion(request: RecordManualIngestionRequest): CoordinatorActionResult
+    suspend fun updateIngestionWithInventory(request: UpdateIngestionRequest): CoordinatorActionResult
+    suspend fun deleteIngestionWithInventory(
+        ingestionId: Int,
+        reason: String? = null,
+        actionTime: Instant = Instant.now()
+    ): CoordinatorActionResult
+    suspend fun deleteExperienceWithInventory(
+        experienceId: Int,
+        reason: String? = null,
+        actionTime: Instant = Instant.now()
+    ): CoordinatorActionResult
+    suspend fun confirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant = Instant.now()
+    ): CoordinatorActionResult
+    suspend fun unconfirmRoutineIngestionById(
+        ingestionId: Int,
+        actionTime: Instant = Instant.now()
+    ): CoordinatorActionResult
+    suspend fun confirmAllUnconfirmedRoutineIngestions(
+        actionTime: Instant = Instant.now()
+    ): CoordinatorActionResult
 }
