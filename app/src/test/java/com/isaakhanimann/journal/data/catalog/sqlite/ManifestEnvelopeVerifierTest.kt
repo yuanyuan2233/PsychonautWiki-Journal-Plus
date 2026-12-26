@@ -95,7 +95,7 @@ class ManifestEnvelopeVerifierTest {
             keyLookup = PackPublicKeyRegistry.defaultKeyLookup(allowDemoKeys = false),
             defaultPolicy = ManifestValidationPolicy(
                 currentAppVersion = 73,
-                nowProvider = { Instant.parse("2026-12-19T00:00:00Z") }
+                nowProvider = { Instant.parse("2026-12-28T00:00:00Z") }
             )
         )
         val res = verifier.verifyAndParse(manifestText)
@@ -107,10 +107,10 @@ class ManifestEnvelopeVerifierTest {
             valid.payload.packs.any { it.packId == "region-cn-shanghai" }
         )
         val corePack = valid.payload.packs.first { it.packId == "core-pharma" }
-        assertEquals(6, corePack.dataVersion)
+        assertEquals(7, corePack.dataVersion)
         assertTrue(
-            "核心药理库 v6 golden_check 应启用 L3 manufactured_product_variant 下限检查（>= 1100）",
-            (corePack.goldenCheck.minTableRows["manufactured_product_variant"] ?: 0) >= 1100
+            "核心药理库 v7 golden_check 应启用 L3 manufactured_product_variant 下限检查（>= 5900）",
+            (corePack.goldenCheck.minTableRows["manufactured_product_variant"] ?: 0) >= 5900
         )
 
         val assetArtifact = corePack.artifacts.first { it.url.startsWith("asset://") }

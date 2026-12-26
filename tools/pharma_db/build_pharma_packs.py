@@ -529,7 +529,10 @@ def build_legacy_aliases(
 
     for v in variants:
         vid = v["variant_id"]
-        add(v.get("brand_name_zh"), "VARIANT", vid, "zh")
+        bzh = v.get("brand_name_zh")
+        if bzh:
+            bzh_loc = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in bzh) else "en"
+            add(bzh, "VARIANT", vid, bzh_loc)
         appr = v.get("approval_number")
         if appr:
             appr_loc = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in appr) else "en"
