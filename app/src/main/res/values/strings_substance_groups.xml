@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Top bar & navigation -->
+    <string name="substance_groups_title">Substances</string>
+    <string name="substance_groups_action_add_custom">Add custom substance</string>
+    <string name="substance_groups_action_sort">Sort</string>
+    <string name="substance_groups_sort_recommended">Recommended</string>
+    <string name="substance_groups_sort_alphabetical">Name (A–Z)</string>
+
+    <!-- Sections & quick shortcuts -->
+    <string name="substance_groups_section_recent">Recently Used</string>
+    <string name="substance_groups_section_psychoactive">Psychoactive Classes</string>
+    <string name="substance_groups_section_clinical">Clinical &amp; Specialty Systems</string>
+    <string name="substance_groups_quick_custom">Custom</string>
+    <string name="substance_groups_quick_all">All Substances</string>
+    <string name="substance_groups_count_badge">%1$d</string>
+    <string name="substance_groups_item_count">%1$d items</string>
+
+    <!-- Group names -->
+    <string name="substance_group_psychedelic">Psychedelics</string>
+    <string name="substance_group_stimulant">Stimulants &amp; Wakefulness</string>
+    <string name="substance_group_entactogen">Entactogens</string>
+    <string name="substance_group_depressant">Depressants &amp; Sedatives</string>
+    <string name="substance_group_dissociative_deliriant">Dissociatives &amp; Deliriants</string>
+    <string name="substance_group_opioid">Opioids</string>
+    <string name="substance_group_cannabinoid">Cannabinoids</string>
+    <string name="substance_group_nootropic">Nootropics</string>
+    <string name="substance_group_psychiatry_neuro">Psychiatry &amp; Neurology</string>
+    <string name="substance_group_endocrine_hrt">Endocrine &amp; HRT</string>
+    <string name="substance_group_analgesic_anti_inflam">Pain, Anti-Inflammatory &amp; Anesthesia</string>
+    <string name="substance_group_cardiovascular_blood">Cardiovascular &amp; Blood</string>
+    <string name="substance_group_anti_infective">Anti-Infectives</string>
+    <string name="substance_group_gi_metabolic">GI &amp; Metabolic</string>
+    <string name="substance_group_respiratory_allergy">Respiratory &amp; Allergy</string>
+    <string name="substance_group_immune_oncology">Immune, Oncology &amp; Antidotes</string>
+    <string name="substance_group_uro_derm_sensory">Urology, Derm &amp; Sensory</string>
+    <string name="substance_group_supplements_other">Supplements, TCM &amp; Other</string>
+
+    <!-- Group subtitles -->
+    <string name="substance_group_sub_psychedelic">Classic psychedelics, hallucinogens, oneirogens</string>
+    <string name="substance_group_sub_stimulant">Stimulants, eugeroics, ADHD agents</string>
+    <string name="substance_group_sub_entactogen">Empathogens &amp; entactogens</string>
+    <string name="substance_group_sub_depressant">Benzodiazepines, hypnotics, anxiolytics</string>
+    <string name="substance_group_sub_dissociative_deliriant">NMDA dissociatives &amp; deliriants</string>
+    <string name="substance_group_sub_opioid">Opioid agonists &amp; antagonists</string>
+    <string name="substance_group_sub_cannabinoid">Natural &amp; synthetic cannabinoids</string>
+    <string name="substance_group_sub_nootropic">Cognitive enhancers &amp; racetams</string>
+    <string name="substance_group_sub_psychiatry_neuro">Antidepressants, antipsychotics, mood &amp; seizure</string>
+    <string name="substance_group_sub_endocrine_hrt">Estrogens, antiandrogens, thyroid &amp; hormones</string>
+    <string name="substance_group_sub_analgesic_anti_inflam">Analgesics, NSAIDs, muscle relaxants</string>
+    <string name="substance_group_sub_cardiovascular_blood">Antihypertensives, anticoagulants, statins</string>
+    <string name="substance_group_sub_anti_infective">Antibiotics, antivirals, antifungals, antiparasitics</string>
+    <string name="substance_group_sub_gi_metabolic">Acid suppressants, antidiabetics, GI care</string>
+    <string name="substance_group_sub_respiratory_allergy">Bronchodilators, antihistamines, cough care</string>
+    <string name="substance_group_sub_immune_oncology">Immunosuppressants, oncology, antidotes</string>
+    <string name="substance_group_sub_uro_derm_sensory">Urologic, dermatologic, eye &amp; ear</string>
+    <string name="substance_group_sub_supplements_other">Vitamins, TCM compounds &amp; general clinical</string>
+
+    <!-- Special group views -->
+    <string name="substance_group_custom_title">Custom Substances</string>
+    <string name="substance_group_all_title">All Substances</string>
+
+    <!-- Search & filter sheet -->
+    <string name="substance_groups_search_in_group">Search in %1$s…</string>
+    <string name="substance_groups_filter_title">Filter Substances</string>
+    <string name="substance_groups_filter_clear">Reset</string>
+    <string name="substance_groups_filter_apply">Done</string>
+    <string name="substance_groups_filter_attributes">Attributes &amp; Sources</string>
+    <string name="substance_groups_filter_subcategories">Subcategories</string>
+    <string name="substance_groups_filter_all_sub">All</string>
+    <string name="substance_groups_filter_active_summary">%1$d results</string>
+    <string name="substance_groups_empty_in_group">No matching substances in this category</string>
+    <string name="substance_groups_empty_custom">No custom substances yet</string>
+
+    <!-- Substance card badges -->
+    <string name="substance_badge_pk">PK</string>
+    <string name="substance_badge_interactions">Interactions</string>
+    <string name="substance_badge_clinical">Clinical</string>
+    <string name="substance_badge_custom">Custom</string>
+    <string name="substance_groups_more_tags">+%1$d</string>
+</resources>

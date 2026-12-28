@@ -72,6 +72,11 @@ object ClinicalCatalogSubstanceAdapter {
         "anesthetic" to Color(0xFF546E7A),
         "vitamin-supplement" to Color(0xFF7CB342),
         "tcm-compound" to Color(0xFF689F38),
+        "oncology" to Color(0xFF8E24AA),
+        "hematologic" to Color(0xFFD32F2F),
+        "dermatologic" to Color(0xFFEC407A),
+        "antiparasitic" to Color(0xFF388E3C),
+        "ophthalmic-otic" to Color(0xFF0097A7),
     )
 
     private val CYP_ROLE_KEYS = listOf(
@@ -575,8 +580,10 @@ object ClinicalCatalogSubstanceAdapter {
         }
         if (hasAny("ANTIVIRAL", "HIV_", "NUCLEOSIDE_ANALOGUE")) cats.add("antiviral")
         if (hasAny("ANTIFUNGAL", "AZOLE_ANTIFUNGAL")) cats.add("antifungal")
-        if (hasAny("ANTICOAGULANT", "DOAC", "FACTOR_XA", "VITAMIN_K_ANTAGONIST", "THROMBIN")) cats.add("anticoagulant")
+        if (hasAny("ANTIPARASITIC", "ANTIMALARIAL", "ANTHELMINTIC", "ANTIPROTOZOAL")) cats.add("antiparasitic")
+        if (hasAny("ANTICOAGULANT", "DOAC", "FACTOR_XA", "VITAMIN_K_ANTAGONIST", "THROMBIN", "HEPARIN", "LMWH")) cats.add("anticoagulant")
         if (hasAny("ANTIPLATELET", "P2Y12")) cats.add("antiplatelet")
+        if (hasAny("THROMBOLYTIC", "ANTIFIBRINOLYTIC", "ANTIANEMIC", "ERYTHROPOIETIN", "HEMOSTATIC", "COLONY_STIMULATING", "IRON_PREPARATION")) cats.add("hematologic")
         if (hasAny("ANTIHYPERTENSIVE", "ACEI", "ARB", "CCB", "BETA_BLOCKER", "DIURETIC")) cats.add("antihypertensive")
         if (hasAny("STATIN", "FIBRATE", "LIPID", "HMG_COA")) cats.add("lipid-lowering")
         if (hasAny("ANTIARRHYTHMIC", "ORGANIC_NITRATE", "CARDIAC", "VASODILATOR", "PULMONARY_ANTIHYPERTENSIVE")) cats.add("cardiovascular")
@@ -584,42 +591,76 @@ object ClinicalCatalogSubstanceAdapter {
         if (hasAny("NSAID", "GLUCOCORTICOID", "CORTICOSTEROID", "ANTIGOUT")) cats.add("anti-inflammatory")
         if (hasAny("ANALGESIC", "OPIOID")) cats.add("analgesic")
         if (hasAny("OPIOID")) cats.add("opioid")
-        if (hasAny("PPI", "PCAB", "H2_ANTAGONIST", "ACID_SUPPRESSANT", "ANTIEMETIC", "PROKINETIC", "ANTIDIARRHEAL", "BILE_ACID", "HEPATOPROTECTIVE")) cats.add("gastrointestinal")
-        if (hasAny("BRONCHODILATOR", "SABA", "LABA", "SAMA", "LAMA", "MUCOLYTIC", "EXPECTORANT", "LEUKOTRIENE", "ANTITUSSIVE")) cats.add("respiratory")
+        if (hasAny("PPI", "PCAB", "H2_ANTAGONIST", "ACID_SUPPRESSANT", "ANTIEMETIC", "PROKINETIC", "ANTIDIARRHEAL", "BILE_ACID", "HEPATOPROTECTIVE", "LAXATIVE", "ANTISPASMODIC")) cats.add("gastrointestinal")
+        if (hasAny("BRONCHODILATOR", "SABA", "LABA", "SAMA", "LAMA", "MUCOLYTIC", "EXPECTORANT", "LEUKOTRIENE", "ANTITUSSIVE", "DECONGESTANT")) cats.add("respiratory")
         if (hasAny("ANTIHISTAMINE")) cats.add("antihistamine")
         if (hasAny("ANTIDEPRESSANT", "SSRI", "SNRI", "TCA", "MAOI", "SPARI", "NDRI", "SARI", "NASSA")) cats.add("antidepressant")
         if (hasAny("ANTIPSYCHOTIC")) cats.add("antipsychotic")
         if (hasAny("BENZODIAZEPINE")) cats.add("benzodiazepine")
         if (hasAny("ANXIOLYTIC")) cats.add("anxiolytic")
         if (hasAny("HYPNOTIC", "SEDATIVE", "Z_DRUG", "BARBITURATE")) cats.add("sedative")
-        if (hasAny("ANTICONVULSANT", "ANTIEPILEPTIC")) cats.add("anticonvulsant")
+        if (hasAny("ANTICONVULSANT", "ANTIEPILEPTIC", "GABAPENTINOID")) cats.add("anticonvulsant")
         if (hasAny("ANTIMIGRAINE", "TRIPTAN", "CGRP")) cats.add("antimigraine")
         if (hasAny("ANTIPARKINSONIAN", "DOPAMINE_AGONIST", "COMT_INHIBITOR")) cats.add("antiparkinsonian")
         if (hasAny("MUSCLE_RELAXANT")) cats.add("muscle-relaxant")
-        if (hasAny("IMMUNOSUPPRESSANT", "CALCINEURIN", "MTOR", "IMPDH")) cats.add("immunosuppressant")
-        if (hasAny("THYROID", "ANTITHYROID", "BISPHOSPHONATE", "HRT", "PROGESTIN", "ESTROGEN", "ANDROGEN", "ANTIANDROGEN", "SERM")) cats.add("endocrine")
+        if (hasAny("ANTINEOPLASTIC", "KINASE_INHIBITOR", "MONOCLONAL_ANTIBODY", "ANTIMETABOLITE", "ALKYLATING_AGENT", "AROMATASE_INHIBITOR", "TAXANE", "PLATINUM", "TOPOISOMERASE", "PROTEASOME", "CHECKPOINT_INHIBITOR")) cats.add("oncology")
+        if (hasAny("IMMUNOSUPPRESSANT", "CALCINEURIN", "MTOR", "IMPDH", "IMMUNOMODULATOR")) cats.add("immunosuppressant")
+        if (hasAny("ANTIDOTE", "CHELATING_AGENT")) cats.add("antidote")
+        if (hasAny("THYROID", "ANTITHYROID", "BISPHOSPHONATE", "HRT", "PROGESTIN", "ESTROGEN", "ANDROGEN", "ANTIANDROGEN", "SERM", "CONTRACEPTIVE")) cats.add("endocrine")
         if (hasAny("PDE5", "BETA3_AGONIST", "ALPHA_BLOCKER", "5_ALPHA_REDUCTASE")) cats.add("urologic")
+        if (hasAny("DERMATOLOGIC", "RETINOID", "KERATOLYTIC", "TOPICAL_CORTICOSTEROID")) cats.add("dermatologic")
+        if (hasAny("OPHTHALMIC", "OTIC", "ANTIGLAUCOMA", "MYDRIATIC")) cats.add("ophthalmic-otic")
         if (hasAny("LOCAL_ANESTHETIC", "ANESTHETIC")) cats.add("anesthetic")
-        if (hasAny("VITAMIN", "MINERAL", "ANTIOXIDANT", "FLAVONOID")) cats.add("vitamin-supplement")
+        if (hasAny("VITAMIN", "MINERAL", "ANTIOXIDANT", "FLAVONOID", "ELECTROLYTE")) cats.add("vitamin-supplement")
         if (hasAny("NOOTROPIC", "CHOLINESTERASE", "ANTI_DEMENTIA")) cats.add("nootropic")
 
         val atc = atcCode?.trim()?.uppercase(Locale.ROOT).orEmpty()
-        if (cats.isEmpty() && atc.isNotEmpty()) {
-            when (atc.first()) {
-                'A' -> cats.add("gastrointestinal")
-                'B' -> cats.add("anticoagulant")
-                'C' -> cats.add("cardiovascular")
-                'G' -> cats.add("urologic")
-                'H' -> cats.add("endocrine")
-                'J' -> cats.add("antibiotic")
-                'L' -> cats.add("immunosuppressant")
-                'M' -> cats.add("anti-inflammatory")
-                'N' -> cats.add("clinical")
-                'R' -> cats.add("respiratory")
+        if (atc.isNotEmpty()) {
+            when {
+                atc.startsWith("L01") || atc.startsWith("L02") -> cats.add("oncology")
+                atc.startsWith("L03") || atc.startsWith("L04") -> cats.add("immunosuppressant")
+                atc.startsWith("B02") || atc.startsWith("B03") || atc.startsWith("B05") || atc.startsWith("B06") -> cats.add("hematologic")
+                atc.startsWith("B01") && "anticoagulant" !in cats && "antiplatelet" !in cats -> cats.add("hematologic")
+                atc.startsWith("D") -> cats.add("dermatologic")
+                atc.startsWith("P") -> cats.add("antiparasitic")
+                atc.startsWith("S") -> cats.add("ophthalmic-otic")
+                atc.startsWith("A10") -> cats.add("antidiabetic")
+                atc.startsWith("A11") || atc.startsWith("A12") -> cats.add("vitamin-supplement")
+                atc.startsWith("G03") -> cats.add("endocrine")
+                atc.startsWith("G01") || atc.startsWith("G02") || atc.startsWith("G04") -> cats.add("urologic")
+                atc.startsWith("N01") -> cats.add("anesthetic")
+                atc.startsWith("N02") && "analgesic" !in cats && "opioid" !in cats && "antimigraine" !in cats -> cats.add("analgesic")
+                atc.startsWith("N03") -> cats.add("anticonvulsant")
+                atc.startsWith("N04") -> cats.add("antiparkinsonian")
+                atc.startsWith("N05A") -> cats.add("antipsychotic")
+                atc.startsWith("N05B") -> cats.add("anxiolytic")
+                atc.startsWith("N05C") -> cats.add("sedative")
+                atc.startsWith("N06A") -> cats.add("antidepressant")
+                atc.startsWith("N06B") -> cats.add("stimulant")
+                atc.startsWith("N06D") -> cats.add("nootropic")
+            }
+            if (cats.isEmpty()) {
+                when (atc.first()) {
+                    'A' -> cats.add("gastrointestinal")
+                    'B' -> cats.add("hematologic")
+                    'C' -> cats.add("cardiovascular")
+                    'D' -> cats.add("dermatologic")
+                    'G' -> cats.add("urologic")
+                    'H' -> cats.add("endocrine")
+                    'J' -> cats.add("antibiotic")
+                    'L' -> cats.add("oncology")
+                    'M' -> cats.add("anti-inflammatory")
+                    'N' -> cats.add("clinical")
+                    'P' -> cats.add("antiparasitic")
+                    'R' -> cats.add("respiratory")
+                    'S' -> cats.add("ophthalmic-otic")
+                    'V' -> cats.add("clinical")
+                }
             }
         }
-        cats.add("clinical")
-        return cats.take(4)
+        val finalCats = cats.filterNot { it == "clinical" }.take(3).toMutableList()
+        finalCats.add("clinical")
+        return finalCats
     }
 
     private class InteractionRuleIndex(

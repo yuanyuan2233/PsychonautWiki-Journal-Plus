@@ -250,6 +250,26 @@ object UnitAndProfileLocalization {
             "来自中成药扩展分片包的常用中成药与中西药复方制剂，标注含西药组分及重复用药提醒。" to
                 "Traditional Chinese patent medicines and herb-chemical compound remedies from installed extension packs."
             ),
+        "oncology" to (
+            "用于恶性肿瘤化疗、靶向治疗及内分泌治疗的抗肿瘤临床药物。" to
+                "Antineoplastic medications including chemotherapy, targeted kinase inhibitors, monoclonal antibodies, and endocrine oncology agents."
+            ),
+        "hematologic" to (
+            "作用于血液与造血系统的药物，包括抗贫血药、止血药、溶栓药及造血生长因子。" to
+                "Hematologic medications acting on blood and blood-forming organs, including antianemics, hemostatics, and thrombolytics."
+            ),
+        "dermatologic" to (
+            "用于皮肤病与局部炎症治疗的皮肤科用药（含维A酸类、外用激素与局部抗感染剂）。" to
+                "Dermatological preparations for skin conditions, including retinoids, topical corticosteroids, and antimicrobials."
+            ),
+        "antiparasitic" to (
+            "用于原虫、疟原虫及蠕虫感染的抗寄生虫临床药物。" to
+                "Antiparasitic medications for protozoal, malarial, and helminthic infections."
+            ),
+        "ophthalmic-otic" to (
+            "用于眼科与耳鼻喉局部治疗的感觉器官临床用药（如抗青光眼滴眼液与眼耳抗炎剂）。" to
+                "Ophthalmic and otic medications for sensory organ care, including antiglaucoma and topical anti-inflammatory drops."
+            ),
     )
 
     fun clinicalCategoryDescription(categoryKey: String, isZh: Boolean): String {

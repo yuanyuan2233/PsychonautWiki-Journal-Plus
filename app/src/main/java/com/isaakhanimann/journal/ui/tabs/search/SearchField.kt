@@ -18,26 +18,23 @@
 
 package com.isaakhanimann.journal.ui.tabs.search
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +48,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.ui.tabs.search.groups.GroupedFilterBottomSheet
 
 @Composable
 fun SearchField(
@@ -59,16 +57,30 @@ fun SearchField(
     onChange: (searchText: String) -> Unit,
     categories: List<CategoryChipModel>,
     onFilterTapped: (filterName: String) -> Unit,
-    isShowingFilter: Boolean
+    isShowingFilter: Boolean,
+    placeholderText: String? = null,
+    onClearAllFilters: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
-    TextField(
+    var isFilterSheetOpen by remember { mutableStateOf(false) }
+    val activeFilterCount = remember(categories) { categories.count { it.isActive } }
+
+    OutlinedTextField(
         value = searchText,
-        onValueChange = { value ->
-            onChange(value)
-        },
+        onValueChange = onChange,
         modifier = modifier,
-        placeholder = { Text(text = stringResource(R.string.drugs_search_substances)) },
+        shape = RoundedCornerShape(28.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+        ),
+        placeholder = {
+            Text(
+                text = placeholderText ?: stringResource(R.string.drugs_search_substances),
+                maxLines = 1,
+            )
+        },
         leadingIcon = {
             Icon(
                 Icons.Default.Search,
@@ -77,50 +89,33 @@ fun SearchField(
         },
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // clear search button
                 if (searchText.isNotEmpty()) {
-                    IconButton(onClick = {
-                        onChange("")
-                    }) {
+                    IconButton(onClick = { onChange("") }) {
                         Icon(
                             Icons.Default.Close,
                             contentDescription = stringResource(R.string.drugs_close),
                         )
                     }
                 }
-                // show filters button
                 if (isShowingFilter) {
-                    var isExpanded by remember { mutableStateOf(false) }
-                    val activeFilters = categories.filter { it.isActive }
-                    BadgedBox(
-                        modifier = Modifier
-                            .clickable(onClick = { isExpanded = true })
-                            .padding(horizontal = 16.dp), badge = {
-                            if (activeFilters.isNotEmpty()) {
-                                Badge { Text(activeFilters.size.toString()) }
-                            }
-                        }) {
-                        Icon(
-                            Icons.Default.FilterList,
-                            contentDescription = stringResource(R.string.drugs_filter)
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = isExpanded,
-                        onDismissRequest = { isExpanded = false },
+                    IconButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            isFilterSheetOpen = true
+                        },
+                        modifier = Modifier.padding(end = 4.dp),
                     ) {
-                        categories.forEach { categoryChipModel ->
-                            DropdownMenuItem(text = { Text(getCategoryDisplayName(categoryChipModel.chipName)) },
-                                onClick = { onFilterTapped(categoryChipModel.chipName) },
-                                leadingIcon = {
-                                    if (categoryChipModel.isActive) {
-                                        Icon(
-                                            Icons.Filled.Check,
-                                            contentDescription = stringResource(R.string.drugs_check),
-                                            modifier = Modifier.size(ButtonDefaults.IconSize)
-                                        )
-                                    }
-                                })
+                        BadgedBox(
+                            badge = {
+                                if (activeFilterCount > 0) {
+                                    Badge { Text(activeFilterCount.toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = stringResource(R.string.drugs_filter),
+                            )
                         }
                     }
                 }
@@ -129,9 +124,18 @@ fun SearchField(
         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         keyboardOptions = KeyboardOptions.Default.copy(
             autoCorrectEnabled = false,
-            imeAction = ImeAction.Done,
+            imeAction = ImeAction.Search,
             capitalization = KeyboardCapitalization.Words,
         ),
-        singleLine = true
+        singleLine = true,
     )
+
+    if (isShowingFilter && isFilterSheetOpen) {
+        GroupedFilterBottomSheet(
+            categories = categories,
+            onFilterTapped = onFilterTapped,
+            onClearAll = onClearAllFilters,
+            onDismiss = { isFilterSheetOpen = false },
+        )
+    }
 }

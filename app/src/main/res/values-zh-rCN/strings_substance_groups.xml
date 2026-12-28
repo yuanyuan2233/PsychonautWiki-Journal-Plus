@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 顶栏与导航 -->
+    <string name="substance_groups_title">物质百科</string>
+    <string name="substance_groups_action_add_custom">添加自定义物质</string>
+    <string name="substance_groups_action_sort">排序</string>
+    <string name="substance_groups_sort_recommended">推荐排序</string>
+    <string name="substance_groups_sort_alphabetical">名称排序 (A–Z)</string>
+
+    <!-- 区块与快捷入口 -->
+    <string name="substance_groups_section_recent">最近使用</string>
+    <string name="substance_groups_section_psychoactive">精神活性物质</string>
+    <string name="substance_groups_section_clinical">临床与专科用药</string>
+    <string name="substance_groups_quick_custom">自定义物质</string>
+    <string name="substance_groups_quick_all">全部物质</string>
+    <string name="substance_groups_count_badge">%1$d</string>
+    <string name="substance_groups_item_count">%1$d 种</string>
+
+    <!-- 18 大类名称 -->
+    <string name="substance_group_psychedelic">致幻剂</string>
+    <string name="substance_group_stimulant">兴奋剂与促觉醒</string>
+    <string name="substance_group_entactogen">共情剂</string>
+    <string name="substance_group_depressant">抑制剂与镇静催眠</string>
+    <string name="substance_group_dissociative_deliriant">解离剂与谵妄剂</string>
+    <string name="substance_group_opioid">阿片类</string>
+    <string name="substance_group_cannabinoid">大麻素</string>
+    <string name="substance_group_nootropic">益智药与促智</string>
+    <string name="substance_group_psychiatry_neuro">精神科与神经用药</string>
+    <string name="substance_group_endocrine_hrt">内分泌与激素 (HRT)</string>
+    <string name="substance_group_analgesic_anti_inflam">镇痛、抗炎与麻醉</string>
+    <string name="substance_group_cardiovascular_blood">心血管与血液</string>
+    <string name="substance_group_anti_infective">抗感染与抗寄生虫</string>
+    <string name="substance_group_gi_metabolic">消化与代谢</string>
+    <string name="substance_group_respiratory_allergy">呼吸与抗过敏</string>
+    <string name="substance_group_immune_oncology">免疫、抗肿瘤与解毒</string>
+    <string name="substance_group_uro_derm_sensory">泌尿生殖、皮肤与五官</string>
+    <string name="substance_group_supplements_other">补剂、中成药与其他</string>
+
+    <!-- 大类副标题 / 代表子类 -->
+    <string name="substance_group_sub_psychedelic">经典致幻 / 幻觉剂 / 致梦剂</string>
+    <string name="substance_group_sub_stimulant">兴奋剂 / 促觉醒 / ADHD</string>
+    <string name="substance_group_sub_entactogen">共情剂与情感增强类</string>
+    <string name="substance_group_sub_depressant">苯二氮䓬 / 助眠 / 抗焦虑</string>
+    <string name="substance_group_sub_dissociative_deliriant">解离剂 / 抗胆碱谵妄剂</string>
+    <string name="substance_group_sub_opioid">阿片类激动与拮抗剂</string>
+    <string name="substance_group_sub_cannabinoid">天然与合成大麻素</string>
+    <string name="substance_group_sub_nootropic">促智剂与认知增强</string>
+    <string name="substance_group_sub_psychiatry_neuro">抗抑郁 / 抗精神病 / 抗癫痫</string>
+    <string name="substance_group_sub_endocrine_hrt">雌激素 / 抗雄 / 甲状腺与激素</string>
+    <string name="substance_group_sub_analgesic_anti_inflam">镇痛 / NSAID / 肌松与麻醉</string>
+    <string name="substance_group_sub_cardiovascular_blood">降压 / 抗凝抗血小板 / 调脂</string>
+    <string name="substance_group_sub_anti_infective">抗菌 / 抗病毒 / 抗真菌与寄生虫</string>
+    <string name="substance_group_sub_gi_metabolic">抑酸护胃 / 降糖 / 消化系统</string>
+    <string name="substance_group_sub_respiratory_allergy">支扩平喘 / 抗组胺 / 止咳祛痰</string>
+    <string name="substance_group_sub_immune_oncology">免疫抑制 / 抗肿瘤 / 解毒剂</string>
+    <string name="substance_group_sub_uro_derm_sensory">泌尿生殖 / 皮肤 / 眼科五官</string>
+    <string name="substance_group_sub_supplements_other">维生素补剂 / 中成药 / 其他临床</string>
+
+    <!-- 特殊分组视图 -->
+    <string name="substance_group_custom_title">自定义物质</string>
+    <string name="substance_group_all_title">全部物质</string>
+
+    <!-- 搜索与筛选面板 -->
+    <string name="substance_groups_search_in_group">在「%1$s」中搜索…</string>
+    <string name="substance_groups_filter_title">筛选物质</string>
+    <string name="substance_groups_filter_clear">重置</string>
+    <string name="substance_groups_filter_apply">完成</string>
+    <string name="substance_groups_filter_attributes">属性与来源</string>
+    <string name="substance_groups_filter_subcategories">细分标签</string>
+    <string name="substance_groups_filter_all_sub">全部</string>
+    <string name="substance_groups_filter_active_summary">共 %1$d 项结果</string>
+    <string name="substance_groups_empty_in_group">当前分类下没有匹配的物质</string>
+    <string name="substance_groups_empty_custom">还没有添加自定义物质</string>
+
+    <!-- 物质卡片轻提示徽标 -->
+    <string name="substance_badge_pk">药代曲线</string>
+    <string name="substance_badge_interactions">交互警示</string>
+    <string name="substance_badge_clinical">临床药典</string>
+    <string name="substance_badge_custom">自定义</string>
+    <string name="substance_groups_more_tags">+%1$d</string>
+</resources>
