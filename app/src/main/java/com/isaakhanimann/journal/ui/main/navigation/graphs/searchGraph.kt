@@ -29,6 +29,7 @@ import com.isaakhanimann.journal.ui.tabs.safer.VolumetricDosingScreen
 import com.isaakhanimann.journal.ui.tabs.search.SearchScreen
 import com.isaakhanimann.journal.ui.tabs.search.custom.AddCustomSubstanceScreen
 import com.isaakhanimann.journal.ui.tabs.search.custom.EditCustomSubstanceScreen
+import com.isaakhanimann.journal.ui.tabs.search.groups.SubstanceGroupScreen
 import com.isaakhanimann.journal.ui.tabs.search.substance.SubstanceScreen
 import com.isaakhanimann.journal.ui.tabs.search.substance.category.CategoryScreen
 import kotlinx.serialization.Serializable
@@ -45,9 +46,26 @@ fun NavGraphBuilder.searchGraph(navController: NavHostController) {
                 onCustomSubstanceTap = { customSubstanceId ->
                     navController.navigate(EditCustomSubstanceRoute(customSubstanceId))
                 },
+                onGroupTap = { groupId ->
+                    navController.navigate(SubstanceGroupRoute(groupId = groupId))
+                },
                 navigateToAddCustomSubstanceScreen = {
                     navController.navigate(AddCustomSubstanceRouteOnSearchGraph)
                 }
+            )
+        }
+        composableWithTransitions<SubstanceGroupRoute> {
+            SubstanceGroupScreen(
+                onSubstanceTap = { substanceModel ->
+                    navController.navigate(SubstanceRoute(substanceName = substanceModel.name))
+                },
+                onCustomSubstanceTap = { customSubstanceId ->
+                    navController.navigate(EditCustomSubstanceRoute(customSubstanceId))
+                },
+                navigateToAddCustomSubstanceScreen = {
+                    navController.navigate(AddCustomSubstanceRouteOnSearchGraph)
+                },
+                navigateBack = navController::popBackStack
             )
         }
         composableWithTransitions<SubstanceRoute> {
@@ -107,6 +125,9 @@ fun NavGraphBuilder.searchGraph(navController: NavHostController) {
 
 @Serializable
 object DrugsScreenRoute
+
+@Serializable
+data class SubstanceGroupRoute(val groupId: String)
 
 @Serializable
 data class SubstanceRoute(val substanceName: String)

@@ -23,5 +23,7 @@ data class SubstanceModel(
     val commonNames: List<String>,
     val categories: List<CategoryModel>,
     val hasSaferUse: Boolean,
-    val hasInteractions: Boolean
+    val hasInteractions: Boolean,
+    val hasPharmacokinetics: Boolean = false,
+    val isClinical: Boolean = false,
 )

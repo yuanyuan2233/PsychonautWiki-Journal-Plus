@@ -78,7 +78,12 @@ private val EXTRA_CATEGORY_ZH_NAMES = mapOf(
     "urologic" to "泌尿生殖用药",
     "anesthetic" to "麻醉用药",
     "vitamin-supplement" to "维生素与补剂",
-    "tcm-compound" to "中成药"
+    "tcm-compound" to "中成药",
+    "oncology" to "抗肿瘤药",
+    "hematologic" to "血液系统用药",
+    "dermatologic" to "皮肤科用药",
+    "antiparasitic" to "抗寄生虫药",
+    "ophthalmic-otic" to "眼科与五官用药"
 )
 
 private val EXTRA_CATEGORY_EN_NAMES = mapOf(
@@ -134,7 +139,12 @@ private val EXTRA_CATEGORY_EN_NAMES = mapOf(
     "urologic" to "Urologic",
     "anesthetic" to "Anesthetic",
     "vitamin-supplement" to "Vitamins & Supplements",
-    "tcm-compound" to "Traditional Patent Medicine"
+    "tcm-compound" to "Traditional Patent Medicine",
+    "oncology" to "Oncology",
+    "hematologic" to "Hematologic",
+    "dermatologic" to "Dermatologic",
+    "antiparasitic" to "Antiparasitic",
+    "ophthalmic-otic" to "Ophthalmic & Otic"
 )
 
 @StringRes

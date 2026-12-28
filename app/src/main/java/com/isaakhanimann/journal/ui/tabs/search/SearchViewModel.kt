@@ -24,6 +24,8 @@ import androidx.lifecycle.viewModelScope
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.substances.repositories.SearchRepository
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
+import com.isaakhanimann.journal.ui.tabs.search.groups.SubstanceCategoryGroups
+import com.isaakhanimann.journal.ui.tabs.search.groups.SubstanceGroupSummary
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
@@ -44,6 +46,8 @@ class SearchViewModel @Inject constructor(
 
     private val customChipName = "custom"
 
+    private val isShowingCustomSubstancesFlow = MutableStateFlow(false)
+
     fun onFilterTapped(filterName: String) {
         viewModelScope.launch {
             if (filterName == customChipName) {
@@ -59,7 +63,23 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private val isShowingCustomSubstancesFlow = MutableStateFlow(false)
+    fun clearAllFilters() {
+        viewModelScope.launch {
+            isShowingCustomSubstancesFlow.emit(false)
+            filtersFlow.emit(emptyList())
+        }
+    }
+
+    val isGlobalSearchActiveFlow: StateFlow<Boolean> = combine(
+        searchTextFlow,
+        filtersFlow,
+    ) { searchText, filters ->
+        searchText.isNotBlank() || filters.isNotEmpty()
+    }.stateIn(
+        initialValue = false,
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000)
+    )
 
     val chipCategoriesFlow: StateFlow<List<CategoryChipModel>> = combine(
         filtersFlow,
@@ -80,24 +100,75 @@ class SearchViewModel @Inject constructor(
         return@combine chips
     }.flowOn(Dispatchers.Default)
         .stateIn(
-        initialValue = emptyList(),
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000)
-    )
+            initialValue = emptyList(),
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000)
+        )
+
+    private val recentNamesFlow = experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200)
+
+    val groupSummariesFlow: StateFlow<List<SubstanceGroupSummary>> =
+        substanceRepo.catalogRevisionFlow.map {
+            SubstanceCategoryGroups.buildGroupSummaries(
+                substanceRepo.getAllSubstancesWithCategories()
+            )
+        }.flowOn(Dispatchers.Default)
+            .stateIn(
+                initialValue = SubstanceCategoryGroups.ALL_GROUPS.map {
+                    SubstanceGroupSummary(definition = it, count = 0)
+                },
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000)
+            )
+
+    val totalSubstanceCountFlow: StateFlow<Int> =
+        substanceRepo.catalogRevisionFlow.map {
+            substanceRepo.getAllSubstancesWithCategories().size
+        }.flowOn(Dispatchers.Default)
+            .stateIn(
+                initialValue = 0,
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000)
+            )
+
+    val recentSubstancesFlow: StateFlow<List<SubstanceModel>> = combine(
+        recentNamesFlow,
+        substanceRepo.catalogRevisionFlow
+    ) { recents, _ ->
+        recents.asSequence()
+            .mapNotNull { name -> substanceRepo.getSubstanceWithCategories(name)?.toSubstanceModel() }
+            .distinctBy { it.name }
+            .take(12)
+            .toList()
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            initialValue = emptyList(),
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000)
+        )
 
     val filteredSubstancesFlow = combine(
         searchTextFlow,
         filtersFlow,
-        experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200),
+        recentNamesFlow,
         substanceRepo.catalogRevisionFlow
     ) { searchText, filters, recents, _ ->
-        return@combine searchRepository.getMatchingSubstances(searchText = searchText, filterCategories = filters, recentlyUsedSubstanceNamesSorted = recents).map { it.toSubstanceModel() }
+        val onlyCustomFilter = filters.size == 1 && filters.first() == customChipName
+        if (onlyCustomFilter) {
+            return@combine emptyList()
+        }
+        val nonCustomFilters = filters.filterNot { it == customChipName }
+        searchRepository.getMatchingSubstances(
+            searchText = searchText,
+            filterCategories = nonCustomFilters,
+            recentlyUsedSubstanceNamesSorted = recents
+        ).map { it.toSubstanceModel() }
     }.flowOn(Dispatchers.Default)
         .stateIn(
-        initialValue = emptyList(),
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000)
-    )
+            initialValue = emptyList(),
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000)
+        )
 
     fun filterSubstances(searchText: String) {
         viewModelScope.launch {
@@ -107,15 +178,30 @@ class SearchViewModel @Inject constructor(
 
     private val customSubstancesFlow = experienceRepo.getCustomSubstancesFlow()
 
-    val filteredCustomSubstancesFlow =
-        customSubstancesFlow.combine(searchTextFlow) { customSubstances, searchText ->
-            customSubstances.filter { custom ->
-                custom.name.contains(
-                    other = searchText, ignoreCase = true
-                )
-            }
-        }.flowOn(Dispatchers.Default)
-            .stateIn(
+    val totalCustomCountFlow: StateFlow<Int> = customSubstancesFlow
+        .map { it.size }
+        .stateIn(
+            initialValue = 0,
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000)
+        )
+
+    val filteredCustomSubstancesFlow = combine(
+        customSubstancesFlow,
+        searchTextFlow,
+        filtersFlow,
+    ) { customSubstances, searchText, filters ->
+        val hasNonCustomFilter = filters.any { it != customChipName }
+        if (hasNonCustomFilter && customChipName !in filters) {
+            return@combine emptyList()
+        }
+        customSubstances.filter { custom ->
+            custom.name.contains(
+                other = searchText, ignoreCase = true
+            )
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
             initialValue = emptyList(),
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000)

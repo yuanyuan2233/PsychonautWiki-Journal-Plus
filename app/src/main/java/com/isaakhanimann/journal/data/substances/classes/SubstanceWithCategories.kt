@@ -36,7 +36,9 @@ data class SubstanceWithCategories(
                 )
             },
             hasSaferUse = substance.saferUse.isNotEmpty(),
-            hasInteractions = substance.hasInteractions
+            hasInteractions = substance.hasInteractions,
+            hasPharmacokinetics = substance.pharmacokinetics != null,
+            isClinical = substance.categories.any { it.equals("clinical", ignoreCase = true) }
         )
     }
 }
