@@ -14,7 +14,7 @@ import com.isaakhanimann.journal.data.memory.MedicationReminderController
 import dagger.Lazy
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
-import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
+import com.isaakhanimann.journal.data.room.experiences.entities.DistinctColorSelector
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
@@ -576,13 +576,12 @@ class RoutineSchedulerManager @Inject constructor(
     private suspend fun ensureSubstanceCompanionExistsLocked(substanceName: String) {
         val existing = routineDao.getAllSubstanceCompanions()
         if (existing.any { it.substanceName == substanceName }) return
-        val usedColors = existing.map { it.color.adaptiveColor }.toSet()
-        val preferredColor = AdaptiveColor.entries
-            .firstOrNull { it.isPreferred && it !in usedColors }
-            ?: AdaptiveColor.entries.firstOrNull { it !in usedColors }
-            ?: AdaptiveColor.entries.first()
+        val distinctColor = DistinctColorSelector.pickMostDistinctColor(
+            usedColors = existing.map { it.color },
+            preferPreferredColors = true
+        )
         routineDao.insertSubstanceCompanion(
-            SubstanceCompanion(substanceName = substanceName, color = preferredColor)
+            SubstanceCompanion(substanceName = substanceName, color = distinctColor)
         )
     }
 

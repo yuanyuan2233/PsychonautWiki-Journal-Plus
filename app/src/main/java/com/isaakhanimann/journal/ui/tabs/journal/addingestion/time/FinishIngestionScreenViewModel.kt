@@ -30,6 +30,7 @@ import com.isaakhanimann.journal.data.coordinator.RecordManualIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
+import com.isaakhanimann.journal.data.room.experiences.entities.DistinctColorSelector
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
@@ -198,9 +199,16 @@ class FinishIngestionScreenViewModel @Inject constructor(
             if (thisCompanion == null) {
                 isShowingColorPicker = true
                 val alreadyUsedColors = allCompanions.map { it.color }
-                val otherColors = AdaptiveColor.entries.map { AppColor(it) }.filter { !alreadyUsedColors.contains(it) }
-                selectedColor = otherColors.filter { it.isPreferred }.randomOrNull()
-                    ?: otherColors.randomOrNull() ?: AppColor(AdaptiveColor.entries.random())
+                val companionByName = allCompanions.associateBy { it.substanceName }
+                val currentExperienceColors = selectedExperienceFlow.value?.ingestions
+                    ?.mapNotNull { companionByName[it.substanceName]?.color }
+                    ?.distinct()
+                    .orEmpty()
+                selectedColor = DistinctColorSelector.pickMostDistinctColor(
+                    usedColors = alreadyUsedColors,
+                    priorityUsedColors = currentExperienceColors,
+                    preferPreferredColors = true
+                )
             } else {
                 selectedColor = thisCompanion.color
             }

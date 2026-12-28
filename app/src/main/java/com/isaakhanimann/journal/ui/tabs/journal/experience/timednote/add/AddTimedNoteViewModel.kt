@@ -28,6 +28,7 @@ import androidx.navigation.toRoute
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.entities.AdaptiveColor
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
+import com.isaakhanimann.journal.data.room.experiences.entities.DistinctColorSelector
 import com.isaakhanimann.journal.data.room.experiences.entities.TimedNote
 import com.isaakhanimann.journal.ui.main.navigation.graphs.AddTimedNoteRoute
 import com.isaakhanimann.journal.ui.utils.getInstant
@@ -63,7 +64,10 @@ class AddTimedNoteViewModel @Inject constructor(
             otherColors = AdaptiveColor.entries.map { AppColor(it) }.filter {
                 !alreadyUsedColors.contains(it)
             }
-            color = otherColors.randomOrNull() ?: AppColor.BLUE
+            color = DistinctColorSelector.pickMostDistinctColor(
+                usedColors = alreadyUsedColors,
+                preferPreferredColors = true
+            )
             val lastIngestionTime = ingestionsWithCompanions.maxOfOrNull { it.ingestion.time }
             if (lastIngestionTime != null) {
                 if (Duration.between(lastIngestionTime, Instant.now()).toHours() > 12) {
