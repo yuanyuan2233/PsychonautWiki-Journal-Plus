@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_pk_mode_dual_short">Dual</string>
+    <string name="experience_pk_mode_pk_short">Plasma PK</string>
+    <string name="experience_pk_mode_subjective_short">Subjective</string>
+    <string name="experience_pk_section_subtitle">Plasma Curve</string>
+    <string name="experience_pk_carryover_short">Carryover</string>
+    <string name="experience_pk_current_only_short">This Only</string>
+    <string name="experience_pk_zoom_in_cd">Zoom in timeline</string>
+    <string name="experience_pk_zoom_out_cd">Zoom out timeline</string>
+    <string name="experience_pk_reset_viewport">Reset</string>
+    <string name="experience_pk_empty_panned">No active plasma levels in this window</string>
+    <string name="experience_pk_back_to_experience">Back to Experience</string>
+    <string name="experience_pk_gesture_hint">Drag to pan · Pinch to zoom · Tap to inspect</string>
+</resources>
