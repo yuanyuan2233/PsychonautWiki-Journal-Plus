@@ -26,12 +26,18 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.FormulationBindingResolver
+import com.isaakhanimann.journal.data.catalog.FormulationReleaseOption
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.UpdateIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
+import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
+import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
+import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepositoryInterface
 import com.isaakhanimann.journal.ui.main.navigation.graphs.EditIngestionRoute
 import com.isaakhanimann.journal.ui.tabs.journal.addingestion.time.IngestionTimePickerOption
 import com.isaakhanimann.journal.ui.tabs.search.substance.roa.toPreservedString
@@ -58,6 +64,8 @@ class EditIngestionViewModel @Inject constructor(
     private val experienceRepo: ExperienceRepository,
     private val userPreferences: UserPreferences,
     private val medicationActionCoordinator: MedicationActionCoordinator,
+    private val substanceRepo: SubstanceRepositoryInterface,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
     state: SavedStateHandle
 ) : ViewModel() {
     private var ingestionFlow: MutableStateFlow<Ingestion?> = MutableStateFlow(null)
@@ -71,6 +79,11 @@ class EditIngestionViewModel @Inject constructor(
     var estimatedDoseStandardDeviation by mutableStateOf("")
     var units by mutableStateOf("")
     var experienceId by mutableIntStateOf(1)
+    var formulationOptions by mutableStateOf<List<FormulationReleaseOption>>(emptyList())
+        private set
+    var selectedFormulationOption by mutableStateOf<FormulationReleaseOption?>(null)
+        private set
+    private var initialFormulationId: String? = null
     val ingestionTimePickerOptionFlow = MutableStateFlow(IngestionTimePickerOption.POINT_IN_TIME)
     var localDateTimeStartFlow = MutableStateFlow(LocalDateTime.now())
     var localDateTimeEndFlow = MutableStateFlow(LocalDateTime.now())
@@ -121,7 +134,39 @@ class EditIngestionViewModel @Inject constructor(
                 localDateTimeEndFlow.emit(ing.time.plus(30, ChronoUnit.MINUTES).getLocalDateTime())
             }
             customUnit = ingestionAndCustomUnit.customUnit
+            initialFormulationId = ing.formulationId
+            val options = FormulationBindingResolver.loadReleaseOptionsForIngestion(
+                substanceName = ing.substanceName,
+                currentFormulationId = ing.formulationId,
+                substanceRepo = substanceRepo,
+                catalogReader = clinicalCatalogReader,
+            )
+            formulationOptions = options
+            if (options.isNotEmpty()) {
+                val currentDetail = ing.formulationId?.takeIf { it.isNotBlank() }?.let { fid ->
+                    runCatching { clinicalCatalogReader.getFormulationDetail(fid) }.getOrNull()
+                }
+                val currentBucket = if (currentDetail != null) {
+                    FormulationBindingResolver.releaseBucketKey(
+                        currentDetail.formulation.releaseMechanism,
+                        currentDetail.formulation.pkRole
+                    )
+                } else {
+                    val sub = substanceRepo.getSubstance(ing.substanceName)
+                    FormulationBindingResolver.releaseBucketKeyFromRaw(
+                        rawRelease = sub?.clinicalReleaseMechanism ?: sub?.pharmacokinetics?.releaseMechanism,
+                        rawPkRole = sub?.pharmacokinetics?.pkRole,
+                    )
+                }
+                selectedFormulationOption = options.firstOrNull { it.formulationId == ing.formulationId }
+                    ?: options.firstOrNull { it.releaseBucketKey == currentBucket }
+                    ?: options.firstOrNull()
+            }
         }
+    }
+
+    fun onSelectFormulationOption(option: FormulationReleaseOption) {
+        selectedFormulationOption = option
     }
 
     val sortedConsumerNamesFlow =
@@ -209,20 +254,56 @@ class EditIngestionViewModel @Inject constructor(
             val timePickerOption = ingestionTimePickerOptionFlow.first()
             val endTime = if (timePickerOption == IngestionTimePickerOption.TIME_RANGE) selectedEndInstant else null
             ingestion?.let {
+                val parsedDose = if (isKnown) dose.replace(',', '.').trim().toDoubleOrNull()?.takeIf { d -> d.isFinite() && d >= 0.0 } else null
+                val chosenOption = selectedFormulationOption
+                val formulationChanged = chosenOption != null &&
+                    chosenOption.formulationId != initialFormulationId
+                val updatedSubstanceName = if (formulationChanged && !chosenOption?.linkedSubstanceName.isNullOrBlank()) {
+                    chosenOption!!.linkedSubstanceName!!
+                } else {
+                    it.substanceName
+                }
+                val resolvedFormulationId = if (chosenOption != null) {
+                    val targetSub = chosenOption.linkedSubstanceName?.let { n -> substanceRepo.getSubstance(n) }
+                    if (formulationChanged && targetSub != null) {
+                        FormulationBindingResolver.resolveBestFormulationId(
+                            substance = targetSub,
+                            dose = parsedDose,
+                            units = units,
+                            route = it.administrationRoute,
+                            catalogReader = clinicalCatalogReader,
+                        ) ?: chosenOption.formulationId
+                    } else {
+                        chosenOption.formulationId
+                    }
+                } else {
+                    it.formulationId
+                }
                 val updated = it.copy(
+                    substanceName = updatedSubstanceName,
                     notes = note,
                     isDoseAnEstimate = isEstimate,
                     isConfirmed = isConfirmed,
                     experienceId = experienceId,
-                    dose = if (isKnown) dose.replace(',', '.').trim().toDoubleOrNull()?.takeIf { d -> d.isFinite() && d >= 0.0 } else null,
+                    dose = parsedDose,
                     estimatedDoseStandardDeviation = if (isEstimate) estimatedDoseStandardDeviation.replace(',', '.').trim().toDoubleOrNull()?.takeIf { s -> s.isFinite() && s >= 0.0 } else null,
                     units = units,
                     customUnitId = customUnit?.id,
                     time = selectedStartInstant,
                     endTime = endTime,
-                    consumerName = consumerName.ifBlank { null }
+                    consumerName = consumerName.ifBlank { null },
+                    formulationId = resolvedFormulationId,
+                    variantId = if (formulationChanged) null else it.variantId,
                 )
                 ingestion = updated
+                if (updatedSubstanceName != it.substanceName) {
+                    val targetCompanion = experienceRepo.getSubstanceCompanionFlow(updatedSubstanceName).firstOrNull()
+                    if (targetCompanion == null) {
+                        val oldColor = experienceRepo.getSubstanceCompanionFlow(it.substanceName).firstOrNull()?.color
+                            ?: AppColor.BLUE
+                        experienceRepo.insert(SubstanceCompanion(substanceName = updatedSubstanceName, color = oldColor))
+                    }
+                }
                 medicationActionCoordinator.updateIngestionWithInventory(
                     UpdateIngestionRequest(updatedIngestion = updated)
                 )

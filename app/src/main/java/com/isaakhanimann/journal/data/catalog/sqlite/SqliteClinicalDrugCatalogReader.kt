@@ -599,6 +599,58 @@ class SqliteClinicalDrugCatalogReader private constructor(
             )
         }
 
+    override suspend fun findFormulationsByMoietyId(moietyId: String): List<ClinicalFormulationDto> =
+        withContext(Dispatchers.IO) {
+            val cleanId = moietyId.trim()
+            if (cleanId.isEmpty()) return@withContext emptyList()
+            val files = resolveActiveFiles()
+            val merged = LinkedHashMap<String, ClinicalFormulationDto>()
+            val tombstonedIds = HashSet<String>()
+            for (file in files) {
+                pool.withDatabase(file) { db ->
+                    if (!SqliteReadOnlyUtils.hasTable(db, "clinical_formulation") ||
+                        !SqliteReadOnlyUtils.hasTable(db, "formulation_component")
+                    ) {
+                        return@withDatabase
+                    }
+                    collectTombstones(db, "clinical_formulation", "formulation_id", tombstonedIds, emptySet())
+                    val formColsAliased = buildFormulationSelectColumns(getTableColumns(db, "clinical_formulation"), "f.")
+                    val items = queryFormulations(
+                        db,
+                        """
+                        SELECT $formColsAliased
+                        FROM clinical_formulation f
+                        INNER JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
+                        WHERE fc.moiety_id = ? AND f.is_compound = 0 AND f.deprecated_at IS NULL
+                        ORDER BY
+                            CASE UPPER(COALESCE(f.release_mechanism, 'IR'))
+                                WHEN 'IR' THEN 0
+                                WHEN 'ODT' THEN 1
+                                WHEN 'EC' THEN 2
+                                WHEN 'OTHER' THEN 3
+                                WHEN 'ER' THEN 4
+                                WHEN 'CR' THEN 5
+                                WHEN 'DEPOT' THEN 6
+                                ELSE 7
+                            END ASC,
+                            CASE UPPER(COALESCE(f.route, ''))
+                                WHEN 'ORAL' THEN 0
+                                ELSE 1
+                            END ASC,
+                            f.formulation_id ASC
+                        """.trimIndent(),
+                        arrayOf(cleanId)
+                    )
+                    for (item in items) {
+                        if (item.formulationId !in tombstonedIds) {
+                            merged.putIfAbsent(item.formulationId, item)
+                        }
+                    }
+                }
+            }
+            merged.values.toList()
+        }
+
     override suspend fun getVariantById(variantId: String): ManufacturedProductVariantDto? =
         withContext(Dispatchers.IO) {
             val files = resolveActiveFiles()
@@ -855,7 +907,22 @@ class SqliteClinicalDrugCatalogReader private constructor(
                                     FROM clinical_formulation f
                                     INNER JOIN formulation_component fc ON fc.formulation_id = f.formulation_id
                                     WHERE fc.moiety_id = ? AND f.deprecated_at IS NULL
-                                    ORDER BY f.is_compound ASC, f.formulation_id ASC
+                                    ORDER BY f.is_compound ASC,
+                                        CASE UPPER(COALESCE(f.release_mechanism, 'IR'))
+                                            WHEN 'IR' THEN 0
+                                            WHEN 'ODT' THEN 1
+                                            WHEN 'EC' THEN 2
+                                            WHEN 'OTHER' THEN 3
+                                            WHEN 'ER' THEN 4
+                                            WHEN 'CR' THEN 5
+                                            WHEN 'DEPOT' THEN 6
+                                            ELSE 7
+                                        END ASC,
+                                        CASE UPPER(COALESCE(f.route, ''))
+                                            WHEN 'ORAL' THEN 0
+                                            ELSE 1
+                                        END ASC,
+                                        f.formulation_id ASC
                                     """.trimIndent(),
                                     arrayOf(targetId)
                                 ).firstOrNull { it.formulationId !in tombstonedFormulationIds }

@@ -54,6 +54,12 @@ data class RealDoseEvent(
     val endTimeEpochSecond: Long? = null,
     val route: AdministrationRoute? = null,
     val bioavailabilityFactor: Double? = null,
+    val formulationId: String? = null,
+    val releaseMechanism: String? = null,
+    val releaseDurationHours: Double? = null,
+    val eventTMaxHours: Double? = null,
+    val eventHalfLifeHours: Double? = null,
+    val eventPkRole: String? = null,
 )
 
 data class LivePkSubstanceInput(
@@ -136,6 +142,8 @@ object PkCurveCalculator {
         val kaParent: Double,
         val isProdrug: Boolean,
         val isExtendedRelease: Boolean,
+        val isDepot: Boolean,
+        val releaseDurationHours: Double,
         val isZeroOrder: Boolean,
         val mets: List<MetParam>,
     )
@@ -154,6 +162,11 @@ object PkCurveCalculator {
         val kaRoute: Double,
         val kaFast: Double,
         val kaSlow: Double,
+        val kaDepot: Double,
+        val keEvent: Double,
+        val releaseDurationHours: Double,
+        val isExtendedReleaseEvent: Boolean,
+        val isDepotEvent: Boolean,
         val route: AdministrationRoute?,
     )
 
@@ -164,10 +177,15 @@ object PkCurveCalculator {
         kaRoute: Double,
         model: ResolvedPkModel,
         route: AdministrationRoute?,
+        keEvent: Double = model.keParent,
+        releaseDurationHours: Double = model.releaseDurationHours,
+        isExtendedReleaseEvent: Boolean = model.isExtendedRelease,
+        isDepotEvent: Boolean = model.isDepot,
     ): MicroDoseEvent {
-        val isErOral = model.isExtendedRelease && (route == null || route == AdministrationRoute.ORAL)
-        val kaFast = if (isErOral) solveAbsorptionRate(ke = model.keParent, tMax = minOf(tMaxRoute, 1.5)) else kaRoute
-        val kaSlow = if (isErOral) solveAbsorptionRateAllowingFlipFlop(ke = model.keParent, tMax = maxOf(tMaxRoute * 1.6, 3.0)) else kaRoute
+        val isErOral = isExtendedReleaseEvent && (route == null || route == AdministrationRoute.ORAL)
+        val kaFast = if (isErOral) solveAbsorptionRate(ke = keEvent, tMax = minOf(tMaxRoute, 1.5)) else kaRoute
+        val kaSlow = if (isErOral) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = maxOf(tMaxRoute * 1.6, 3.0)) else kaRoute
+        val kaDepot = if (isDepotEvent) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = tMaxRoute) else kaRoute
         return MicroDoseEvent(
             offsetHours = offsetHours,
             weight = weight,
@@ -175,6 +193,11 @@ object PkCurveCalculator {
             kaRoute = kaRoute,
             kaFast = kaFast,
             kaSlow = kaSlow,
+            kaDepot = kaDepot,
+            keEvent = keEvent,
+            releaseDurationHours = releaseDurationHours.takeIf { it.isFinite() && it > 0.0 } ?: 0.0,
+            isExtendedReleaseEvent = isExtendedReleaseEvent,
+            isDepotEvent = isDepotEvent,
             route = route,
         )
     }
@@ -190,7 +213,23 @@ object PkCurveCalculator {
         val keParent = LN2 / parentHl
         val tMaxParent = pk.tMaxHours?.takeIf { it > 0.0 && it.isFinite() }
             ?: (parentHl * 0.2).coerceIn(0.25, 6.0)
-        val kaParent = solveAbsorptionRate(ke = keParent, tMax = tMaxParent)
+        val isDepot = pk.pkRole == "DEPOT_FLIP_FLOP" ||
+            pk.releaseMechanism.equals("DEPOT", ignoreCase = true)
+        val isExtendedRelease = !isDepot && (
+            pk.pkRole == "EXTENDED_RELEASE" ||
+                pk.releaseMechanism.equals("ER", ignoreCase = true) ||
+                pk.releaseMechanism.equals("CR", ignoreCase = true)
+            )
+        val releaseDuration = if (isExtendedRelease) {
+            pk.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        } else {
+            0.0
+        }
+        val kaParent = if (isDepot) {
+            solveAbsorptionRateAllowingFlipFlop(ke = keParent, tMax = tMaxParent)
+        } else {
+            solveAbsorptionRate(ke = keParent, tMax = tMaxParent)
+        }
         val isZeroOrder = pk.pkRole == "ZERO_ORDER" ||
             canonicalName.equals("Alcohol", ignoreCase = true) ||
             canonicalName.equals("Ethanol", ignoreCase = true)
@@ -218,7 +257,9 @@ object PkCurveCalculator {
             tMaxParent = tMaxParent,
             kaParent = kaParent,
             isProdrug = pk.pkRole == "PRODRUG",
-            isExtendedRelease = pk.pkRole == "EXTENDED_RELEASE",
+            isExtendedRelease = isExtendedRelease,
+            isDepot = isDepot,
+            releaseDurationHours = releaseDuration,
             isZeroOrder = isZeroOrder,
             mets = mets,
         )
@@ -239,7 +280,9 @@ object PkCurveCalculator {
         if (mode == PkChartMode.SINGLE_DOSE) {
             dosingIntervalHours = null
             doseTimes = listOf(0.0)
-            horizonHours = if (model.isExtendedRelease) {
+            horizonHours = if (model.releaseDurationHours > 0.0) {
+                maxOf(model.releaseDurationHours + model.effHl * 4.5, model.effHl * 5.0, 24.0)
+            } else if (model.isExtendedRelease) {
                 val tSlow = maxOf(model.tMaxParent * 1.6, 3.0)
                 maxOf(model.effHl * 5.0, tSlow * 3.0, 6.0)
             } else {
@@ -260,6 +303,7 @@ object PkCurveCalculator {
             doseTimes = doseTimes,
             mode = mode,
             isExtendedRelease = model.isExtendedRelease,
+            releaseDurationHours = model.releaseDurationHours,
         )
 
         val templateEvent = createMicroDoseEvent(
@@ -412,7 +456,8 @@ object PkCurveCalculator {
                 .map { idx ->
                     val ev = filteredEvents[idx]
                     val startOffset = (ev.timeEpochSecond - windowStartEpochSecond) / 3600.0
-                    val tMaxRoute = input.pk.resolveTMaxHoursForRoute(ev.route)
+                    val tMaxRoute = ev.eventTMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+                        ?: input.pk.resolveTMaxHoursForRoute(ev.route)
                     EventWithOffset(
                         event = ev,
                         offsetHours = startOffset,
@@ -441,6 +486,7 @@ object PkCurveCalculator {
                 horizonHours = horizonHours,
                 pk = input.pk,
                 model = model,
+                ddiKeRatio = if (baselineModel.keParent > 0.0) (model.keParent / baselineModel.keParent) else 1.0,
             )
             if (microEvents.isEmpty()) return@mapNotNull null
             val priorMicroEvents = microEvents.filter { it.offsetHours < 0.0 }
@@ -449,6 +495,7 @@ object PkCurveCalculator {
                 model = baselineModel,
                 pk = baselinePk,
                 dominantRoute = doseSetup.dominantRoute,
+                dominantEvent = doseSetup.dominantEvent,
             )
             if (baselinePeaks.overallPeak <= 0.0 || !baselinePeaks.overallPeak.isFinite()) return@mapNotNull null
 
@@ -637,6 +684,7 @@ object PkCurveCalculator {
         val canComputeEquivalentMg: Boolean,
         val typicalAbsorbedMg: Double,
         val dominantRoute: AdministrationRoute?,
+        val dominantEvent: RealDoseEvent? = null,
     )
 
     private fun prepareDoseWeightsAndReference(
@@ -668,6 +716,7 @@ object PkCurveCalculator {
                 canComputeEquivalentMg = true,
                 typicalAbsorbedMg = typicalAbsorbed,
                 dominantRoute = events[medIdx].route,
+                dominantEvent = events[medIdx],
             )
         }
 
@@ -696,6 +745,7 @@ object PkCurveCalculator {
                     canComputeEquivalentMg = false,
                     typicalAbsorbedMg = 0.0,
                     dominantRoute = events[medIdx].route,
+                    dominantEvent = events[medIdx],
                 )
             }
         }
@@ -711,7 +761,31 @@ object PkCurveCalculator {
             canComputeEquivalentMg = false,
             typicalAbsorbedMg = 0.0,
             dominantRoute = dominantRoute,
+            dominantEvent = events.firstOrNull(),
         )
+    }
+
+    private fun resolveEventReleaseFlags(
+        ev: RealDoseEvent?,
+        model: ResolvedPkModel,
+    ): Triple<Boolean, Boolean, Double> {
+        if (ev == null) {
+            return Triple(model.isExtendedRelease, model.isDepot, model.releaseDurationHours)
+        }
+        val rm = ev.releaseMechanism?.trim()?.uppercase(Locale.ROOT)
+        val role = ev.eventPkRole?.trim()?.uppercase(Locale.ROOT)
+        val hasExplicitReleaseSpec = rm != null || role != null || ev.releaseDurationHours != null
+        if (!hasExplicitReleaseSpec) {
+            return Triple(model.isExtendedRelease, model.isDepot, model.releaseDurationHours)
+        }
+        val isDepotEv = rm == "DEPOT" || role == "DEPOT_FLIP_FLOP"
+        val isErEv = !isDepotEv && (rm == "ER" || rm == "CR" || role == "EXTENDED_RELEASE")
+        val relDur = if (isErEv) {
+            ev.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        } else {
+            0.0
+        }
+        return Triple(isErEv, isDepotEv, relDur)
     }
 
     private fun expandEventsToMicroDoses(
@@ -719,16 +793,22 @@ object PkCurveCalculator {
         horizonHours: Double,
         pk: Pharmacokinetics,
         model: ResolvedPkModel,
+        ddiKeRatio: Double = 1.0,
     ): List<MicroDoseEvent> {
         val result = ArrayList<MicroDoseEvent>(events.size)
         for (item in events) {
             val ev = item.event
-            val tMaxRoute = if (ev.route == null) {
-                model.tMaxParent
-            } else {
-                pk.resolveTMaxHoursForRoute(ev.route)
-            }
-            val kaRoute = solveAbsorptionRate(ke = model.keParent, tMax = tMaxRoute)
+            val (isErEv, isDepotEv, relDurEv) = resolveEventReleaseFlags(ev, model)
+            val keEvent = ev.eventHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }?.let { evHl ->
+                (LN2 / evHl) * ddiKeRatio
+            } ?: model.keParent
+            val tMaxRoute = ev.eventTMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: if (ev.route == null) {
+                    model.tMaxParent
+                } else {
+                    pk.resolveTMaxHoursForRoute(ev.route)
+                }
+            val kaRoute = solveAbsorptionRate(ke = keEvent, tMax = tMaxRoute)
             val templateEvent = createMicroDoseEvent(
                 offsetHours = item.offsetHours,
                 weight = item.weight,
@@ -736,6 +816,10 @@ object PkCurveCalculator {
                 kaRoute = kaRoute,
                 model = model,
                 route = ev.route,
+                keEvent = keEvent,
+                releaseDurationHours = relDurEv,
+                isExtendedReleaseEvent = isErEv,
+                isDepotEvent = isDepotEv,
             )
             val endEpoch = ev.endTimeEpochSecond
             if (endEpoch != null && endEpoch > ev.timeEpochSecond) {
@@ -1010,12 +1094,39 @@ object PkCurveCalculator {
         model: ResolvedPkModel,
     ): Double {
         if (dt <= 0.0) return 0.0
-        return if (model.isExtendedRelease && (item.route == null || item.route == AdministrationRoute.ORAL)) {
-            0.3 * unitBateman(dt, item.kaFast, model.keParent) +
-                0.7 * unitBateman(dt, item.kaSlow, model.keParent)
-        } else {
-            unitBateman(dt, item.kaRoute, model.keParent)
+        val ke = item.keEvent
+        if (item.releaseDurationHours > 0.0 &&
+            (item.route == null || item.route == AdministrationRoute.ORAL || item.route == AdministrationRoute.TRANSDERMAL)
+        ) {
+            return unitZeroOrderRelease(dt = dt, releaseDurationHours = item.releaseDurationHours, ke = ke)
         }
+        if (item.isExtendedReleaseEvent && (item.route == null || item.route == AdministrationRoute.ORAL)) {
+            return 0.3 * unitBateman(dt, item.kaFast, ke) +
+                0.7 * unitBateman(dt, item.kaSlow, ke)
+        }
+        if (item.isDepotEvent) {
+            return unitBateman(dt, item.kaDepot, ke)
+        }
+        return unitBateman(dt, item.kaRoute, ke)
+    }
+
+    /**
+     * 零级持续释药解析核（AUC = 1.0，与 unitBateman 保持严格同量纲）：
+     * 在 [0, T] 内以恒定速率 1/T 释入中央室并以一级消除速率 ke 清除，T 后呈纯指数衰减。
+     */
+    private fun unitZeroOrderRelease(
+        dt: Double,
+        releaseDurationHours: Double,
+        ke: Double,
+    ): Double {
+        if (dt <= 0.0 || releaseDurationHours <= 0.0 || ke <= 0.0) return 0.0
+        val raw = if (dt <= releaseDurationHours) {
+            (1.0 - exp(-ke * dt)) / releaseDurationHours
+        } else {
+            val endPlateau = (1.0 - exp(-ke * releaseDurationHours)) / releaseDurationHours
+            endPlateau * exp(-ke * (dt - releaseDurationHours))
+        }
+        return if (raw.isFinite() && raw > 0.0) raw else 0.0
     }
 
     private data class SingleDosePeaks(
@@ -1027,16 +1138,21 @@ object PkCurveCalculator {
         model: ResolvedPkModel,
         pk: Pharmacokinetics,
         dominantRoute: AdministrationRoute?,
+        dominantEvent: RealDoseEvent? = null,
     ): SingleDosePeaks {
-        val tMaxRoute = if (dominantRoute == null) {
-            model.tMaxParent
-        } else {
-            pk.resolveTMaxHoursForRoute(dominantRoute)
-        }
-        val kaRoute = solveAbsorptionRate(ke = model.keParent, tMax = tMaxRoute)
-        val tSlowEr = if (model.isExtendedRelease) maxOf(tMaxRoute * 1.6, 3.0) else tMaxRoute
+        val (isErDom, isDepotDom, relDurDom) = resolveEventReleaseFlags(dominantEvent, model)
+        val keDom = dominantEvent?.eventHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?.let { LN2 / it } ?: model.keParent
+        val tMaxRoute = dominantEvent?.eventTMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: if (dominantRoute == null) {
+                model.tMaxParent
+            } else {
+                pk.resolveTMaxHoursForRoute(dominantRoute)
+            }
+        val kaRoute = solveAbsorptionRate(ke = keDom, tMax = tMaxRoute)
+        val tSlowEr = if (isErDom) maxOf(relDurDom, tMaxRoute * 1.6, 3.0) else tMaxRoute
 
-        val singleHorizon = maxOf(model.effHl * 2.5, tSlowEr * 4.0, 24.0)
+        val singleHorizon = maxOf(model.effHl * 2.5, relDurDom + model.effHl * 2.0, tSlowEr * 4.0, 24.0)
         val probePoints = sortedSetOf<Double>()
         for (i in 0..80) {
             probePoints.add(singleHorizon * i / 80.0)
@@ -1046,7 +1162,11 @@ object PkCurveCalculator {
             probePoints.add(earlySpan * i / 40.0)
         }
         probePoints.add(tMaxRoute.coerceIn(0.02, singleHorizon))
-        if (model.isExtendedRelease) {
+        if (relDurDom > 0.0) {
+            probePoints.add((relDurDom * 0.5).coerceIn(0.02, singleHorizon))
+            probePoints.add(relDurDom.coerceIn(0.02, singleHorizon))
+        }
+        if (isErDom) {
             probePoints.add(minOf(tMaxRoute, 1.5).coerceIn(0.02, singleHorizon))
             probePoints.add(tSlowEr.coerceIn(0.02, singleHorizon))
         }
@@ -1064,6 +1184,10 @@ object PkCurveCalculator {
                 kaRoute = kaRoute,
                 model = model,
                 route = dominantRoute,
+                keEvent = keDom,
+                releaseDurationHours = relDurDom,
+                isExtendedReleaseEvent = isErDom,
+                isDepotEvent = isDepotDom,
             )
         )
 
@@ -1129,7 +1253,16 @@ object PkCurveCalculator {
             points.add(nowOffsetHours)
         }
         for (ev in eventsInWindow) {
-            val offsets = listOf(0.0, 0.05, 0.25, 0.5, 1.0, minOf(ev.tMaxRoute, 3.0), ev.tMaxRoute, maxOf(tMaxParent, ev.tMaxRoute))
+            val offsets = mutableListOf(0.0, 0.05, 0.25, 0.5, 1.0, minOf(ev.tMaxRoute, 3.0), ev.tMaxRoute, maxOf(tMaxParent, ev.tMaxRoute))
+            val relDur = ev.event.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+            if (relDur > 0.0) {
+                offsets.add(relDur * 0.25)
+                offsets.add(relDur * 0.5)
+                offsets.add(relDur * 0.75)
+                offsets.add(relDur)
+                offsets.add(relDur + 1.0)
+                offsets.add(relDur + 3.0)
+            }
             for (delta in offsets) {
                 val t = ev.offsetHours + delta
                 if (t in 0.0..horizonHours) points.add(t)
@@ -1155,6 +1288,9 @@ object PkCurveCalculator {
             val days = round((effHl * 0.7) / 24.0).coerceIn(3.0, 28.0)
             return days * 24.0
         }
+        val relDur = pk.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        if (relDur >= 18.0) return 24.0
+        if (relDur >= 10.0) return 12.0
         return when {
             effHl >= 12.0 -> 24.0
             effHl >= 5.0 -> 12.0
@@ -1219,6 +1355,7 @@ object PkCurveCalculator {
         doseTimes: List<Double>,
         mode: PkChartMode,
         isExtendedRelease: Boolean = false,
+        releaseDurationHours: Double = 0.0,
     ): List<Double> {
         val points = sortedSetOf<Double>()
         points.add(0.0)
@@ -1235,12 +1372,19 @@ object PkCurveCalculator {
             if (tMaxParent < horizonHours) {
                 points.add(tMaxParent)
             }
+            if (releaseDurationHours > 0.0 && releaseDurationHours < horizonHours) {
+                points.add(releaseDurationHours * 0.5)
+                points.add(releaseDurationHours)
+            }
             if (isExtendedRelease) {
                 val tSlow = maxOf(tMaxParent * 1.6, 3.0)
                 if (tSlow < horizonHours) points.add(tSlow)
             }
         } else {
-            val peakOffsets = listOf(0.0, minOf(tMaxParent, 3.0))
+            val peakOffsets = mutableListOf(0.0, minOf(tMaxParent, 3.0))
+            if (releaseDurationHours > 0.0) {
+                peakOffsets.add(releaseDurationHours)
+            }
             for (dTime in doseTimes) {
                 for (offset in peakOffsets) {
                     val t = dTime + offset

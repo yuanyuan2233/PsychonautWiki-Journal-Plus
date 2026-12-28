@@ -828,6 +828,54 @@ class PkCurveCalculatorTest {
         )
     }
 
+    @Test
+    fun zeroOrderSustainedRelease_producesFlatPlateauAndDailySteadyStateInterval() {
+        val metoprololErPk = Pharmacokinetics(
+            halfLifeHours = 4.0,
+            tMaxHours = 7.0,
+            pkRole = "EXTENDED_RELEASE",
+            releaseMechanism = "ER",
+            releaseDurationHours = 20.0,
+        )
+        val metoprololIrPk = Pharmacokinetics(
+            halfLifeHours = 4.0,
+            tMaxHours = 1.5,
+            pkRole = "PARENT_DOMINANT",
+            releaseMechanism = "IR",
+        )
+
+        val erSingle = PkCurveCalculator.simulate(
+            pk = metoprololErPk,
+            parentLabel = "ER",
+            totalLabel = "Total",
+            mode = PkChartMode.SINGLE_DOSE
+        )!!
+        val irSingle = PkCurveCalculator.simulate(
+            pk = metoprololIrPk,
+            parentLabel = "IR",
+            totalLabel = "Total",
+            mode = PkChartMode.SINGLE_DOSE
+        )!!
+
+        // 20h 缓释单次视图时长应覆盖 20h 释放期 + 尾段消除，且 16h 仍处于高位平台
+        assertTrue("ER horizon (${erSingle.totalHorizonHours}) should cover 20h release + tail", erSingle.totalHorizonHours >= 35.0)
+        val erParent = erSingle.series.first { it.isParent }.points
+        val irParent = irSingle.series.first { it.isParent }.points
+        val erAt16h = erParent.minByOrNull { abs(it.first - 16.0) }!!.second
+        val irAt16h = irParent.minByOrNull { abs(it.first - 16.0) }!!.second
+        assertTrue("ER at 16h ($erAt16h) should stay near plateau (>0.85)", erAt16h > 0.85)
+        assertTrue("IR at 16h ($irAt16h) should already be mostly cleared (<0.15)", irAt16h < 0.15)
+
+        // 20h 缓释稳态给药间隔应自动推算为 24h (QD)，而非按 4h 半衰期误算为 8h
+        val erSteady = PkCurveCalculator.simulate(
+            pk = metoprololErPk,
+            parentLabel = "ER",
+            totalLabel = "Total",
+            mode = PkChartMode.STEADY_STATE
+        )!!
+        assertEquals(24.0, erSteady.dosingIntervalHours!!, 0.01)
+    }
+
     private fun makeSubstance(
         name: String,
         pk: Pharmacokinetics?,

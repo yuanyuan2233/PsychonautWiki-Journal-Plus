@@ -5,6 +5,11 @@
 package com.isaakhanimann.journal.ui.tabs.search.substance
 
 import androidx.annotation.VisibleForTesting
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto
+import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
+import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.AppColor
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomSubstance
@@ -44,23 +49,43 @@ data class LivePkAssemblyResult(
 class LivePkTimelineAssembler private constructor(
     private val unifiedSubstanceResolver: UnifiedSubstanceResolver,
     private val scheduleHalfLifeLookup: suspend (Int) -> Double?,
+    private val formulationDetailLookup: suspend (String) -> ClinicalFormulationDetailDto?,
 ) {
     @Inject
     constructor(
         routineDao: RoutineDao,
         unifiedSubstanceResolver: UnifiedSubstanceResolver,
+        clinicalCatalogReader: ClinicalDrugCatalogReader,
     ) : this(
         unifiedSubstanceResolver = unifiedSubstanceResolver,
         scheduleHalfLifeLookup = { scheduleId -> routineDao.getSchedule(scheduleId)?.customHalfLifeHours },
+        formulationDetailLookup = { formulationId ->
+            try {
+                clinicalCatalogReader.getFormulationDetail(formulationId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        },
     )
 
     @VisibleForTesting
     internal constructor(
         unifiedSubstanceResolver: UnifiedSubstanceResolver,
         scheduleHalfLifeMap: Map<Int, Double?> = emptyMap(),
+        formulationDetailMap: Map<String, ClinicalFormulationDetailDto?> = emptyMap(),
     ) : this(
         unifiedSubstanceResolver = unifiedSubstanceResolver,
         scheduleHalfLifeLookup = { scheduleId -> scheduleHalfLifeMap[scheduleId] },
+        formulationDetailLookup = { formulationId -> formulationDetailMap[formulationId] },
+    )
+
+    private data class GroupedDoseEntry(
+        val substance: Substance,
+        val event: RealDoseEvent,
+        val moietyDisplayName: String?,
+        val formulationDetail: ClinicalFormulationDetailDto?,
     )
 
     suspend fun assemble(
@@ -81,10 +106,20 @@ class LivePkTimelineAssembler private constructor(
         val customByName = customSubstances.associateBy { it.name.lowercase(Locale.ROOT) }
         val scheduleHalfLifeMap = loadScheduleHalfLifeMap(windowIngestions.map { it.ingestion })
         val companionByName = companions.associateBy { it.substanceName }
+        val formulationCache = HashMap<String, ClinicalFormulationDetailDto?>()
+        val isZh = SubstanceLocalizationHelper.isChinese()
+
+        suspend fun resolveFormulationCached(formulationId: String?): ClinicalFormulationDetailDto? {
+            val clean = formulationId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            if (formulationCache.containsKey(clean)) return formulationCache[clean]
+            val fetched = formulationDetailLookup(clean)
+            formulationCache[clean] = fetched
+            return fetched
+        }
 
         val activeAllSubstancesByKey = linkedMapOf<String, Substance>()
         val activePlotSubstancesByKey = linkedMapOf<String, Substance>()
-        val groupedEvents = linkedMapOf<String, MutableList<Pair<Substance, RealDoseEvent>>>()
+        val groupedEvents = linkedMapOf<String, MutableList<GroupedDoseEntry>>()
         val unmodeledAccumulator = linkedMapOf<String, UnmodeledPkSubstance>()
         var hasAnyPkEventsInWindow = false
 
@@ -128,12 +163,20 @@ class LivePkTimelineAssembler private constructor(
                 continue
             }
 
+            val explicitFormulationId = ing.formulationId?.trim()?.takeIf { it.isNotEmpty() }
+                ?: substance.clinicalFormulationId?.trim()?.takeIf { it.isNotEmpty() }
+            val formulationDetail = resolveFormulationCached(explicitFormulationId)
+            val clinicalForm = formulationDetail?.formulation
+
             if (!isInTargetScope) {
-                val washoutHours = SmartExperienceSelector.resolvePkCarryoverWashoutHours(
+                val baseWashoutHours = SmartExperienceSelector.resolvePkCarryoverWashoutHours(
                     customHalfLifeHours = scheduleHalfLife,
                     substance = substance,
                     route = ing.administrationRoute
                 )
+                val formReleaseExtra = clinicalForm?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+                val formHlWashout = clinicalForm?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }?.let { it * 5.0 } ?: 0.0
+                val washoutHours = maxOf(baseWashoutHours, formReleaseExtra + formHlWashout)
                 if (washoutHours <= 0.0 ||
                     (ing.time.epochSecond + washoutHours * 3600.0) <= windowStartEpochSecond
                 ) {
@@ -141,14 +184,24 @@ class LivePkTimelineAssembler private constructor(
                 }
             }
 
-            val canonicalKey = substance.name.lowercase(Locale.ROOT)
-            activeAllSubstancesByKey.putIfAbsent(canonicalKey, substance)
+            val singleMoietyId = if (clinicalForm != null && !clinicalForm.isCompound) {
+                formulationDetail.components.singleOrNull()?.moietyId
+                    ?: formulationDetail.moieties.singleOrNull()?.moietyId
+            } else {
+                null
+            } ?: substance.clinicalMoietyId
+
+            val groupKey = singleMoietyId?.lowercase(Locale.ROOT)
+                ?: substance.name.lowercase(Locale.ROOT)
+
+            activeAllSubstancesByKey.putIfAbsent(groupKey, substance)
             if (isInTargetScope || includeCarryover) {
-                activePlotSubstancesByKey.putIfAbsent(canonicalKey, substance)
+                activePlotSubstancesByKey.putIfAbsent(groupKey, substance)
             }
 
             val basePk = substance.pharmacokinetics
-            if (basePk == null || !hasPlottableHalfLife(basePk)) {
+            val hasFormHl = clinicalForm?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() } != null
+            if ((basePk == null || !hasPlottableHalfLife(basePk)) && !hasFormHl) {
                 if (isInTargetScope) {
                     recordUnmodeledSubstance(
                         accumulator = unmodeledAccumulator,
@@ -176,13 +229,44 @@ class LivePkTimelineAssembler private constructor(
                         it.key.equals(ing.substanceName, ignoreCase = true)
                 }?.value
             val customFraction = customization?.customBioavailabilityFraction
-                ?: customByName[canonicalKey]?.bioavailabilityFraction
+                ?: customByName[substance.name.lowercase(Locale.ROOT)]?.bioavailabilityFraction
                 ?: customByName[ing.substanceName.lowercase(Locale.ROOT)]?.bioavailabilityFraction
-            val bioFactor = basePk.resolveBioavailabilityFraction(
+            val formBioFraction = clinicalForm?.bioavailabilityFraction?.takeIf { it.isFinite() && it > 0.0 && it <= 1.0 }
+            val effectiveBioOverride = customFraction ?: formBioFraction
+            val bioFactor = (basePk ?: Pharmacokinetics()).resolveBioavailabilityFraction(
                 route = ing.administrationRoute,
                 roa = substance.getRoa(ing.administrationRoute),
-                customFraction = customFraction,
+                customFraction = effectiveBioOverride,
             )
+
+            val eventReleaseMechanism = clinicalForm?.releaseMechanism?.name
+                ?: basePk?.releaseMechanism
+                ?: substance.clinicalReleaseMechanism
+            val eventPkRole = when {
+                clinicalForm?.releaseMechanism == ReleaseMechanism.DEPOT ||
+                    clinicalForm?.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP -> ClinicalPkRole.DEPOT_FLIP_FLOP.name
+                clinicalForm?.releaseMechanism == ReleaseMechanism.ER ||
+                    clinicalForm?.releaseMechanism == ReleaseMechanism.CR ||
+                    clinicalForm?.pkRole == ClinicalPkRole.EXTENDED_RELEASE -> ClinicalPkRole.EXTENDED_RELEASE.name
+                clinicalForm?.pkRole == ClinicalPkRole.PRODRUG ||
+                    clinicalForm?.pkRole == ClinicalPkRole.ZERO_ORDER ||
+                    clinicalForm?.pkRole == ClinicalPkRole.IRREVERSIBLE_INHIBITOR -> clinicalForm.pkRole.name
+                clinicalForm != null && (
+                    basePk?.pkRole == "PRODRUG" ||
+                        basePk?.pkRole == "ZERO_ORDER" ||
+                        basePk?.pkRole == "ACTIVE_METABOLITE" ||
+                        basePk?.pkRole == "IRREVERSIBLE_PD"
+                    ) -> basePk.pkRole
+                clinicalForm != null -> clinicalForm.pkRole.name
+                else -> basePk?.pkRole
+            }
+            val eventReleaseDuration = clinicalForm?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: basePk?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }
+            val eventTMax = clinicalForm?.tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: basePk?.tMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+            val eventHl = scheduleHalfLife?.takeIf { it > 0.0 && it.isFinite() }
+                ?: clinicalForm?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: basePk?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
 
             val event = RealDoseEvent(
                 substanceName = ing.substanceName,
@@ -194,8 +278,22 @@ class LivePkTimelineAssembler private constructor(
                 endTimeEpochSecond = ing.endTime?.epochSecond,
                 route = ing.administrationRoute,
                 bioavailabilityFactor = bioFactor,
+                formulationId = explicitFormulationId,
+                releaseMechanism = eventReleaseMechanism,
+                releaseDurationHours = eventReleaseDuration,
+                eventTMaxHours = eventTMax,
+                eventHalfLifeHours = eventHl,
+                eventPkRole = eventPkRole,
             )
-            groupedEvents.getOrPut(substance.name) { mutableListOf() }.add(substance to event)
+            val moietyLocalizedName = formulationDetail?.moieties?.singleOrNull()?.localizedName(isZh)
+            groupedEvents.getOrPut(groupKey) { mutableListOf() }.add(
+                GroupedDoseEntry(
+                    substance = substance,
+                    event = event,
+                    moietyDisplayName = moietyLocalizedName,
+                    formulationDetail = formulationDetail,
+                )
+            )
         }
 
         enabledExtraInteractions.forEach { extra ->
@@ -227,18 +325,52 @@ class LivePkTimelineAssembler private constructor(
         var colorIdx = 0
 
         val inputs = groupedEvents.values.mapNotNull { entries ->
-            val substance = entries.firstOrNull()?.first ?: return@mapNotNull null
-            val basePk = substance.pharmacokinetics ?: return@mapNotNull null
-            val events = entries.map { it.second }
+            if (entries.isEmpty()) return@mapNotNull null
+            val events = entries.map { it.event }
             if (!includeCarryover && events.none { it.isFromCurrentExperience }) {
                 return@mapNotNull null
             }
+            val hasEr = events.any { isErEvent(it) }
+            val hasDepot = events.any { isDepotEvent(it) }
+            val hasIr = events.any { !isErEvent(it) && !isDepotEvent(it) }
+            val isMixedRelease = listOf(hasEr, hasDepot, hasIr).count { it } >= 2
+
+            // 混合常释+缓释时优先选常释/基础母体条目作为基准 PK（DDI 修饰作用在分子消除常数上），
+            // 单一释药类型时直接使用对应制剂条目
+            val representativeEntry = if (isMixedRelease) {
+                entries.firstOrNull { !isErEvent(it.event) && !isDepotEvent(it.event) } ?: entries.first()
+            } else {
+                entries.first()
+            }
+            val substance = representativeEntry.substance
+            val rawBasePk = substance.pharmacokinetics ?: Pharmacokinetics(
+                halfLifeHours = representativeEntry.event.eventHalfLifeHours,
+                tMaxHours = representativeEntry.event.eventTMaxHours,
+                pkRole = representativeEntry.event.eventPkRole,
+                releaseMechanism = representativeEntry.event.releaseMechanism,
+                releaseDurationHours = representativeEntry.event.releaseDurationHours,
+            )
+            val basePk = if (!isMixedRelease) {
+                val repEv = representativeEntry.event
+                rawBasePk.copy(
+                    halfLifeHours = repEv.eventHalfLifeHours ?: rawBasePk.halfLifeHours,
+                    tMaxHours = repEv.eventTMaxHours ?: rawBasePk.tMaxHours,
+                    pkRole = repEv.eventPkRole ?: rawBasePk.pkRole,
+                    releaseMechanism = repEv.releaseMechanism ?: rawBasePk.releaseMechanism,
+                    releaseDurationHours = repEv.releaseDurationHours ?: rawBasePk.releaseDurationHours,
+                )
+            } else {
+                rawBasePk
+            }
+            if (!hasPlottableHalfLife(basePk)) return@mapNotNull null
+
+            val groupSubstanceNames = entries.mapTo(HashSet()) { it.substance.name.lowercase(Locale.ROOT) }
             val victimFindings = plotDdiFindings.filter {
-                it.victimName.equals(substance.name, ignoreCase = true)
+                it.victimName.lowercase(Locale.ROOT) in groupSubstanceNames
             }
             val substanceFindings = plotDdiFindings.filter {
-                it.victimName.equals(substance.name, ignoreCase = true) ||
-                    it.perpetratorName.equals(substance.name, ignoreCase = true)
+                it.victimName.lowercase(Locale.ROOT) in groupSubstanceNames ||
+                    it.perpetratorName.lowercase(Locale.ROOT) in groupSubstanceNames
             }
             val adjustedPk = if (victimFindings.isNotEmpty()) {
                 EnzymaticDdiModifier.applyModifiers(
@@ -255,10 +387,41 @@ class LivePkTimelineAssembler private constructor(
                 companionByName[ev.substanceName]?.color
             } ?: companionByName[substance.name]?.color
                 ?: fallbackPalette[(colorIdx++) % fallbackPalette.size]
-            val displayName = SubstanceLocalizationHelper.getSubstanceDisplayName(
-                name = substance.name,
-                commonNames = substance.commonNames
-            )
+            val baseDisplayName = if (isMixedRelease) {
+                entries.firstNotNullOfOrNull { it.moietyDisplayName }
+                    ?: SubstanceLocalizationHelper.getSubstanceDisplayName(
+                        name = substance.name,
+                        commonNames = substance.commonNames
+                    )
+            } else {
+                val singleForm = representativeEntry.formulationDetail?.formulation
+                val repIsErOrDepot = isErEvent(representativeEntry.event) || isDepotEvent(representativeEntry.event)
+                val subIsErOrDepot = substance.clinicalReleaseMechanism.equals("ER", ignoreCase = true) ||
+                    substance.clinicalReleaseMechanism.equals("CR", ignoreCase = true) ||
+                    substance.clinicalReleaseMechanism.equals("DEPOT", ignoreCase = true) ||
+                    substance.pharmacokinetics?.pkRole == "EXTENDED_RELEASE" ||
+                    substance.pharmacokinetics?.pkRole == "DEPOT_FLIP_FLOP"
+                if (singleForm != null && repIsErOrDepot && !subIsErOrDepot) {
+                    // 存量药箱/计划记录：substanceName 为旧基础名，但 formulationId 指向缓释/长效制剂
+                    singleForm.localizedGenericName(isZh)
+                } else {
+                    SubstanceLocalizationHelper.getSubstanceDisplayName(
+                        name = substance.name,
+                        commonNames = substance.commonNames
+                    )
+                }
+            }
+            val displayName = if (isMixedRelease) {
+                UnitAndProfileLocalization.formatMixedReleaseChartLabel(
+                    baseDisplayName = baseDisplayName,
+                    hasEr = hasEr,
+                    hasDepot = hasDepot,
+                    hasIr = hasIr,
+                    isZh = isZh,
+                )
+            } else {
+                baseDisplayName
+            }
             LivePkSubstanceInput(
                 canonicalName = substance.name,
                 displayName = displayName,
@@ -304,6 +467,18 @@ class LivePkTimelineAssembler private constructor(
             activeDdiFindings = activeDdiFindings,
             unmodeledSubstances = unmodeledAccumulator.values.toList(),
         )
+    }
+
+    private fun isErEvent(ev: RealDoseEvent): Boolean {
+        val rm = ev.releaseMechanism?.trim()?.uppercase(Locale.ROOT)
+        val role = ev.eventPkRole?.trim()?.uppercase(Locale.ROOT)
+        return rm == "ER" || rm == "CR" || role == "EXTENDED_RELEASE"
+    }
+
+    private fun isDepotEvent(ev: RealDoseEvent): Boolean {
+        val rm = ev.releaseMechanism?.trim()?.uppercase(Locale.ROOT)
+        val role = ev.eventPkRole?.trim()?.uppercase(Locale.ROOT)
+        return rm == "DEPOT" || role == "DEPOT_FLIP_FLOP"
     }
 
     private fun hasPlottableHalfLife(pk: Pharmacokinetics): Boolean {

@@ -25,6 +25,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.FormulationBindingResolver
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.RecordManualIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
@@ -37,6 +39,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompani
 import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithIngestions
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
+import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepositoryInterface
 import com.isaakhanimann.journal.ui.main.navigation.graphs.FinishIngestionRoute
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.utils.getInstant
@@ -72,6 +75,8 @@ class FinishIngestionScreenViewModel @Inject constructor(
     private val experienceRepo: ExperienceRepository,
     userPreferences: UserPreferences,
     private val medicationActionCoordinator: MedicationActionCoordinator,
+    private val substanceRepo: SubstanceRepositoryInterface,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
     state: SavedStateHandle
 ) : ViewModel() {
     var substanceName by mutableStateOf("")
@@ -335,6 +340,14 @@ class FinishIngestionScreenViewModel @Inject constructor(
             IngestionTimePickerOption.TIME_RANGE -> localDateTimeEndFlow.first()
                 .atZone(ZoneId.systemDefault()).toInstant()
         }
+        val matchedSubstance = substanceRepo.getSubstance(substanceName)
+        val resolvedFormulationId = FormulationBindingResolver.resolveBestFormulationId(
+            substance = matchedSubstance,
+            dose = dose,
+            units = units,
+            route = administrationRoute,
+            catalogReader = clinicalCatalogReader,
+        )
         return Ingestion(
             substanceName = substanceName,
             time = time,
@@ -350,7 +363,8 @@ class FinishIngestionScreenViewModel @Inject constructor(
             consumerName = consumerName.ifBlank {
                 null
             },
-            customUnitId = customUnitId
+            customUnitId = customUnitId,
+            formulationId = resolvedFormulationId,
         )
     }
 }

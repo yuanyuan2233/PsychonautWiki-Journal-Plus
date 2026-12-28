@@ -286,32 +286,62 @@ object UnitAndProfileLocalization {
     private val DOSAGE_FORM_BILINGUAL: List<Pair<String, String>> = listOf(
         "片剂" to "Tablet",
         "缓释片" to "Extended-Release Tablet",
+        "微囊缓释片" to "Extended-Release Microcapsule Tablet",
+        "双相缓释片" to "Biphasic Extended-Release Tablet",
         "控释片" to "Controlled-Release Tablet",
+        "渗透泵控释片" to "Osmotic Controlled-Release Tablet",
+        "迟释片" to "Delayed-Release Tablet",
         "肠溶片" to "Enteric-Coated Tablet",
+        "肠溶口崩片" to "Enteric-Coated ODT",
         "口崩片" to "Orally Disintegrating Tablet",
         "分散片" to "Dispersible Tablet",
         "咀嚼片" to "Chewable Tablet",
         "泡腾片" to "Effervescent Tablet",
         "舌下片" to "Sublingual Tablet",
+        "舌下膜剂" to "Sublingual Film",
         "含片" to "Lozenge",
         "薄膜衣片" to "Film-Coated Tablet",
+        "口服常释制剂" to "Immediate-Release Oral Formulation",
+        "常规口服制剂" to "Standard Oral Formulation",
+        "口服促进吸收片" to "Absorption-Enhanced Oral Tablet",
         "胶囊" to "Capsule",
         "缓释胶囊" to "Extended-Release Capsule",
+        "控释胶囊" to "Controlled-Release Capsule",
         "肠溶胶囊" to "Enteric-Coated Capsule",
+        "肠溶缓释胶囊" to "Enteric Extended-Release Capsule",
         "软胶囊" to "Soft Capsule",
+        "口服软胶囊剂" to "Oral Soft Capsule",
         "注射液" to "Injection",
         "注射用粉针" to "Powder for Injection",
+        "注射用冻干粉" to "Lyophilized Powder for Injection",
+        "注射用浓溶液/冻干粉" to "Concentrate/Powder for Injection",
+        "预充注射笔" to "Pre-filled Injection Pen",
+        "长效注射液" to "Long-Acting Injection",
+        "油性长效注射液" to "Depot Oil Injection",
+        "长效储库注射液" to "Depot Injection",
+        "皮下长效储库注射液" to "Subcutaneous Depot Injection",
+        "长效肌内注射混悬液" to "Long-Acting IM Injectable Suspension",
+        "长效混悬注射剂" to "Long-Acting Injectable Suspension",
+        "长效微球注射剂" to "Long-Acting Microsphere Injection",
+        "缓释微球肌内注射剂" to "Extended-Release Microsphere IM Injection",
+        "微球注射剂" to "Microsphere Injection",
         "混悬注射液" to "Injectable Suspension",
         "口服液" to "Oral Solution",
         "口服溶液" to "Oral Solution",
+        "口服液/片剂" to "Oral Solution / Tablet",
         "溶液剂" to "Solution",
         "混悬液" to "Suspension",
         "糖浆剂" to "Syrup",
         "颗粒剂" to "Granules",
+        "肠溶颗粒剂" to "Enteric-Coated Granules",
         "散剂" to "Powder",
         "干混悬剂" to "Dry Suspension",
         "气雾剂" to "Aerosol",
+        "定量吸入气雾剂" to "Metered-Dose Inhaler",
         "吸入粉雾剂" to "Inhalation Powder",
+        "吸入粉雾胶囊" to "Inhalation Powder Capsule",
+        "吸入喷雾剂" to "Inhalation Spray",
+        "吸入麻醉气雾/气体" to "Inhaled Anesthetic Gas",
         "喷雾剂" to "Spray",
         "鼻喷雾剂" to "Nasal Spray",
         "滴眼液" to "Ophthalmic Drops",
@@ -319,7 +349,14 @@ object UnitAndProfileLocalization {
         "滴剂" to "Drops",
         "贴剂" to "Patch",
         "透皮贴剂" to "Transdermal Patch",
+        "外用缓释贴剂" to "Topical Extended-Release Patch",
+        "透皮凝胶" to "Transdermal Gel",
+        "外用凝胶" to "Topical Gel",
+        "外用/含漱制剂" to "Topical / Gargle Formulation",
+        "口腔咀嚼胶/含片" to "Chewing Gum / Lozenge",
+        "乳膏" to "Cream",
         "乳膏剂" to "Cream",
+        "软膏" to "Ointment",
         "软膏剂" to "Ointment",
         "凝胶剂" to "Gel",
         "洗剂" to "Lotion",
@@ -329,8 +366,12 @@ object UnitAndProfileLocalization {
         "乳剂" to "Emulsion",
         "灌肠剂" to "Enema",
         "植入剂" to "Implant",
+        "皮下植入剂" to "Subcutaneous Implant",
         "糊剂" to "Paste",
         "泡沫剂" to "Foam",
+        "植物/提取制剂" to "Herbal Extract Formulation",
+        "其他制剂" to "Other Formulation",
+        "非标准制剂" to "Specialized Formulation",
     )
 
     private val DOSAGE_FORM_ALIASES: Map<String, Pair<String, String>> = buildMap {
@@ -392,6 +433,7 @@ object UnitAndProfileLocalization {
         if (trimmed.isEmpty()) return ""
         val matched = DOSAGE_FORM_ALIASES[trimmed.lowercase(Locale.ROOT)]
         if (matched != null) return if (isZh) matched.first else matched.second
+        if (!isZh && trimmed.any { it in '\u4E00'..'\u9FFF' }) return "Formulation"
         return trimmed
     }
 
@@ -817,4 +859,43 @@ object UnitAndProfileLocalization {
 
     fun formatSafetyDailyCumulativeExceededZh(moietyNameZh: String, actualStr: String, limitStr: String): String =
         "24 小时内“$moietyNameZh”累计剂量（$actualStr mg）超过每日 $limitStr mg 参考上限（非处方参考）"
+
+    fun localizeReleaseBucketTag(bucketKey: String, isZh: Boolean): String = when (bucketKey.uppercase(Locale.ROOT)) {
+        "ER_CR", "ER", "CR" -> if (isZh) "缓释" else "ER"
+        "DEPOT" -> if (isZh) "长效针剂" else "Depot"
+        else -> if (isZh) "常释" else "IR"
+    }
+
+    fun localizeReleaseMechanismBadge(releaseMechanism: String?, isZh: Boolean): String = when (releaseMechanism?.trim()?.uppercase(Locale.ROOT)) {
+        "ER" -> if (isZh) "缓释 ER" else "ER"
+        "CR" -> if (isZh) "控释 CR" else "CR"
+        "DEPOT" -> if (isZh) "长效储库 Depot" else "Depot"
+        "EC" -> if (isZh) "肠溶 EC" else "EC"
+        "ODT" -> if (isZh) "口崩 ODT" else "ODT"
+        "IR" -> if (isZh) "常释 IR" else "IR"
+        else -> if (isZh) "常规制剂" else "Standard"
+    }
+
+    fun formatMixedReleaseChartLabel(baseDisplayName: String, hasEr: Boolean, hasDepot: Boolean, hasIr: Boolean, isZh: Boolean): String {
+        val tags = ArrayList<String>(3)
+        if (hasIr) tags.add(if (isZh) "常释" else "IR")
+        if (hasEr) tags.add(if (isZh) "缓释" else "ER")
+        if (hasDepot) tags.add(if (isZh) "长效" else "Depot")
+        if (tags.size <= 1) return baseDisplayName
+        val sep = if (isZh) "+" else "+"
+        return if (isZh) "$baseDisplayName（${tags.joinToString(sep)}合算）" else "$baseDisplayName (${tags.joinToString(sep)})"
+    }
+
+    fun formatReleaseDurationHint(relText: String, isZh: Boolean): String =
+        if (isZh) "持续释药 ${relText}h" else "Release ${relText}h"
+
+    fun isPlaceholderGenericName(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return true
+        val lower = trimmed.lowercase(Locale.ROOT)
+        return trimmed.contains("其他制剂") ||
+            lower.endsWith(" other") ||
+            lower.contains(" ir other") ||
+            lower.contains(" er other")
+    }
 }

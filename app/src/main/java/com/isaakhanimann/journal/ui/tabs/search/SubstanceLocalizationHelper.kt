@@ -805,6 +805,8 @@ object SubstanceLocalizationHelper {
         }
 
     private val dynamicLowerEnToZhMap = ConcurrentHashMap<String, String>()
+    private val dynamicDisplayOverrideEnToZhMap = ConcurrentHashMap<String, String>()
+    private val dynamicDisplayOverrideEnToEnMap = ConcurrentHashMap<String, String>()
     private val dynamicLowerEnToCanonicalMap = ConcurrentHashMap<String, String>()
     private val dynamicLowerZhToEnMap = ConcurrentHashMap<String, String>()
     private val dynamicMappingRevision = mutableIntStateOf(0)
@@ -829,6 +831,50 @@ object SubstanceLocalizationHelper {
             }
             if (!LOWER_ZH_TO_EN_MAP.containsKey(zhLower) && !containsChinese(en)) {
                 if (dynamicLowerZhToEnMap.putIfAbsent(zhLower, en) == null) changed = true
+            }
+        }
+        if (changed) {
+            runCatching {
+                Snapshot.withMutableSnapshot {
+                    dynamicMappingRevision.intValue += 1
+                }
+            }.onFailure {
+                dynamicMappingRevision.intValue += 1
+            }
+        }
+    }
+
+    /**
+     * 注册多释药剂型拆分后的规范显示名（如多剂型常释条目 Metoprolol -> 酒石酸美托洛尔片），
+     * 仅作用于展示名，不破坏既有的 getCanonicalEnglishName 兼容映射。
+     */
+    fun registerFormulationDisplayNames(
+        zhPairs: Iterable<Pair<String, String>>,
+        enPairs: Iterable<Pair<String, String>> = emptyList(),
+    ) {
+        var changed = false
+        for ((rawKey, rawZh) in zhPairs) {
+            val key = rawKey.trim()
+            val zh = rawZh.trim()
+            if (key.isEmpty() || zh.isEmpty() || !containsChinese(zh)) continue
+            val keyLower = key.lowercase(Locale.ROOT)
+            val prev = dynamicDisplayOverrideEnToZhMap.put(keyLower, zh)
+            if (prev != zh) changed = true
+            val zhLower = zh.lowercase(Locale.ROOT)
+            if (!LOWER_ZH_TO_EN_MAP.containsKey(zhLower) && !containsChinese(key)) {
+                if (dynamicLowerZhToEnMap.putIfAbsent(zhLower, key) == null) changed = true
+            }
+        }
+        for ((rawKey, rawEn) in enPairs) {
+            val key = rawKey.trim()
+            val en = rawEn.trim()
+            if (key.isEmpty() || en.isEmpty() || containsChinese(en)) continue
+            val keyLower = key.lowercase(Locale.ROOT)
+            val prev = dynamicDisplayOverrideEnToEnMap.put(keyLower, en)
+            if (prev != en) changed = true
+            val enLower = en.lowercase(Locale.ROOT)
+            if (!LOWER_KEY_TO_CANONICAL_MAP.containsKey(enLower) && !containsChinese(key)) {
+                if (dynamicLowerEnToCanonicalMap.putIfAbsent(enLower, key) == null) changed = true
             }
         }
         if (changed) {
@@ -958,6 +1004,8 @@ object SubstanceLocalizationHelper {
         if (trimmed.isEmpty()) return ""
 
         if (!isChinese()) {
+            val trimmedLower = trimmed.lowercase(Locale.ROOT)
+            dynamicDisplayOverrideEnToEnMap[trimmedLower]?.let { return it }
             if (!containsChinese(trimmed)) {
                 return trimmed
             }
@@ -968,7 +1016,6 @@ object SubstanceLocalizationHelper {
                     return prefix
                 }
             }
-            val trimmedLower = trimmed.lowercase(Locale.ROOT)
             val enName = LOWER_ZH_TO_EN_MAP[trimmedLower] ?: dynamicLowerZhToEnMap[trimmedLower]
             if (enName != null) return enName
             val enInCommon = commonNames.firstOrNull { !containsChinese(it) && !isPinyinToken(it) }
@@ -976,9 +1023,10 @@ object SubstanceLocalizationHelper {
             return trimmed
         }
         
-        // 1. 查静态与动态临床字典
-        ZH_NAME_MAP[trimmed]?.let { return it }
+        // 1. 查剂型展示覆盖及静态/动态临床字典
         val trimmedLower = trimmed.lowercase(Locale.ROOT)
+        dynamicDisplayOverrideEnToZhMap[trimmedLower]?.let { return it }
+        ZH_NAME_MAP[trimmed]?.let { return it }
         LOWER_KEY_TO_ZH_MAP[trimmedLower]?.let { return it }
         dynamicLowerEnToZhMap[trimmedLower]?.let { return it }
 

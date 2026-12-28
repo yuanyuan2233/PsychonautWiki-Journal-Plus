@@ -137,6 +137,8 @@
     <string name="journal_dose_estimated_sd">Estimated standard deviation</string>
     <string name="journal_unit_prefix">Unit: %1$s</string>
     <string name="journal_unit_default">Default</string>
+    <string name="journal_release_formulation_title">Formulation / Release type</string>
+    <string name="journal_release_formulation_hint">Switching formulation updates PK curve release kinetics and washout estimation.</string>
     <string name="journal_ingestion_notes">Ingestion notes</string>
     <string name="journal_time">Time</string>
     <string name="journal_part_of_experience">Part of %1$s</string>

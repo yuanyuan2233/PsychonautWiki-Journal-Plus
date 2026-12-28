@@ -9,6 +9,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.FormulationBindingResolver
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomSubstance
@@ -17,6 +19,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedu
 import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleSlotCodec
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
+import com.isaakhanimann.journal.data.room.v2.UserProfile
 import com.isaakhanimann.journal.data.routine.RecurrenceCalculator
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
@@ -57,6 +60,7 @@ class EditRoutineScheduleViewModel @Inject constructor(
     private val routineDao: RoutineDao,
     private val experienceRepository: ExperienceRepository,
     private val substanceRepository: SubstanceRepository,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
     private val schedulerManager: RoutineSchedulerManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -119,6 +123,10 @@ class EditRoutineScheduleViewModel @Inject constructor(
     var validationErrorRes by mutableStateOf<Int?>(null)
         private set
     private var existingCreatedAt: Instant? = null
+    private var existingProfileId: String = UserProfile.DEFAULT_ID
+    private var existingFormulationId: String? = null
+    private var existingVariantId: String? = null
+    private var existingSubstanceName: String? = null
 
     init {
         viewModelScope.launch {
@@ -140,6 +148,10 @@ class EditRoutineScheduleViewModel @Inject constructor(
 
     private suspend fun loadExistingSchedule(schedule: MedicationSchedule) {
         existingCreatedAt = schedule.createdAt
+        existingProfileId = schedule.profileId
+        existingFormulationId = schedule.formulationId
+        existingVariantId = schedule.variantId
+        existingSubstanceName = schedule.substanceName
         substanceName = schedule.substanceName
         selectedRoute = schedule.administrationRoute
         selectedCustomUnit = schedule.customUnitId?.let { experienceRepository.getCustomUnit(it) }
@@ -306,11 +318,31 @@ class EditRoutineScheduleViewModel @Inject constructor(
 
     fun saveSchedule(onSaved: () -> Unit) {
         if (isSaving) return
-        val schedule = buildScheduleOrNull(previewOnly = false) ?: return
+        val baseSchedule = buildScheduleOrNull(previewOnly = false) ?: return
         isSaving = true
         viewModelScope.launch {
             try {
-                schedulerManager.saveScheduleAndReschedule(schedule)
+                val substanceChanged = existingSubstanceName != null &&
+                    !existingSubstanceName.equals(baseSchedule.substanceName, ignoreCase = true)
+                val firstSlot = baseSchedule.decodedSlots().firstOrNull()
+                val matchedSub = substanceRepository.getSubstance(baseSchedule.substanceName)
+                val resolvedFormulationId = if (!substanceChanged && !existingFormulationId.isNullOrBlank()) {
+                    existingFormulationId
+                } else {
+                    FormulationBindingResolver.resolveBestFormulationId(
+                        substance = matchedSub,
+                        dose = firstSlot?.dose,
+                        units = firstSlot?.units,
+                        route = baseSchedule.administrationRoute,
+                        catalogReader = clinicalCatalogReader,
+                    )
+                }
+                val finalSchedule = baseSchedule.copy(
+                    profileId = existingProfileId,
+                    formulationId = resolvedFormulationId,
+                    variantId = if (substanceChanged) null else existingVariantId,
+                )
+                schedulerManager.saveScheduleAndReschedule(finalSchedule)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onSaved()
                 }

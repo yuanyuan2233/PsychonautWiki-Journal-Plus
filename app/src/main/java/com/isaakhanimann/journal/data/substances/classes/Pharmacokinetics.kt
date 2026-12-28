@@ -49,6 +49,8 @@ data class Pharmacokinetics(
     val mechanismSummary: String? = null,
     val activeMetabolites: List<ActiveMetabolite> = emptyList(),
     val receptorTargets: List<ReceptorTarget> = emptyList(),
+    val releaseMechanism: String? = null,
+    val releaseDurationHours: Double? = null,
 ) {
     /**
      * 总活性组分 (Total Active Moiety) 等效终末半衰期：
@@ -204,6 +206,58 @@ data class Pharmacokinetics(
             ?: resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() })
             ?.toFloat() ?: return null
         val tMax = resolveTMaxHoursForRoute(route).toFloat()
+        val relDur = releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }?.toFloat()
+        val isErOral = (pkRole == "EXTENDED_RELEASE" ||
+            releaseMechanism.equals("ER", ignoreCase = true) ||
+            releaseMechanism.equals("CR", ignoreCase = true) ||
+            (relDur != null && relDur > 0f)) &&
+            (route == null || route == AdministrationRoute.ORAL || route == AdministrationRoute.TRANSDERMAL)
+        val isDepot = pkRole == "DEPOT_FLIP_FLOP" ||
+            releaseMechanism.equals("DEPOT", ignoreCase = true)
+
+        if (isErOral) {
+            val effectiveRel = relDur ?: maxOf(tMax * 2.2f, 10f)
+            val onsetMin = (minOf(tMax * 0.12f, 0.75f)).coerceIn(0.25f, 1.0f)
+            val onsetMax = (minOf(tMax * 0.25f, 1.5f)).coerceIn(onsetMin + 0.15f, 2.0f)
+            val comeupMin = (minOf(tMax * 0.35f, 2.0f)).coerceIn(0.5f, 2.5f)
+            val comeupMax = (minOf(tMax * 0.7f, 4.0f)).coerceIn(comeupMin + 0.5f, 5.0f)
+            val peakMin = (effectiveRel * 0.55f).coerceIn(4.0f, 20.0f)
+            val peakMax = (effectiveRel * 0.85f).coerceIn(peakMin + 1.0f, 28.0f)
+            val offsetMin = (hl * 0.7f).coerceIn(2.0f, 12.0f)
+            val offsetMax = (hl * 1.4f).coerceIn(offsetMin + 1.0f, 24.0f)
+            val totalMin = (onsetMin + comeupMin + peakMin + offsetMin).coerceIn(8.0f, 36.0f)
+            val totalMax = (onsetMax + comeupMax + peakMax + offsetMax).coerceIn(totalMin + 2.0f, 48.0f)
+            return RoaDuration(
+                onset = DurationRange(min = onsetMin, max = onsetMax, units = DurationUnits.HOURS),
+                comeup = DurationRange(min = comeupMin, max = comeupMax, units = DurationUnits.HOURS),
+                peak = DurationRange(min = peakMin, max = peakMax, units = DurationUnits.HOURS),
+                offset = DurationRange(min = offsetMin, max = offsetMax, units = DurationUnits.HOURS),
+                total = DurationRange(min = totalMin, max = totalMax, units = DurationUnits.HOURS),
+                afterglow = null
+            )
+        }
+
+        if (isDepot) {
+            val onsetMin = (tMax * 0.08f).coerceIn(0.5f, 6.0f)
+            val onsetMax = (tMax * 0.2f).coerceIn(onsetMin + 0.5f, 12.0f)
+            val comeupMin = (tMax * 0.35f).coerceIn(2.0f, 24.0f)
+            val comeupMax = (tMax * 0.8f).coerceIn(comeupMin + 2.0f, 48.0f)
+            val peakMin = (hl * 0.35f).coerceIn(12.0f, 72.0f)
+            val peakMax = (hl * 0.7f).coerceIn(peakMin + 6.0f, 120.0f)
+            val offsetMin = (hl * 0.5f).coerceIn(12.0f, 72.0f)
+            val offsetMax = (hl * 1.0f).coerceIn(offsetMin + 12.0f, 144.0f)
+            val totalMin = (onsetMin + comeupMin + peakMin + offsetMin).coerceIn(24.0f, 168.0f)
+            val totalMax = (onsetMax + comeupMax + peakMax + offsetMax).coerceIn(totalMin + 12.0f, 240.0f)
+            return RoaDuration(
+                onset = DurationRange(min = onsetMin, max = onsetMax, units = DurationUnits.HOURS),
+                comeup = DurationRange(min = comeupMin, max = comeupMax, units = DurationUnits.HOURS),
+                peak = DurationRange(min = peakMin, max = peakMax, units = DurationUnits.HOURS),
+                offset = DurationRange(min = offsetMin, max = offsetMax, units = DurationUnits.HOURS),
+                total = DurationRange(min = totalMin, max = totalMax, units = DurationUnits.HOURS),
+                afterglow = null
+            )
+        }
+
         val fastRoute = route != null && tMax < 0.75f
         val onsetMin = (tMax * 0.15f).coerceIn(if (fastRoute) 0.01f else 0.15f, 0.8f)
         val onsetMax = (tMax * 0.35f).coerceIn(if (fastRoute) 0.03f else 0.3f, 1.5f)

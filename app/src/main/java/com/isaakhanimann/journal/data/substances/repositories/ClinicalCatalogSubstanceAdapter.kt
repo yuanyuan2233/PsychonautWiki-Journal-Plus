@@ -45,6 +45,24 @@ object ClinicalCatalogSubstanceAdapter {
     private val STRIP_KEY_REGEX = Regex("[\\s\\-_/\uFF08\uFF09()\\[\\]\u3010\u3011,\uFF0C.\u3002'\u2019]+")
     private val PAREN_CONTENT_REGEX = Regex("[\\(\uFF08][^\\)\uFF09]*[\\)\uFF09]")
     private val CJK_REGEX = Regex("[\\u4E00-\\u9FFF]")
+    private val TRAILING_PAREN_STRENGTH_REGEX = Regex(
+        """\s*[(\uFF08][^)\uFF09]*\d+(?:\.\d+)?\s*(?:mg|g|ug|mcg|\u00b5g|\u03bcg|ml|iu|u|%|\u6beb\u514b|\u514b|\u5fae\u514b|\u6beb\u5347|\u5355\u4f4d|\u5929|\u6cf5|\u5c0f\u65f6)[^)\uFF09]*[)\uFF09]\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRAILING_BARE_STRENGTH_REGEX = Regex(
+        """\s+\d+(?:\.\d+)?\s*(?:mg|g|ug|mcg|\u00b5g|\u03bcg|ml|iu|u|%)(?:/\d*(?:\.\d+)?\s*(?:ml|h|hr|g))?(?:\s+(?:xl|xr|er|sr|cr|ir|cd|la))?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val TRAILING_RELEASE_PAREN_REGEX = Regex(
+        """\s*[(\uFF08]\s*(?:IR|ER|CR|XR|SR|XL)\s*[)\uFF09]\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private enum class ReleaseBucket {
+        IR,
+        ER_CR,
+        DEPOT,
+    }
 
     private val CLINICAL_CATEGORY_COLORS: Map<String, Color> = mapOf(
         "clinical" to Color(0xFF26A69A),
@@ -98,16 +116,19 @@ object ClinicalCatalogSubstanceAdapter {
         }
 
         val existingMatchKeys = HashSet<String>(baseFile.substances.size * 6)
+        val existingMatchKeyToBaseIndex = HashMap<String, Int>(baseFile.substances.size * 6)
         val emittedLowerNames = HashSet<String>(baseFile.substances.size * 2)
-        for (sub in baseFile.substances) {
+        val updatedBaseSubstances = baseFile.substances.toMutableList()
+        var baseModified = false
+        for ((idx, sub) in baseFile.substances.withIndex()) {
             emittedLowerNames.add(sub.name.trim().lowercase(Locale.ROOT))
-            registerMatchKeys(existingMatchKeys, sub.name)
+            registerMatchKeysWithIndex(existingMatchKeys, existingMatchKeyToBaseIndex, sub.name, idx)
             SubstanceLocalizationHelper.getCanonicalEnglishName(sub.name)?.let {
-                registerMatchKeys(existingMatchKeys, it)
+                registerMatchKeysWithIndex(existingMatchKeys, existingMatchKeyToBaseIndex, it, idx)
             }
             for (alias in sub.commonNames) {
                 if (isReadableAlias(alias)) {
-                    registerMatchKeys(existingMatchKeys, alias)
+                    registerMatchKeysWithIndex(existingMatchKeys, existingMatchKeyToBaseIndex, alias, idx)
                 }
             }
         }
@@ -133,14 +154,11 @@ object ClinicalCatalogSubstanceAdapter {
         val interactionRuleIndex = buildInteractionRuleIndex(snapshot.interactionRules)
         val addedSubstances = ArrayList<Substance>()
         val clinicalNamePairs = ArrayList<Pair<String, String>>(snapshot.moieties.size + snapshot.formulations.size)
+        val formulationDisplayZhPairs = ArrayList<Pair<String, String>>()
         val referencedCategoryKeys = LinkedHashSet<String>()
 
         for (moiety in snapshot.moieties) {
             val moietyAliases = aliasesByMoiety[moiety.moietyId].orEmpty()
-            if (isAlreadyPresentInBase(moiety, moietyAliases, existingMatchKeys)) {
-                continue
-            }
-
             val linkedFormulations = componentsByMoiety[moiety.moietyId]
                 .orEmpty()
                 .mapNotNull { formulationsById[it.formulationId] }
@@ -148,6 +166,103 @@ object ClinicalCatalogSubstanceAdapter {
                 .sortedWith(compareBy<ClinicalFormulationDto> { it.isCompound }.thenBy { it.formulationId })
 
             val primaryFormulations = linkedFormulations.filter { !it.isCompound }
+            val bucketMap = groupFormulationsByReleaseBucket(primaryFormulations)
+            val orderedBuckets = listOf(ReleaseBucket.IR, ReleaseBucket.ER_CR, ReleaseBucket.DEPOT)
+                .filter { bucketMap[it].orEmpty().isNotEmpty() }
+            val primaryBucket = orderedBuckets.firstOrNull()
+            val primaryBucketForms = primaryBucket?.let { bucketMap[it].orEmpty() } ?: primaryFormulations
+            val primaryRep = primaryBucket?.let { selectRepresentativeFormulationForBucket(primaryBucketForms, it) }
+                ?: selectReferenceFormulation(primaryFormulations)
+
+            val matchedBaseIdx = findMatchingBaseIndex(moiety, moietyAliases, existingMatchKeyToBaseIndex)
+            if (matchedBaseIdx != null) {
+                val baseSub = updatedBaseSubstances[matchedBaseIdx]
+                val enrichedBasePk = baseSub.pharmacokinetics?.let { pk ->
+                    pk.copy(
+                        releaseMechanism = pk.releaseMechanism ?: primaryRep?.releaseMechanism?.name,
+                        releaseDurationHours = pk.releaseDurationHours
+                            ?: primaryRep?.releaseDurationHours?.takeIf { it > 0.0 },
+                    )
+                }
+                val baseIrGenericZh = if (orderedBuckets.size >= 2 && primaryBucket == ReleaseBucket.IR) {
+                    cleanFormulationDisplayName(primaryRep?.genericNameZh, isZh = true)
+                } else {
+                    null
+                }
+                val enrichedCommonNames = if (baseIrGenericZh != null &&
+                    baseSub.commonNames.none { it.equals(baseIrGenericZh, ignoreCase = true) }
+                ) {
+                    listOf(baseIrGenericZh) + baseSub.commonNames
+                } else {
+                    baseSub.commonNames
+                }
+                val enrichedBase = baseSub.copy(
+                    commonNames = enrichedCommonNames,
+                    pharmacokinetics = enrichedBasePk,
+                    clinicalMoietyId = baseSub.clinicalMoietyId ?: moiety.moietyId,
+                    clinicalFormulationId = baseSub.clinicalFormulationId ?: primaryRep?.formulationId,
+                    clinicalReleaseMechanism = baseSub.clinicalReleaseMechanism ?: primaryRep?.releaseMechanism?.name,
+                )
+                if (enrichedBase != baseSub) {
+                    updatedBaseSubstances[matchedBaseIdx] = enrichedBase
+                    baseModified = true
+                }
+                if (isZh && baseIrGenericZh != null) {
+                    formulationDisplayZhPairs.add(baseSub.name to baseIrGenericZh)
+                }
+
+                // 针对已有基础物质（如美托洛尔、阿普唑仑、文拉法辛、喹硫平、哌甲酯等），将其缓释/长效档位拆分为独立物质条目
+                if (orderedBuckets.size >= 2) {
+                    val classCodes = parseStringArray(moiety.pharmaClassCodesJson)
+                    val clinicalCategories = mapClinicalCategories(
+                        atcCode = moiety.atcCode,
+                        classCodes = classCodes,
+                        isTcm = moiety.moietyId.startsWith("moi:tcm_")
+                    )
+                    val clinicalInteractions = buildInteractionsForMoiety(
+                        moiety = moiety,
+                        classCodes = classCodes,
+                        formulations = primaryFormulations,
+                        ruleIndex = interactionRuleIndex,
+                        moietiesByLowerId = moietiesByLowerId,
+                        isZh = isZh
+                    )
+                    for (secondaryBucket in orderedBuckets) {
+                        if (secondaryBucket == primaryBucket) continue
+                        val secForms = bucketMap[secondaryBucket].orEmpty()
+                        val derived = buildDerivedReleaseSubstance(
+                            moiety = moiety,
+                            baseSubstance = enrichedBase,
+                            baseDisplayZh = baseIrGenericZh ?: moiety.canonicalNameZh,
+                            bucket = secondaryBucket,
+                            bucketFormulations = secForms,
+                            aliasesByFormulation = aliasesByFormulation,
+                            brandsByFormulation = snapshot.brandNamesByFormulationId,
+                            componentsByFormulation = componentsByFormulation,
+                            moietiesById = moietiesById,
+                            metabolites = metabolitesByParent[moiety.moietyId].orEmpty(),
+                            classCodes = classCodes,
+                            clinicalCategories = clinicalCategories,
+                            clinicalInteractions = clinicalInteractions,
+                            emittedLowerNames = emittedLowerNames,
+                            isZh = isZh,
+                        ) ?: continue
+                        referencedCategoryKeys.addAll(derived.substance.categories)
+                        emittedLowerNames.add(derived.substance.name.lowercase(Locale.ROOT))
+                        registerMatchKeys(existingMatchKeys, derived.substance.name)
+                        derived.displayZh?.let { zh ->
+                            registerMatchKeys(existingMatchKeys, zh)
+                            clinicalNamePairs.add(derived.substance.name to zh)
+                            if (isZh) {
+                                formulationDisplayZhPairs.add(derived.substance.name to zh)
+                            }
+                        }
+                        addedSubstances.add(derived.substance)
+                    }
+                }
+                continue
+            }
+
             val canonicalName = pickUniqueSubstanceName(
                 preferredEn = moiety.canonicalNameEn,
                 fallbackInn = moiety.innName,
@@ -163,19 +278,36 @@ object ClinicalCatalogSubstanceAdapter {
             )
             referencedCategoryKeys.addAll(categories)
 
+            val primaryDisplayZh = if (orderedBuckets.size >= 2) {
+                cleanFormulationDisplayName(primaryRep?.genericNameZh, isZh = true)
+            } else {
+                null
+            }
+
             val commonNames = buildCommonNamesForMoiety(
                 canonicalName = canonicalName,
                 moiety = moiety,
                 moietyAliases = moietyAliases,
-                formulations = primaryFormulations,
+                formulations = primaryBucketForms,
                 brandsByFormulation = snapshot.brandNamesByFormulationId,
+                extraAliases = listOfNotNull(primaryDisplayZh),
                 isZh = isZh
             )
 
+            val pk = buildPharmacokineticsForMoiety(
+                moiety = moiety,
+                formulations = primaryBucketForms,
+                metabolites = metabolitesByParent[moiety.moietyId].orEmpty(),
+                brands = primaryBucketForms.flatMap { snapshot.brandNamesByFormulationId[it.formulationId].orEmpty() },
+                isZh = isZh,
+                preferredPrimary = primaryRep,
+            )
+
             val roas = buildRoasFromFormulations(
-                formulations = primaryFormulations,
+                formulations = primaryBucketForms,
                 componentsByFormulation = componentsByFormulation,
-                targetMoietyId = moiety.moietyId
+                targetMoietyId = moiety.moietyId,
+                fallbackDurationPk = if (primaryBucket == ReleaseBucket.ER_CR || primaryBucket == ReleaseBucket.DEPOT) pk else null
             )
 
             val interactions = buildInteractionsForMoiety(
@@ -184,14 +316,6 @@ object ClinicalCatalogSubstanceAdapter {
                 formulations = primaryFormulations,
                 ruleIndex = interactionRuleIndex,
                 moietiesByLowerId = moietiesByLowerId,
-                isZh = isZh
-            )
-
-            val pk = buildPharmacokineticsForMoiety(
-                moiety = moiety,
-                formulations = primaryFormulations,
-                metabolites = metabolitesByParent[moiety.moietyId].orEmpty(),
-                brands = primaryFormulations.flatMap { snapshot.brandNamesByFormulationId[it.formulationId].orEmpty() },
                 isZh = isZh
             )
 
@@ -205,15 +329,18 @@ object ClinicalCatalogSubstanceAdapter {
                 addictionPotential = null,
                 toxicities = emptyList(),
                 categories = categories,
-                summary = buildMoietySummary(moiety, classCodes, primaryFormulations, isZh),
+                summary = buildMoietySummary(moiety, classCodes, primaryBucketForms, isZh),
                 effectsSummary = null,
-                dosageRemark = buildDosageRemark(primaryFormulations, componentsByFormulation, moietiesById, isZh),
-                generalRisks = buildMoietyRisks(moiety, primaryFormulations, isZh),
+                dosageRemark = buildDosageRemark(primaryBucketForms, componentsByFormulation, moietiesById, isZh),
+                generalRisks = buildMoietyRisks(moiety, primaryBucketForms, isZh),
                 longtermRisks = null,
                 saferUse = emptyList(),
                 interactions = interactions,
                 roas = roas,
                 pharmacokinetics = pk,
+                clinicalMoietyId = moiety.moietyId,
+                clinicalFormulationId = primaryRep?.formulationId,
+                clinicalReleaseMechanism = primaryRep?.releaseMechanism?.name,
             )
 
             emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
@@ -223,7 +350,45 @@ object ClinicalCatalogSubstanceAdapter {
             moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let {
                 clinicalNamePairs.add(it to moiety.canonicalNameZh)
             }
+            if (isZh && primaryDisplayZh != null) {
+                formulationDisplayZhPairs.add(canonicalName to primaryDisplayZh)
+            }
             addedSubstances.add(sub)
+
+            if (orderedBuckets.size >= 2) {
+                for (secondaryBucket in orderedBuckets) {
+                    if (secondaryBucket == primaryBucket) continue
+                    val secForms = bucketMap[secondaryBucket].orEmpty()
+                    val derived = buildDerivedReleaseSubstance(
+                        moiety = moiety,
+                        baseSubstance = sub,
+                        baseDisplayZh = primaryDisplayZh ?: moiety.canonicalNameZh,
+                        bucket = secondaryBucket,
+                        bucketFormulations = secForms,
+                        aliasesByFormulation = aliasesByFormulation,
+                        brandsByFormulation = snapshot.brandNamesByFormulationId,
+                        componentsByFormulation = componentsByFormulation,
+                        moietiesById = moietiesById,
+                        metabolites = metabolitesByParent[moiety.moietyId].orEmpty(),
+                        classCodes = classCodes,
+                        clinicalCategories = categories,
+                        clinicalInteractions = interactions,
+                        emittedLowerNames = emittedLowerNames,
+                        isZh = isZh,
+                    ) ?: continue
+                    referencedCategoryKeys.addAll(derived.substance.categories)
+                    emittedLowerNames.add(derived.substance.name.lowercase(Locale.ROOT))
+                    registerMatchKeys(existingMatchKeys, derived.substance.name)
+                    derived.displayZh?.let { zh ->
+                        registerMatchKeys(existingMatchKeys, zh)
+                        clinicalNamePairs.add(derived.substance.name to zh)
+                        if (isZh) {
+                            formulationDisplayZhPairs.add(derived.substance.name to zh)
+                        }
+                    }
+                    addedSubstances.add(derived.substance)
+                }
+            }
         }
 
         val compoundGroups = snapshot.formulations
@@ -315,6 +480,8 @@ object ClinicalCatalogSubstanceAdapter {
                 interactions = interactions,
                 roas = roas,
                 pharmacokinetics = pk,
+                clinicalFormulationId = primary.formulationId,
+                clinicalReleaseMechanism = primary.releaseMechanism.name,
             )
 
             emittedLowerNames.add(canonicalName.lowercase(Locale.ROOT))
@@ -330,8 +497,11 @@ object ClinicalCatalogSubstanceAdapter {
         if (clinicalNamePairs.isNotEmpty()) {
             SubstanceLocalizationHelper.registerClinicalNames(clinicalNamePairs)
         }
+        if (isZh && formulationDisplayZhPairs.isNotEmpty()) {
+            SubstanceLocalizationHelper.registerFormulationDisplayNames(zhPairs = formulationDisplayZhPairs)
+        }
 
-        if (addedSubstances.isEmpty()) {
+        if (addedSubstances.isEmpty() && !baseModified) {
             return baseFile
         }
 
@@ -356,15 +526,355 @@ object ClinicalCatalogSubstanceAdapter {
 
         return SubstanceFile(
             categories = mergedCategories,
-            substances = baseFile.substances + addedSubstances
+            substances = updatedBaseSubstances + addedSubstances
         )
     }
 
-    private fun isAlreadyPresentInBase(
+    private data class DerivedSubstanceResult(
+        val substance: Substance,
+        val displayZh: String?,
+    )
+
+    private fun resolveReleaseBucket(formulation: ClinicalFormulationDto): ReleaseBucket {
+        if (formulation.releaseMechanism == ReleaseMechanism.DEPOT ||
+            formulation.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP
+        ) {
+            return ReleaseBucket.DEPOT
+        }
+        if (formulation.releaseMechanism == ReleaseMechanism.ER ||
+            formulation.releaseMechanism == ReleaseMechanism.CR ||
+            formulation.pkRole == ClinicalPkRole.EXTENDED_RELEASE
+        ) {
+            return ReleaseBucket.ER_CR
+        }
+        return ReleaseBucket.IR
+    }
+
+    private fun groupFormulationsByReleaseBucket(
+        formulations: List<ClinicalFormulationDto>
+    ): Map<ReleaseBucket, List<ClinicalFormulationDto>> {
+        if (formulations.isEmpty()) return emptyMap()
+        val grouped = LinkedHashMap<ReleaseBucket, MutableList<ClinicalFormulationDto>>()
+        for (f in formulations) {
+            grouped.getOrPut(resolveReleaseBucket(f)) { ArrayList() }.add(f)
+        }
+        return grouped
+    }
+
+    private fun selectRepresentativeFormulationForBucket(
+        formulations: List<ClinicalFormulationDto>,
+        bucket: ReleaseBucket,
+    ): ClinicalFormulationDto? {
+        if (formulations.size <= 1) return formulations.firstOrNull()
+        return formulations.minWithOrNull(
+            compareBy<ClinicalFormulationDto>(
+                { if (mapClinicalRoute(it.route) != null) 0 else 1 },
+                {
+                    val upperRoute = it.route.trim().uppercase(Locale.ROOT)
+                    when (bucket) {
+                        ReleaseBucket.DEPOT -> if (upperRoute == "INTRAMUSCULAR" || upperRoute == "SUBCUTANEOUS") 0 else 1
+                        ReleaseBucket.IR, ReleaseBucket.ER_CR -> if (upperRoute == "ORAL") 0 else 1
+                    }
+                },
+                { if (UnitAndProfileLocalization.isPlaceholderGenericName(it.genericNameZh)) 1 else 0 },
+                {
+                    val formLower = it.dosageForm.trim().lowercase(Locale.ROOT)
+                    val fidLower = it.formulationId.lowercase(Locale.ROOT)
+                    when {
+                        bucket == ReleaseBucket.DEPOT && (fidLower.contains(":injection:") || fidLower.contains(":implant:")) -> 0
+                        bucket != ReleaseBucket.DEPOT && (fidLower.contains(":tablet:") || fidLower.contains(":capsule:")) -> 0
+                        formLower.contains("tablet") || formLower.contains("capsule") -> 0
+                        else -> 1
+                    }
+                },
+                { if (bucket == ReleaseBucket.ER_CR && it.releaseDurationHours > 0.0) 0 else 1 },
+                { if (it.halfLifeHours != null && it.tmaxHours != null) 0 else 1 },
+                { if (it.halfLifeHours != null || it.tmaxHours != null) 0 else 1 },
+                { -(cleanFormulationDisplayName(it.genericNameZh, isZh = true)?.length ?: 0) },
+                { it.formulationId }
+            )
+        )
+    }
+
+    private fun cleanFormulationDisplayName(raw: String?, isZh: Boolean): String? {
+        var cleaned = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (UnitAndProfileLocalization.isPlaceholderGenericName(cleaned)) return null
+        if (!isZh && CJK_REGEX.containsMatchIn(cleaned)) return null
+        repeat(3) {
+            val prev = cleaned
+            cleaned = TRAILING_PAREN_STRENGTH_REGEX.replace(cleaned, "").trim()
+            cleaned = TRAILING_RELEASE_PAREN_REGEX.replace(cleaned, "").trim()
+            cleaned = TRAILING_BARE_STRENGTH_REGEX.replace(cleaned, "").trim()
+            if (cleaned == prev) return@repeat
+        }
+        if (cleaned.isEmpty() || UnitAndProfileLocalization.isPlaceholderGenericName(cleaned)) return null
+        if (!isZh && cleaned.first().isLowerCase()) {
+            cleaned = cleaned.replaceFirstChar { ch -> ch.titlecase(Locale.ROOT) }
+        }
+        return cleaned
+    }
+
+    private fun buildDerivedReleaseSubstance(
+        moiety: ActiveMoietyDto,
+        baseSubstance: Substance,
+        baseDisplayZh: String,
+        bucket: ReleaseBucket,
+        bucketFormulations: List<ClinicalFormulationDto>,
+        aliasesByFormulation: Map<String, List<String>>,
+        brandsByFormulation: Map<String, List<String>>,
+        componentsByFormulation: Map<String, List<FormulationComponentDto>>,
+        moietiesById: Map<String, ActiveMoietyDto>,
+        metabolites: List<ActiveMetaboliteDto>,
+        classCodes: List<String>,
+        clinicalCategories: List<String>,
+        clinicalInteractions: Interactions?,
+        emittedLowerNames: Set<String>,
+        isZh: Boolean,
+    ): DerivedSubstanceResult? {
+        val rep = selectRepresentativeFormulationForBucket(bucketFormulations, bucket) ?: return null
+        val bucketTagEn = UnitAndProfileLocalization.localizeReleaseBucketTag(bucket.name, isZh = false)
+        val bucketTagZh = UnitAndProfileLocalization.localizeReleaseBucketTag(bucket.name, isZh = true)
+
+        val rawEn = cleanFormulationDisplayName(rep.genericNameEn, isZh = false)
+        val rawZh = cleanFormulationDisplayName(rep.genericNameZh, isZh = true)
+            ?: "${moiety.canonicalNameZh} ($bucketTagZh)"
+
+        val finalDisplayZh = if (rawZh.equals(baseDisplayZh, ignoreCase = true) ||
+            rawZh.equals(moiety.canonicalNameZh, ignoreCase = true)
+        ) {
+            "$rawZh ($bucketTagZh)"
+        } else {
+            rawZh
+        }
+
+        val preferredEnCandidates = listOfNotNull(
+            rawEn?.takeUnless { it.equals(baseSubstance.name, ignoreCase = true) },
+            "${baseSubstance.name} ($bucketTagEn)",
+            rawEn?.let { "$it ($bucketTagEn)" },
+            moiety.canonicalNameEn?.takeIf { it.isNotBlank() && !CJK_REGEX.containsMatchIn(it) }
+                ?.let { "$it ($bucketTagEn)" },
+        )
+        val canonicalName = preferredEnCandidates.firstOrNull {
+            it.lowercase(Locale.ROOT) !in emittedLowerNames
+        } ?: if (isZh && finalDisplayZh.lowercase(Locale.ROOT) !in emittedLowerNames) {
+            finalDisplayZh
+        } else {
+            return null
+        }
+
+        val derivedPk = buildDerivedPharmacokinetics(
+            moiety = moiety,
+            basePk = baseSubstance.pharmacokinetics,
+            bucket = bucket,
+            rep = rep,
+            bucketFormulations = bucketFormulations,
+            metabolites = metabolites,
+            brands = bucketFormulations.flatMap { brandsByFormulation[it.formulationId].orEmpty() },
+            isZh = isZh,
+        )
+
+        val clinicalRoas = buildRoasFromFormulations(
+            formulations = bucketFormulations,
+            componentsByFormulation = componentsByFormulation,
+            targetMoietyId = moiety.moietyId,
+            fallbackDurationPk = derivedPk,
+        )
+        val mergedRoas = if (clinicalRoas.isNotEmpty()) {
+            clinicalRoas.map { roa ->
+                val baseRoa = baseSubstance.getRoa(roa.route)
+                val mergedDose = if (baseRoa?.roaDose != null &&
+                    roa.roaDose?.commonMin == null &&
+                    (roa.roaDose?.units == null || roa.roaDose.units.equals(baseRoa.roaDose.units, ignoreCase = true))
+                ) {
+                    baseRoa.roaDose
+                } else {
+                    roa.roaDose
+                }
+                roa.copy(
+                    roaDose = mergedDose,
+                    roaDuration = roa.roaDuration ?: derivedPk?.toFallbackRoaDuration(roa.route)
+                )
+            }
+        } else {
+            baseSubstance.roas.map { baseRoa ->
+                baseRoa.copy(roaDuration = derivedPk?.toFallbackRoaDuration(baseRoa.route) ?: baseRoa.roaDuration)
+            }
+        }
+
+        val formAliases = bucketFormulations.flatMap { aliasesByFormulation[it.formulationId].orEmpty() }
+        val orderedAliases = LinkedHashSet<String>()
+        val canonicalLower = canonicalName.lowercase(Locale.ROOT)
+        fun addAlias(raw: String?) {
+            val t = raw?.trim().orEmpty()
+            if (t.isEmpty() || t.lowercase(Locale.ROOT) == canonicalLower) return
+            if (!isZh && CJK_REGEX.containsMatchIn(t)) return
+            if (!isReadableAlias(t)) return
+            orderedAliases.add(t)
+        }
+        if (isZh) {
+            addAlias(finalDisplayZh)
+            addAlias(moiety.canonicalNameZh)
+        }
+        addAlias(rawEn)
+        addAlias(moiety.canonicalNameEn)
+        addAlias(moiety.innName)
+        for (a in formAliases) addAlias(a)
+        for (f in bucketFormulations) {
+            for (brand in brandsByFormulation[f.formulationId].orEmpty()) {
+                addAlias(brand)
+            }
+        }
+
+        val mergedCategories = (baseSubstance.categories + clinicalCategories).distinct()
+        val derivedSummary = buildMoietySummary(moiety, classCodes, bucketFormulations, isZh)
+        val derivedDosageRemark = buildDosageRemark(bucketFormulations, componentsByFormulation, moietiesById, isZh)
+            ?: baseSubstance.dosageRemark
+        val derivedRisks = buildMoietyRisks(moiety, bucketFormulations, isZh) ?: baseSubstance.generalRisks
+
+        val sub = Substance(
+            name = canonicalName,
+            commonNames = orderedAliases.take(18),
+            url = baseSubstance.url,
+            isApproved = true,
+            tolerance = baseSubstance.tolerance,
+            crossTolerances = baseSubstance.crossTolerances,
+            addictionPotential = baseSubstance.addictionPotential,
+            toxicities = baseSubstance.toxicities,
+            categories = mergedCategories,
+            summary = derivedSummary,
+            effectsSummary = baseSubstance.effectsSummary,
+            dosageRemark = derivedDosageRemark,
+            generalRisks = derivedRisks,
+            longtermRisks = baseSubstance.longtermRisks,
+            saferUse = baseSubstance.saferUse,
+            interactions = baseSubstance.interactions ?: clinicalInteractions,
+            roas = mergedRoas,
+            pharmacokinetics = derivedPk,
+            clinicalMoietyId = moiety.moietyId,
+            clinicalFormulationId = rep.formulationId,
+            clinicalReleaseMechanism = rep.releaseMechanism.name,
+        )
+        return DerivedSubstanceResult(
+            substance = sub,
+            displayZh = finalDisplayZh,
+        )
+    }
+
+    private fun buildDerivedPharmacokinetics(
+        moiety: ActiveMoietyDto,
+        basePk: Pharmacokinetics?,
+        bucket: ReleaseBucket,
+        rep: ClinicalFormulationDto,
+        bucketFormulations: List<ClinicalFormulationDto>,
+        metabolites: List<ActiveMetaboliteDto>,
+        brands: List<String>,
+        isZh: Boolean,
+    ): Pharmacokinetics? {
+        val clinicalPk = buildPharmacokineticsForMoiety(
+            moiety = moiety,
+            formulations = bucketFormulations,
+            metabolites = metabolites,
+            brands = brands,
+            isZh = isZh,
+            preferredPrimary = rep,
+        )
+        val hl = rep.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: clinicalPk?.halfLifeHours
+            ?: basePk?.halfLifeHours
+            ?: moiety.referenceHalfLifeHours
+        val tMax = rep.tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
+            ?: clinicalPk?.tMaxHours
+            ?: when (bucket) {
+                ReleaseBucket.ER_CR -> rep.releaseDurationHours.takeIf { it > 0.0 }?.let { (it * 0.35).coerceIn(3.5, 12.0) } ?: 6.0
+                ReleaseBucket.DEPOT -> hl?.let { (it * 0.25).coerceIn(12.0, 240.0) } ?: 72.0
+                ReleaseBucket.IR -> basePk?.tMaxHours
+            }
+        val relDur = rep.releaseDurationHours.takeIf { it > 0.0 && it.isFinite() }
+            ?: bucketFormulations.firstNotNullOfOrNull { it.releaseDurationHours.takeIf { d -> d > 0.0 && d.isFinite() } }
+        val resolvedPkRole = when (bucket) {
+            ReleaseBucket.DEPOT -> ClinicalPkRole.DEPOT_FLIP_FLOP.name
+            ReleaseBucket.ER_CR -> ClinicalPkRole.EXTENDED_RELEASE.name
+            ReleaseBucket.IR -> rep.pkRole.name
+        }
+        val bioText = rep.bioavailabilityFraction?.takeIf { it > 0.0 && it <= 1.0 }
+            ?.let { "${(it * 100.0).roundToInt()}%" }
+            ?: clinicalPk?.bioavailability
+            ?: basePk?.bioavailability
+        val baseWashout = moiety.defaultWashoutHours?.takeIf { it > 0.0 } ?: basePk?.washoutHours
+        val resolvedWashout = when (bucket) {
+            ReleaseBucket.DEPOT -> maxOf(baseWashout ?: 0.0, (hl ?: 0.0) * 5.0).takeIf { it > 0.0 }
+            ReleaseBucket.ER_CR -> maxOf(baseWashout ?: 0.0, (relDur ?: 0.0) + (hl ?: 0.0) * 5.0).takeIf { it > 0.0 }
+            ReleaseBucket.IR -> baseWashout
+        }
+        val activeMets = basePk?.activeMetabolites?.takeIf { it.isNotEmpty() }
+            ?: clinicalPk?.activeMetabolites.orEmpty()
+        val cypEnzymes = basePk?.cypEnzymes?.takeIf { it.isNotEmpty() }
+            ?: clinicalPk?.cypEnzymes.orEmpty()
+        val receptors = basePk?.receptorTargets?.takeIf { it.isNotEmpty() }
+            ?: clinicalPk?.receptorTargets.orEmpty()
+        val cleanBrands = brands.distinct()
+            .filter { isZh || !CJK_REGEX.containsMatchIn(it) }
+            .take(5)
+            .joinToString(UnitAndProfileLocalization.clinicalListSeparator(isZh))
+            .takeIf { it.isNotBlank() }
+            ?: clinicalPk?.brandName
+            ?: basePk?.brandName
+
+        if (hl == null && tMax == null && relDur == null && cypEnzymes.isEmpty() && activeMets.isEmpty()) {
+            return clinicalPk ?: basePk
+        }
+
+        return Pharmacokinetics(
+            halfLife = hl?.let { formatHours(it, isZh) } ?: basePk?.halfLife,
+            halfLifeHours = hl,
+            tMax = tMax?.let { formatHours(it, isZh) },
+            tMaxHours = tMax,
+            bioavailability = bioText,
+            cypEnzymes = cypEnzymes,
+            clearance = basePk?.clearance,
+            brandName = cleanBrands,
+            indications = basePk?.indications.orEmpty(),
+            contraindications = basePk?.contraindications?.takeIf { it.isNotEmpty() }
+                ?: clinicalPk?.contraindications.orEmpty(),
+            pkRole = resolvedPkRole,
+            effectiveHalfLifeHours = hl?.let { h ->
+                maxOf(h, activeMets.mapNotNull { it.halfLifeHours }.maxOrNull() ?: 0.0)
+            },
+            washoutHours = resolvedWashout,
+            washoutNote = basePk?.washoutNote,
+            mechanismSummary = basePk?.mechanismSummary,
+            activeMetabolites = activeMets,
+            receptorTargets = receptors,
+            releaseMechanism = rep.releaseMechanism.name,
+            releaseDurationHours = relDur,
+        )
+    }
+
+    private fun registerMatchKeysWithIndex(
+        targetSet: MutableSet<String>,
+        targetIndex: MutableMap<String, Int>,
+        raw: String?,
+        index: Int,
+    ) {
+        val text = raw?.trim() ?: return
+        if (text.isEmpty()) return
+        val full = normalizeMatchKey(text)
+        if (full.isNotEmpty()) {
+            targetSet.add(full)
+            targetIndex.putIfAbsent(full, index)
+        }
+        val stripped = normalizeMatchKey(PAREN_CONTENT_REGEX.replace(text, ""))
+        if (stripped.isNotEmpty()) {
+            targetSet.add(stripped)
+            targetIndex.putIfAbsent(stripped, index)
+        }
+    }
+
+    private fun findMatchingBaseIndex(
         moiety: ActiveMoietyDto,
         aliases: List<String>,
-        existingMatchKeys: Set<String>
-    ): Boolean {
+        existingMatchKeyToBaseIndex: Map<String, Int>,
+    ): Int? {
         val candidates = ArrayList<String>(aliases.size + 4)
         moiety.canonicalNameEn?.let { candidates.add(it) }
         moiety.innName?.let { candidates.add(it) }
@@ -377,17 +887,17 @@ object ClinicalCatalogSubstanceAdapter {
         candidates.addAll(aliases)
         for (c in candidates) {
             val k = normalizeMatchKey(c)
-            if (k.isNotEmpty() && k in existingMatchKeys) {
-                return true
+            if (k.isNotEmpty()) {
+                existingMatchKeyToBaseIndex[k]?.let { return it }
             }
             SubstanceLocalizationHelper.getCanonicalEnglishName(c)?.let { canonical ->
                 val ck = normalizeMatchKey(canonical)
-                if (ck.isNotEmpty() && ck in existingMatchKeys) {
-                    return true
+                if (ck.isNotEmpty()) {
+                    existingMatchKeyToBaseIndex[ck]?.let { return it }
                 }
             }
         }
-        return false
+        return null
     }
 
     private fun pickUniqueSubstanceName(
@@ -421,6 +931,7 @@ object ClinicalCatalogSubstanceAdapter {
         moietyAliases: List<String>,
         formulations: List<ClinicalFormulationDto>,
         brandsByFormulation: Map<String, List<String>>,
+        extraAliases: List<String> = emptyList(),
         isZh: Boolean,
     ): List<String> {
         val ordered = LinkedHashSet<String>()
@@ -428,9 +939,11 @@ object ClinicalCatalogSubstanceAdapter {
         fun addClean(raw: String?) {
             val trimmed = raw?.trim().orEmpty()
             if (trimmed.isEmpty() || trimmed.lowercase(Locale.ROOT) == canonicalLower) return
+            if (!isZh && CJK_REGEX.containsMatchIn(trimmed)) return
             if (!isReadableAlias(trimmed)) return
             ordered.add(trimmed)
         }
+        for (e in extraAliases) addClean(e)
         addClean(moiety.canonicalNameZh)
         addClean(moiety.canonicalNameEn)
         addClean(moiety.innName)
@@ -478,7 +991,8 @@ object ClinicalCatalogSubstanceAdapter {
     private fun buildRoasFromFormulations(
         formulations: List<ClinicalFormulationDto>,
         componentsByFormulation: Map<String, List<FormulationComponentDto>>,
-        targetMoietyId: String?
+        targetMoietyId: String?,
+        fallbackDurationPk: Pharmacokinetics? = null,
     ): List<Roa> {
         if (formulations.isEmpty()) {
             return emptyList()
@@ -510,7 +1024,7 @@ object ClinicalCatalogSubstanceAdapter {
                     strongMin = null,
                     heavyMin = null
                 ),
-                roaDuration = null,
+                roaDuration = fallbackDurationPk?.toFallbackRoaDuration(route),
                 bioavailability = bio
             )
         }
@@ -867,9 +1381,10 @@ object ClinicalCatalogSubstanceAdapter {
         formulations: List<ClinicalFormulationDto>,
         metabolites: List<ActiveMetaboliteDto>,
         brands: List<String>,
-        isZh: Boolean
+        isZh: Boolean,
+        preferredPrimary: ClinicalFormulationDto? = null,
     ): Pharmacokinetics? {
-        val primary = selectReferenceFormulation(formulations)
+        val primary = preferredPrimary ?: selectReferenceFormulation(formulations)
         val isModifiedReleasePrimary = primary != null && (
             primary.releaseMechanism == ReleaseMechanism.ER ||
                 primary.releaseMechanism == ReleaseMechanism.CR ||
@@ -883,6 +1398,7 @@ object ClinicalCatalogSubstanceAdapter {
             moiety.referenceHalfLifeHours ?: primary?.halfLifeHours
         }
         val tMax = primary?.tmaxHours
+        val relDur = primary?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }
         val bioFraction = primary?.bioavailabilityFraction
             ?: formulations.firstNotNullOfOrNull { it.bioavailabilityFraction }
         val cypMap = parseCypMap(moiety.cyp450ProfileJson)
@@ -929,7 +1445,9 @@ object ClinicalCatalogSubstanceAdapter {
             pkRole = primary?.pkRole?.name,
             washoutHours = moiety.defaultWashoutHours,
             activeMetabolites = activeMets,
-            receptorTargets = receptors
+            receptorTargets = receptors,
+            releaseMechanism = primary?.releaseMechanism?.name,
+            releaseDurationHours = relDur,
         )
     }
 

@@ -42,6 +42,9 @@ data class Substance(
     val interactions: Interactions? = null,
     val roas: List<Roa>,
     val pharmacokinetics: Pharmacokinetics? = null,
+    val clinicalMoietyId: String? = null,
+    val clinicalFormulationId: String? = null,
+    val clinicalReleaseMechanism: String? = null,
 ) {
     fun getRoa(route: AdministrationRoute): Roa? {
         return roas.firstOrNull { it.route == route }

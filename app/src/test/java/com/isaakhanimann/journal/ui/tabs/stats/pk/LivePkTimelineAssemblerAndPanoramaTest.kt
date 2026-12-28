@@ -301,6 +301,196 @@ class LivePkTimelineAssemblerAndPanoramaTest {
     }
 
     @Test
+    fun assembler_mergesSameMoietyIrAndErIntoSingleConvolvedExposureAndRespectsStoredFormulationId() = runBlocking {
+        val anchorEpoch = 1_760_000_000L
+        val winStart = anchorEpoch
+        val winEnd = anchorEpoch + 30L * 3600L
+
+        val metoMoiety = com.isaakhanimann.journal.data.catalog.ActiveMoietyDto(
+            moietyId = "moi:metoprolol",
+            canonicalNameZh = "美托洛尔",
+            canonicalNameEn = "Metoprolol",
+            referenceHalfLifeHours = 4.0,
+            defaultWashoutHours = 24.0
+        )
+        val erForm = com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto(
+            formulationId = "frm:metoprolol:tablet:er:47_5mg",
+            genericNameZh = "琥珀酸美托洛尔缓释片 (47.5mg)",
+            genericNameEn = "Metoprolol Succinate Extended-Release Tablet 47.5mg",
+            dosageForm = "缓释片",
+            releaseMechanism = com.isaakhanimann.journal.data.catalog.ReleaseMechanism.ER,
+            route = "ORAL",
+            halfLifeHours = 4.0,
+            tmaxHours = 7.0,
+            releaseDurationHours = 20.0,
+            bioavailabilityFraction = 0.40,
+            pkRole = com.isaakhanimann.journal.data.catalog.ClinicalPkRole.EXTENDED_RELEASE
+        )
+        val irForm = com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto(
+            formulationId = "frm:metoprolol:tablet:ir:25mg",
+            genericNameZh = "酒石酸美托洛尔片(25mg)",
+            genericNameEn = "Metoprolol Tartrate Tablets (25mg)",
+            dosageForm = "片剂",
+            releaseMechanism = com.isaakhanimann.journal.data.catalog.ReleaseMechanism.IR,
+            route = "ORAL",
+            halfLifeHours = 4.0,
+            tmaxHours = 1.5,
+            releaseDurationHours = 0.0,
+            bioavailabilityFraction = 0.50,
+            pkRole = com.isaakhanimann.journal.data.catalog.ClinicalPkRole.STANDARD
+        )
+        val formMap = mapOf(
+            erForm.formulationId to com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto(
+                formulation = erForm,
+                components = listOf(com.isaakhanimann.journal.data.catalog.FormulationComponentDto(erForm.formulationId, metoMoiety.moietyId, 47.5, "mg", 47.5, 0)),
+                moieties = listOf(metoMoiety)
+            ),
+            irForm.formulationId to com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto(
+                formulation = irForm,
+                components = listOf(com.isaakhanimann.journal.data.catalog.FormulationComponentDto(irForm.formulationId, metoMoiety.moietyId, 25.0, "mg", 25.0, 0)),
+                moieties = listOf(metoMoiety)
+            )
+        )
+
+        val metoIrSub = Substance(
+            name = "Metoprolol",
+            commonNames = listOf("美托洛尔", "酒石酸美托洛尔片"),
+            url = "",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = emptyList(),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = emptyList(),
+            roas = emptyList(),
+            pharmacokinetics = Pharmacokinetics(halfLifeHours = 4.0, tMaxHours = 1.5, releaseMechanism = "IR"),
+            clinicalMoietyId = "moi:metoprolol",
+            clinicalFormulationId = irForm.formulationId,
+            clinicalReleaseMechanism = "IR",
+        )
+        val metoErSub = Substance(
+            name = "Metoprolol Succinate Extended-Release Tablet",
+            commonNames = listOf("琥珀酸美托洛尔缓释片", "美托洛尔"),
+            url = "",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = emptyList(),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = emptyList(),
+            roas = emptyList(),
+            pharmacokinetics = Pharmacokinetics(
+                halfLifeHours = 4.0,
+                tMaxHours = 7.0,
+                pkRole = "EXTENDED_RELEASE",
+                releaseMechanism = "ER",
+                releaseDurationHours = 20.0
+            ),
+            clinicalMoietyId = "moi:metoprolol",
+            clinicalFormulationId = erForm.formulationId,
+            clinicalReleaseMechanism = "ER",
+        )
+
+        val resolver = UnifiedSubstanceResolver(
+            substanceRepo = FakeSubstanceRepository(listOf(metoIrSub, metoErSub)),
+            pkCustomizationStore = PkCustomizationStore(FakeSharedPreferences()),
+        )
+        val assembler = LivePkTimelineAssembler(
+            unifiedSubstanceResolver = resolver,
+            formulationDetailMap = formMap,
+        )
+
+        // 1. 纯缓释 vs 纯常释：16h 处缓释血药平台显著高于常释残余
+        val erOnly = assembler.assemble(
+            windowIngestions = listOf(
+                makeIngestionItem(
+                    id = 10,
+                    substanceName = "Metoprolol", // 模拟药箱/处方存量记录：旧名但存了 ER formulationId
+                    timeEpoch = anchorEpoch,
+                    dose = 47.5,
+                    consumerName = null,
+                    isConfirmed = true,
+                ).let { it.copy(ingestion = it.ingestion.copy(formulationId = erForm.formulationId)) }
+            ),
+            companions = emptyList(),
+            customSubstances = emptyList(),
+            pkCustomizations = emptyMap(),
+            enabledExtraInteractions = emptyList(),
+            windowStartEpochSecond = winStart,
+            windowEndEpochSecond = winEnd,
+            currentTimeEpochSecond = anchorEpoch + 16L * 3600L,
+        )
+        val irOnly = assembler.assemble(
+            windowIngestions = listOf(
+                makeIngestionItem(
+                    id = 11,
+                    substanceName = "Metoprolol",
+                    timeEpoch = anchorEpoch,
+                    dose = 47.5,
+                    consumerName = null,
+                    isConfirmed = true,
+                ).let { it.copy(ingestion = it.ingestion.copy(formulationId = irForm.formulationId)) }
+            ),
+            companions = emptyList(),
+            customSubstances = emptyList(),
+            pkCustomizations = emptyMap(),
+            enabledExtraInteractions = emptyList(),
+            windowStartEpochSecond = winStart,
+            windowEndEpochSecond = winEnd,
+            currentTimeEpochSecond = anchorEpoch + 16L * 3600L,
+        )
+
+        val erProfile = erOnly.simulation!!.profiles.single()
+        val irProfile = irOnly.simulation!!.profiles.single()
+        val erAt16h = PkCurveCalculator.sampleProfileAtHours(erProfile, 16f).normalizedTotal
+        val irAt16h = PkCurveCalculator.sampleProfileAtHours(irProfile, 16f).normalizedTotal
+        assertTrue("ER plateau at 16h ($erAt16h) must be much higher than IR residual at 16h ($irAt16h)", erAt16h > irAt16h * 4f)
+
+        // 2. 早服琥珀酸缓释 + 10h 补服酒石酸平片 -> 合并为同一条活性成分曲线
+        val mixed = assembler.assemble(
+            windowIngestions = listOf(
+                makeIngestionItem(
+                    id = 12,
+                    substanceName = "Metoprolol Succinate Extended-Release Tablet",
+                    timeEpoch = anchorEpoch,
+                    dose = 47.5,
+                    consumerName = null,
+                    isConfirmed = true,
+                ).let { it.copy(ingestion = it.ingestion.copy(formulationId = erForm.formulationId)) },
+                makeIngestionItem(
+                    id = 13,
+                    substanceName = "Metoprolol",
+                    timeEpoch = anchorEpoch + 10L * 3600L,
+                    dose = 25.0,
+                    consumerName = null,
+                    isConfirmed = true,
+                ).let { it.copy(ingestion = it.ingestion.copy(formulationId = irForm.formulationId)) },
+            ),
+            companions = emptyList(),
+            customSubstances = emptyList(),
+            pkCustomizations = emptyMap(),
+            enabledExtraInteractions = emptyList(),
+            windowStartEpochSecond = winStart,
+            windowEndEpochSecond = winEnd,
+            currentTimeEpochSecond = anchorEpoch + 12L * 3600L,
+        )
+        val mixedProfiles = mixed.simulation!!.profiles
+        assertEquals("IR + ER of the same moiety must merge into 1 convolved profile", 1, mixedProfiles.size)
+        val mixedProfile = mixedProfiles.single()
+        assertEquals(2, mixedProfile.doseEventsInWindow.size)
+        assertTrue(
+            "Mixed release display label should indicate combined release forms: ${mixedProfile.displayName}",
+            mixedProfile.displayName.contains("+")
+        )
+        val levelBeforeIrBoost = PkCurveCalculator.sampleProfileAtHours(mixedProfile, 9.5f).normalizedTotal
+        val levelAtIrSpike = PkCurveCalculator.sampleProfileAtHours(mixedProfile, 11.5f).normalizedTotal
+        assertTrue(
+            "Afternoon IR dose should create a clear spike ($levelAtIrSpike) on top of ER plateau ($levelBeforeIrBoost)",
+            levelAtIrSpike > levelBeforeIrBoost * 1.5f
+        )
+    }
+
+    @Test
     fun panoramaRangeBounds_alwaysIncludeFutureDecayHorizon() {
         val now = 1_750_000_000L
         PkPanoramaRange.availableRanges(hasAnchoredExperience = false).forEach { range ->

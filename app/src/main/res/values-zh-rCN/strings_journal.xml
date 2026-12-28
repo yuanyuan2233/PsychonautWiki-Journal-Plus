@@ -137,6 +137,8 @@
     <string name="journal_dose_estimated_sd">预估标准差 (±)</string>
     <string name="journal_unit_prefix">单位: %1$s</string>
     <string name="journal_unit_default">默认</string>
+    <string name="journal_release_formulation_title">剂型 / 释药类型</string>
+    <string name="journal_release_formulation_hint">切换常释、缓释或长效剂型将同步修正血药浓度曲线与洗脱估算。</string>
     <string name="journal_ingestion_notes">服用备注</string>
     <string name="journal_time">时间</string>
     <string name="journal_part_of_experience">归属于: %1$s</string>

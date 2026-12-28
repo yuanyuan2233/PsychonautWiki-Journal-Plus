@@ -432,5 +432,145 @@ class ClinicalCatalogSubstanceAdapterTest {
         // OPHTHALMIC 不得被失真映射为 TRANSDERMAL 或 ORAL
         val timolol = mergedEn.substancesMap["Timolol Ophthalmic"]!!
         assertTrue(timolol.roas.isEmpty())
+
+        // 缓释档位同时作为独立物质被拆出，且保留 ER PK 角色与参数
+        val metoprololEr = mergedEn.substancesMap["Metoprolol ER Capsule"]
+        assertNotNull("Expected derived ER substance for Metoprolol", metoprololEr)
+        assertEquals(12.0, metoprololEr!!.pharmacokinetics!!.halfLifeHours!!, 1e-6)
+        assertEquals(7.0, metoprololEr.pharmacokinetics!!.tMaxHours!!, 1e-6)
+        assertEquals(ClinicalPkRole.EXTENDED_RELEASE.name, metoprololEr.pharmacokinetics!!.pkRole)
+        assertEquals("moi:metoprolol", metoprololEr.clinicalMoietyId)
+        assertEquals("frm:metoprolol:capsule:er:47_5mg", metoprololEr.clinicalFormulationId)
+    }
+
+    @Test
+    fun merge_splitsExistingBaseSubstanceMultiReleaseIntoSeparateIrAndErWithZeroCjkInEn() {
+        val baseMetoprolol = Substance(
+            name = "Metoprolol",
+            commonNames = listOf("美托洛尔", "倍他乐克", "酒石酸美托洛尔"),
+            url = "https://go.drugbank.com/drugs/DB00264",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = listOf("beta-blocker"),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = listOf("antihypertensive"),
+            summary = "Cardioselective beta-1 blocker.",
+            roas = listOf(
+                Roa(
+                    route = AdministrationRoute.ORAL,
+                    roaDose = RoaDose("mg", 25.0, 50.0, 100.0, 200.0),
+                    roaDuration = null,
+                    bioavailability = null
+                )
+            ),
+            pharmacokinetics = com.isaakhanimann.journal.data.substances.classes.Pharmacokinetics(
+                halfLifeHours = 3.5,
+                tMaxHours = 1.8,
+                pkRole = "PARENT_DOMINANT",
+                cypEnzymes = listOf("CYP2D6 (Substrate)")
+            )
+        )
+        val base = SubstanceFile(
+            categories = sampleBaseFile().categories,
+            substances = sampleBaseFile().substances + baseMetoprolol
+        )
+        val snapshot = ClinicalCatalogSnapshot(
+            moieties = listOf(
+                ActiveMoietyDto(
+                    moietyId = "moi:metoprolol",
+                    canonicalNameZh = "美托洛尔",
+                    canonicalNameEn = "Metoprolol",
+                    innName = "Metoprolol",
+                    atcCode = "C07AB02",
+                    pharmaClassCodesJson = """["BETA_BLOCKER"]""",
+                    referenceHalfLifeHours = 4.0,
+                    defaultWashoutHours = 24.0
+                )
+            ),
+            formulations = listOf(
+                ClinicalFormulationDto(
+                    formulationId = "frm:metoprolol:tablet:er:25mg",
+                    genericNameZh = "琥珀酸美托洛尔缓释片 (25mg)",
+                    genericNameEn = "Metoprolol Succinate Extended-Release Tablet 25 mg",
+                    dosageForm = "微囊缓释片",
+                    releaseMechanism = ReleaseMechanism.ER,
+                    route = "ORAL",
+                    isCompound = false,
+                    halfLifeHours = 5.0,
+                    tmaxHours = 7.0,
+                    releaseDurationHours = 20.0,
+                    bioavailabilityFraction = 0.38,
+                    pkRole = ClinicalPkRole.EXTENDED_RELEASE
+                ),
+                ClinicalFormulationDto(
+                    formulationId = "frm:metoprolol:tablet:er:47_5mg",
+                    genericNameZh = "琥珀酸美托洛尔缓释片 (47.5mg)",
+                    genericNameEn = "Metoprolol Succinate Extended-Release Tablet 47.5mg",
+                    dosageForm = "缓释片",
+                    releaseMechanism = ReleaseMechanism.ER,
+                    route = "ORAL",
+                    isCompound = false,
+                    halfLifeHours = 4.0,
+                    tmaxHours = 7.0,
+                    releaseDurationHours = 20.0,
+                    bioavailabilityFraction = 0.40,
+                    pkRole = ClinicalPkRole.EXTENDED_RELEASE
+                ),
+                ClinicalFormulationDto(
+                    formulationId = "frm:metoprolol:tablet:ir:25mg",
+                    genericNameZh = "酒石酸美托洛尔片(25mg)",
+                    genericNameEn = "Metoprolol Tartrate Tablets (25mg)",
+                    dosageForm = "片剂",
+                    releaseMechanism = ReleaseMechanism.IR,
+                    route = "ORAL",
+                    isCompound = false,
+                    halfLifeHours = 4.0,
+                    tmaxHours = 1.5,
+                    releaseDurationHours = 0.0,
+                    bioavailabilityFraction = 0.50,
+                    pkRole = ClinicalPkRole.STANDARD
+                )
+            ),
+            components = listOf(
+                FormulationComponentDto("frm:metoprolol:tablet:er:25mg", "moi:metoprolol", 25.0, "mg", 25.0, 0),
+                FormulationComponentDto("frm:metoprolol:tablet:er:47_5mg", "moi:metoprolol", 47.5, "mg", 47.5, 0),
+                FormulationComponentDto("frm:metoprolol:tablet:ir:25mg", "moi:metoprolol", 25.0, "mg", 25.0, 0)
+            )
+        )
+
+        val mergedZh = ClinicalCatalogSubstanceAdapter.merge(base, snapshot, isZh = true)
+        val mergedEn = ClinicalCatalogSubstanceAdapter.merge(base, snapshot, isZh = false)
+
+        // 原 IR 基础条目保留原键并挂载 moietyId / formulationId，且两种 ER 规格去规格合并为 1 条
+        val irSub = mergedZh.substancesMap["Metoprolol"]!!
+        assertEquals("moi:metoprolol", irSub.clinicalMoietyId)
+        assertEquals("frm:metoprolol:tablet:ir:25mg", irSub.clinicalFormulationId)
+        assertEquals("IR", irSub.clinicalReleaseMechanism)
+
+        val erSubs = mergedZh.substances.filter {
+            it.clinicalMoietyId == "moi:metoprolol" && it.clinicalReleaseMechanism == "ER"
+        }
+        assertEquals("Two ER strengths must collapse into one derived ER substance", 1, erSubs.size)
+        val erSub = erSubs.single()
+        assertEquals("Metoprolol Succinate Extended-Release Tablet", erSub.name)
+        assertEquals(20.0, erSub.pharmacokinetics!!.releaseDurationHours!!, 1e-6)
+        assertEquals(ClinicalPkRole.EXTENDED_RELEASE.name, erSub.pharmacokinetics!!.pkRole)
+        assertTrue(erSub.pharmacokinetics!!.cypEnzymes.any { it.contains("CYP2D6") })
+        assertTrue(erSub.commonNames.contains("琥珀酸美托洛尔缓释片"))
+        assertNotNull(
+            "ER derived substance should provide sustained ROA duration for timeline",
+            erSub.getRoa(AdministrationRoute.ORAL)?.roaDuration?.total
+        )
+        assertTrue(
+            erSub.getRoa(AdministrationRoute.ORAL)!!.roaDuration!!.total!!.max!! >= 18f
+        )
+
+        // 英文模式下衍生条目无 CJK 泄漏
+        val erEn = mergedEn.substancesMap["Metoprolol Succinate Extended-Release Tablet"]!!
+        assertFalse(cjkRegex.containsMatchIn(erEn.name))
+        assertFalse(cjkRegex.containsMatchIn(erEn.summary.orEmpty()))
+        assertFalse(cjkRegex.containsMatchIn(erEn.dosageRemark.orEmpty()))
+        assertTrue(erEn.commonNames.none { cjkRegex.containsMatchIn(it) })
     }
 }

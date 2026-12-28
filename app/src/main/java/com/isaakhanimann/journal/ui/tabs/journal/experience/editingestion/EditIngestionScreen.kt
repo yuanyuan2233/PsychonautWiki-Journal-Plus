@@ -51,6 +51,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -58,6 +59,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -83,6 +85,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.catalog.FormulationReleaseOption
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.ui.YOU
 import com.isaakhanimann.journal.ui.tabs.journal.addingestion.dose.StandardDeviationExplanation
@@ -138,6 +141,9 @@ fun EditIngestionScreen(
         otherCustomUnits = viewModel.otherCustomUnits.collectAsState().value,
         isConfirmed = viewModel.isConfirmed,
         onChangeIsConfirmed = viewModel::onChangeIsConfirmed,
+        formulationOptions = viewModel.formulationOptions,
+        selectedFormulationOption = viewModel.selectedFormulationOption,
+        onSelectFormulationOption = viewModel::onSelectFormulationOption,
         addIngestionWithClonedTime = {
             viewModel.saveClonedIngestionTime()
             navigateBack()
@@ -222,6 +228,9 @@ fun EditIngestionScreen(
     addIngestionWithClonedTime: () -> Unit,
     isConfirmed: Boolean = true,
     onChangeIsConfirmed: (Boolean) -> Unit = {},
+    formulationOptions: List<FormulationReleaseOption> = emptyList(),
+    selectedFormulationOption: FormulationReleaseOption? = null,
+    onSelectFormulationOption: (FormulationReleaseOption) -> Unit = {},
 ) {
     var isPresentingBottomSheet by rememberSaveable { mutableStateOf(false) }
     val skipPartiallyExpanded by remember { mutableStateOf(false) }
@@ -419,6 +428,62 @@ fun EditIngestionScreen(
                 customUnit?.let {
                     if (it.note.isNotBlank()) {
                         Text("${it.name}: ${it.note}")
+                    }
+                }
+            }
+            if (formulationOptions.size >= 2) {
+                CardWithTitle(title = stringResource(R.string.journal_release_formulation_title)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.journal_release_formulation_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        formulationOptions.forEach { option ->
+                            val isSelected = selectedFormulationOption?.formulationId == option.formulationId ||
+                                selectedFormulationOption?.releaseBucketKey == option.releaseBucketKey
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectFormulationOption(option) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { onSelectFormulationOption(option) }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = option.displayName,
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { onSelectFormulationOption(option) },
+                                            label = {
+                                                Text(
+                                                    text = option.badgeLabel,
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                    option.pkHint?.let { hint ->
+                                        Text(
+                                            text = hint,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

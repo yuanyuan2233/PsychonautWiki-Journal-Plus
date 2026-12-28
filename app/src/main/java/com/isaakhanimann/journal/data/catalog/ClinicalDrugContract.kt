@@ -356,6 +356,7 @@ interface ClinicalDrugCatalogReader {
     suspend fun getFormulationById(formulationId: String): ClinicalFormulationDto? =
         getFormulationDetail(formulationId)?.formulation
     suspend fun getFormulationDetail(formulationId: String): ClinicalFormulationDetailDto?
+    suspend fun findFormulationsByMoietyId(moietyId: String): List<ClinicalFormulationDto> = emptyList()
     suspend fun getVariantById(variantId: String): ManufacturedProductVariantDto?
     suspend fun findVariantsByFormulationId(formulationId: String): List<ManufacturedProductVariantDto>
 
