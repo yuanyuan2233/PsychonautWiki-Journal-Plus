@@ -26,6 +26,20 @@ import com.isaakhanimann.journal.ui.tabs.journal.experience.components.DataForOn
 import com.isaakhanimann.journal.ui.tabs.search.substance.ExperienceLivePkSimulation
 import java.time.Instant
 
+data class ExperiencePkViewportState(
+    val viewportStartEpochSecond: Long = 0L,
+    val viewportEndEpochSecond: Long = 0L,
+    val defaultStartEpochSecond: Long = 0L,
+    val defaultEndEpochSecond: Long = 0L,
+    val scrubEpochSecond: Long = 0L,
+    val nowEpochSecond: Long = 0L,
+    val isViewportAtDefault: Boolean = true,
+    val isScrubPinned: Boolean = false,
+) {
+    val hasValidRange: Boolean
+        get() = viewportEndEpochSecond > viewportStartEpochSecond
+}
+
 data class OneExperienceScreenModel(
     val isFavorite: Boolean,
     val title: String,
@@ -42,6 +56,7 @@ data class OneExperienceScreenModel(
     val consumersWithIngestions: List<ConsumerWithIngestions>,
     val dataForEffectLines: List<DataForOneEffectLine>,
     val livePkSimulation: ExperienceLivePkSimulation? = null,
+    val pkViewportState: ExperiencePkViewportState = ExperiencePkViewportState(),
     val includePkCarryover: Boolean = true,
     val enzymaticDdiFindings: List<EnzymaticDdiFinding> = emptyList(),
 )

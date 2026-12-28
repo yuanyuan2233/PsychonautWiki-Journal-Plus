@@ -21,6 +21,7 @@ package com.isaakhanimann.journal.ui.tabs.journal.experience
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,10 +31,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.NoteAdd
 import androidx.compose.material.icons.filled.Add
@@ -157,6 +160,7 @@ fun ExperienceScreen(
         consumersWithIngestions = viewModel.consumersWithIngestionsFlow.collectAsState().value,
         dataForEffectLines = viewModel.dataForEffectTimelinesFlow.collectAsState().value,
         livePkSimulation = viewModel.livePkSimulationFlow.collectAsState().value,
+        pkViewportState = viewModel.pkViewportStateFlow.collectAsState().value,
         includePkCarryover = viewModel.includePkCarryoverFlow.collectAsState().value,
         enzymaticDdiFindings = viewModel.enzymaticDdiFindingsFlow.collectAsState().value,
     )
@@ -191,6 +195,10 @@ fun ExperienceScreen(
         onConfirmRoutineIngestion = viewModel::confirmRoutineIngestion,
         onSkipRoutineIngestion = viewModel::skipRoutineIngestion,
         onToggleIncludePkCarryover = viewModel::setIncludePkCarryover,
+        onPanPkSeconds = viewModel::panPkViewportBySeconds,
+        onZoomPk = viewModel::zoomPkViewport,
+        onScrubPkChange = viewModel::updatePkScrubEpochSecond,
+        onResetPkViewport = viewModel::resetPkViewport,
     )
 }
 
@@ -256,6 +264,10 @@ fun ExperienceScreen(
     onConfirmRoutineIngestion: (Int) -> Unit = {},
     onSkipRoutineIngestion: (Int) -> Unit = {},
     onToggleIncludePkCarryover: (Boolean) -> Unit = {},
+    onPanPkSeconds: (Long) -> Unit = {},
+    onZoomPk: (scaleFactor: Float, anchorFraction: Float) -> Unit = { _, _ -> },
+    onScrubPkChange: (Long) -> Unit = {},
+    onResetPkViewport: () -> Unit = {},
 ) {
     var pendingUnconfirmedIngestion by remember { mutableStateOf<Ingestion?>(null) }
 
@@ -317,6 +329,10 @@ fun ExperienceScreen(
                 isOralDisclaimerHidden = isOralDisclaimerHidden,
                 onChangeIsOralDisclaimerHidden = onChangeIsOralDisclaimerHidden,
                 onToggleIncludePkCarryover = onToggleIncludePkCarryover,
+                onPanPkSeconds = onPanPkSeconds,
+                onZoomPk = onZoomPk,
+                onScrubPkChange = onScrubPkChange,
+                onResetPkViewport = onResetPkViewport,
             )
             if (oneExperienceScreenModel.ingestionElements.isNotEmpty()) {
                 MyIngestionList(
@@ -795,11 +811,19 @@ private fun MyTimelineSection(
     isOralDisclaimerHidden: Boolean,
     onChangeIsOralDisclaimerHidden: (Boolean) -> Unit,
     onToggleIncludePkCarryover: (Boolean) -> Unit = {},
+    onPanPkSeconds: (Long) -> Unit = {},
+    onZoomPk: (scaleFactor: Float, anchorFraction: Float) -> Unit = { _, _ -> },
+    onScrubPkChange: (Long) -> Unit = {},
+    onResetPkViewport: () -> Unit = {},
 ) {
     val livePkSim = oneExperienceScreenModel.livePkSimulation
+    val pkViewportState = oneExperienceScreenModel.pkViewportState
     val includeCarryover = oneExperienceScreenModel.includePkCarryover
-    val hasLivePk = livePkSim != null && (livePkSim.profiles.isNotEmpty() || !includeCarryover)
-    val isZh = SubstanceLocalizationHelper.isChinese()
+    val hasLivePk = livePkSim != null && (
+        livePkSim.profiles.isNotEmpty() ||
+            !includeCarryover ||
+            !pkViewportState.isViewportAtDefault
+        )
 
     when (timelineDisplayOption) {
         TimelineDisplayOption.Hidden -> {}
@@ -811,8 +835,13 @@ private fun MyTimelineSection(
                     firstIngestionTime = oneExperienceScreenModel.firstIngestionTime,
                     timeDisplayOption = timeDisplayOption,
                     verticalCardPadding = verticalCardPadding,
+                    viewportState = pkViewportState,
                     includeCarryover = includeCarryover,
                     onToggleIncludeCarryover = onToggleIncludePkCarryover,
+                    onPanSeconds = onPanPkSeconds,
+                    onZoom = onZoomPk,
+                    onScrubChange = onScrubPkChange,
+                    onResetViewport = onResetPkViewport,
                     onExpandPkPanorama = navigateToPkPanorama,
                 )
             }
@@ -824,8 +853,13 @@ private fun MyTimelineSection(
                     firstIngestionTime = oneExperienceScreenModel.firstIngestionTime,
                     timeDisplayOption = timeDisplayOption,
                     verticalCardPadding = verticalCardPadding,
+                    viewportState = pkViewportState,
                     includeCarryover = includeCarryover,
                     onToggleIncludeCarryover = onToggleIncludePkCarryover,
+                    onPanSeconds = onPanPkSeconds,
+                    onZoom = onZoomPk,
+                    onScrubChange = onScrubPkChange,
+                    onResetViewport = onResetPkViewport,
                     onExpandPkPanorama = navigateToPkPanorama,
                 )
             }
@@ -837,102 +871,173 @@ private fun MyTimelineSection(
                     if (hasLivePk) ExperienceTimelineMode.DUAL else ExperienceTimelineMode.SUBJECTIVE_ONLY
                 )
             }
+            val showSubjective = !hasLivePk || timelineMode != ExperienceTimelineMode.PK_ONLY
+            val showPk = hasLivePk && timelineMode != ExperienceTimelineMode.SUBJECTIVE_ONLY
+
             ElevatedCard(modifier = Modifier.padding(vertical = verticalCardPadding)) {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = horizontalPadding, end = 4.dp, top = 4.dp, bottom = 2.dp)
                 ) {
-                    CardTitle(title = stringResource(R.string.journal_effect_timeline))
-                    Row {
-                        TextButton(onClick = navigateToExplainTimeline) {
-                            Text(text = stringResource(R.string.journal_action_info))
-                        }
-                        IconButton(onClick = { navigateToTimelineScreen(YOU) }) {
-                            Icon(
-                                Icons.Default.OpenInFull,
-                                contentDescription = stringResource(R.string.journal_action_expand_timeline)
-                            )
+                    Text(
+                        text = stringResource(R.string.journal_effect_timeline),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (showSubjective) {
+                            TextButton(onClick = navigateToExplainTimeline) {
+                                Text(text = stringResource(R.string.journal_action_info))
+                            }
+                            IconButton(onClick = { navigateToTimelineScreen(YOU) }) {
+                                Icon(
+                                    Icons.Default.OpenInFull,
+                                    contentDescription = stringResource(R.string.journal_action_expand_timeline)
+                                )
+                            }
+                        } else if (showPk) {
+                            IconButton(onClick = navigateToPkPanorama) {
+                                Icon(
+                                    Icons.Default.OpenInFull,
+                                    contentDescription = stringResource(R.string.pk_live_cd_expand)
+                                )
+                            }
                         }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Column(
                     modifier = Modifier
-                        .padding(horizontal = horizontalPadding)
-                        .padding(bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (hasLivePk) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = timelineMode == ExperienceTimelineMode.DUAL,
-                                onClick = { timelineMode = ExperienceTimelineMode.DUAL },
-                                label = {
-                                    Text(stringResource(R.string.experience_timeline_mode_dual))
-                                }
-                            )
-                            FilterChip(
-                                selected = timelineMode == ExperienceTimelineMode.PK_ONLY,
-                                onClick = { timelineMode = ExperienceTimelineMode.PK_ONLY },
-                                label = {
-                                    Text(stringResource(R.string.experience_timeline_mode_pk_only))
-                                }
-                            )
-                            FilterChip(
-                                selected = timelineMode == ExperienceTimelineMode.SUBJECTIVE_ONLY,
-                                onClick = { timelineMode = ExperienceTimelineMode.SUBJECTIVE_ONLY },
-                                label = {
-                                    Text(stringResource(R.string.experience_timeline_mode_subjective_only))
-                                }
-                            )
-                        }
+                        ExperienceTimelineModeBar(
+                            selectedMode = timelineMode,
+                            onSelectMode = { timelineMode = it },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
-                    if (!hasLivePk || timelineMode != ExperienceTimelineMode.PK_ONLY) {
+                    if (showSubjective) {
                         AllTimelines(
                             model = timelineModel,
                             timeDisplayOption = timeDisplayOption,
                             isShowingCurrentTime = true,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(200.dp)
+                                .height(196.dp)
                         )
                         val hasOralIngestion =
                             oneExperienceScreenModel.ingestionElements.any { it.ingestionWithCompanionAndCustomUnit.ingestion.administrationRoute == AdministrationRoute.ORAL }
                         if (hasOralIngestion && !isOralDisclaimerHidden) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
                                     text = stringResource(R.string.journal_oral_stomach_disclaimer),
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(onClick = { onChangeIsOralDisclaimerHidden(true) }) {
+                                IconButton(
+                                    onClick = { onChangeIsOralDisclaimerHidden(true) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = stringResource(R.string.journal_action_close_disclaimer)
+                                        contentDescription = stringResource(R.string.journal_action_close_disclaimer),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (hasLivePk && timelineMode == ExperienceTimelineMode.DUAL) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    if (showSubjective && showPk) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
 
-                    if (hasLivePk && timelineMode != ExperienceTimelineMode.SUBJECTIVE_ONLY) {
+                    if (showPk) {
                         ExperiencePkTimelineContent(
                             simulation = livePkSim!!,
                             firstIngestionTime = oneExperienceScreenModel.firstIngestionTime,
                             timeDisplayOption = timeDisplayOption,
                             modifier = Modifier.fillMaxWidth(),
+                            viewportState = pkViewportState,
                             includeCarryover = includeCarryover,
+                            showSectionHeader = showSubjective,
                             onToggleIncludeCarryover = onToggleIncludePkCarryover,
-                            onExpandPkPanorama = navigateToPkPanorama,
+                            onPanSeconds = onPanPkSeconds,
+                            onZoom = onZoomPk,
+                            onScrubChange = onScrubPkChange,
+                            onResetViewport = onResetPkViewport,
+                            onExpandPkPanorama = if (showSubjective) navigateToPkPanorama else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExperienceTimelineModeBar(
+    selectedMode: ExperienceTimelineMode,
+    onSelectMode: (ExperienceTimelineMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val items = listOf(
+                ExperienceTimelineMode.DUAL to R.string.experience_pk_mode_dual_short,
+                ExperienceTimelineMode.PK_ONLY to R.string.experience_pk_mode_pk_short,
+                ExperienceTimelineMode.SUBJECTIVE_ONLY to R.string.experience_pk_mode_subjective_short,
+            )
+            items.forEach { (mode, labelRes) ->
+                val selected = selectedMode == mode
+                Surface(
+                    onClick = { onSelectMode(mode) },
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        Color.Transparent
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

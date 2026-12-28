@@ -1292,7 +1292,7 @@ fun SubstanceExpandedDetailChart(
     }
 }
 
-private fun computeViewportPeakNormalized(
+internal fun computeViewportPeakNormalized(
     profiles: List<SubstanceLivePkProfile>,
     showUnadjustedDdiBaseline: Boolean,
     viewportStartEpochSecond: Long,
@@ -1328,7 +1328,7 @@ private fun computeViewportPeakNormalized(
     return peak.coerceIn(0f, 1f)
 }
 
-private fun resolveMgPerNormalizedUnit(profile: SubstanceLivePkProfile): Double? {
+internal fun resolveMgPerNormalizedUnit(profile: SubstanceLivePkProfile): Double? {
     val refPoint = profile.totalActivePoints
         .filter { it.normalizedValue > 0.01f && it.activeEquivalentMg != null && it.activeEquivalentMg > 0.0 }
         .maxByOrNull { it.normalizedValue }
@@ -1337,7 +1337,7 @@ private fun resolveMgPerNormalizedUnit(profile: SubstanceLivePkProfile): Double?
     return (mg / refPoint.normalizedValue.toDouble()).takeIf { it.isFinite() && it > 0.0 }
 }
 
-private fun DrawScope.drawDoseEventMarker(
+internal fun DrawScope.drawDoseEventMarker(
     center: Offset,
     subColor: Color,
     surfaceColor: Color,
@@ -1376,7 +1376,7 @@ private fun DrawScope.drawDoseEventMarker(
  * - 单指轻点或长按拖动：临时定格/滑动游标时刻查看各药精准数值；
  * - 双指捏合：以手势中心为焦点自由缩放时间跨度。
  */
-private fun Modifier.pkTimelineGestures(
+internal fun Modifier.pkTimelineGestures(
     plotLeftPx: () -> Float,
     plotWidthPx: () -> Float,
     viewportStartEpochSecond: () -> Long,
@@ -1501,7 +1501,7 @@ private fun Modifier.pkTimelineGestures(
     }
 }
 
-private fun DrawScope.drawPkSeriesInViewport(
+internal fun DrawScope.drawPkSeriesInViewport(
     points: List<PkPoint>,
     bufferStartEpochSecond: Long,
     viewportStartEpochSecond: Long,
@@ -1587,7 +1587,7 @@ private fun DrawScope.drawPkSeriesInViewport(
     )
 }
 
-private fun DrawScope.drawViewportBackdropAndAxes(
+internal fun DrawScope.drawViewportBackdropAndAxes(
     plotLeft: Float,
     padTop: Float,
     plotW: Float,
@@ -1673,7 +1673,7 @@ private fun DrawScope.drawViewportBackdropAndAxes(
     }
 }
 
-private fun DrawScope.drawXAxisLabels(
+internal fun DrawScope.drawXAxisLabels(
     plotLeft: Float,
     labelTop: Float,
     plotW: Float,
@@ -1698,7 +1698,7 @@ private fun DrawScope.drawXAxisLabels(
     }
 }
 
-private fun DrawScope.drawNowAndCursorMarkers(
+internal fun DrawScope.drawNowAndCursorMarkers(
     plotLeft: Float,
     padTop: Float,
     plotW: Float,
@@ -1777,8 +1777,28 @@ internal fun computeNiceTimeTicks(
     val timeFmt = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
     val ticks = mutableListOf<AxisTimeTick>()
 
-    if (spanHours <= 72.0) {
+    if (spanHours <= 3.5) {
+        val stepMinutes = 30L
+        val midnight = startZdt.toLocalDate().atStartOfDay(zoneId)
+        val minutesSinceMidnight = ((viewportStartEpochSecond - midnight.toEpochSecond()).coerceAtLeast(0L)) / 60L
+        val firstStepIndex = (minutesSinceMidnight / stepMinutes) + 1L
+        var current = midnight.plusMinutes(firstStepIndex * stepMinutes)
+        while (current.toEpochSecond() <= safeEnd) {
+            val epoch = current.toEpochSecond()
+            if (epoch >= viewportStartEpochSecond) {
+                val frac = ((epoch - viewportStartEpochSecond) / spanSeconds).toFloat().coerceIn(0f, 1f)
+                val label = if (current.hour == 0 && current.minute == 0) {
+                    current.format(dayFmt)
+                } else {
+                    current.format(timeFmt)
+                }
+                ticks.add(AxisTimeTick(epoch, frac, label))
+            }
+            current = current.plusMinutes(stepMinutes)
+        }
+    } else if (spanHours <= 72.0) {
         val stepHours: Long = when {
+            spanHours <= 6.5 -> 1L
             spanHours <= 10.0 -> 2L
             spanHours <= 18.0 -> 3L
             spanHours <= 40.0 -> 6L

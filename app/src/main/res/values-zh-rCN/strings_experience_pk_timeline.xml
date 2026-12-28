@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="experience_pk_mode_dual_short">双视图</string>
+    <string name="experience_pk_mode_pk_short">血药曲线</string>
+    <string name="experience_pk_mode_subjective_short">主观药效</string>
+    <string name="experience_pk_section_subtitle">实时血药曲线</string>
+    <string name="experience_pk_carryover_short">含残留</string>
+    <string name="experience_pk_current_only_short">仅本次</string>
+    <string name="experience_pk_zoom_in_cd">放大时间轴</string>
+    <string name="experience_pk_zoom_out_cd">缩小时间轴</string>
+    <string name="experience_pk_reset_viewport">重置</string>
+    <string name="experience_pk_empty_panned">该时段暂无有效血药曲线</string>
+    <string name="experience_pk_back_to_experience">回到本次体验</string>
+    <string name="experience_pk_gesture_hint">左右拖动平移 · 双指缩放 · 点按查看数值</string>
+</resources>

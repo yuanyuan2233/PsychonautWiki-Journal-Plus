@@ -50,6 +50,7 @@ import com.isaakhanimann.journal.ui.tabs.journal.experience.components.getStreng
 import com.isaakhanimann.journal.ui.tabs.journal.experience.models.ConsumerWithIngestions
 import com.isaakhanimann.journal.ui.tabs.journal.experience.models.CumulativeDose
 import com.isaakhanimann.journal.ui.tabs.journal.experience.models.CumulativeRouteAndDose
+import com.isaakhanimann.journal.ui.tabs.journal.experience.models.ExperiencePkViewportState
 import com.isaakhanimann.journal.ui.tabs.journal.experience.models.IngestionElement
 import com.isaakhanimann.journal.ui.tabs.journal.experience.models.InteractionExplanation
 import com.isaakhanimann.journal.ui.tabs.journal.experience.timeline.AllTimelinesModel
@@ -60,6 +61,14 @@ import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import com.isaakhanimann.journal.ui.tabs.search.substance.ExperienceLivePkSimulation
 import com.isaakhanimann.journal.ui.tabs.search.substance.LivePkTimelineAssembler
+import com.isaakhanimann.journal.ui.tabs.stats.pk.PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS
+import com.isaakhanimann.journal.ui.tabs.stats.pk.PK_MAX_PAN_OFFSET_SECONDS
+import com.isaakhanimann.journal.ui.tabs.stats.pk.PK_MAX_VIEWPORT_SPAN_SECONDS
+import com.isaakhanimann.journal.ui.tabs.stats.pk.computeBufferGridSteps
+import com.isaakhanimann.journal.ui.tabs.stats.pk.computeSimulationBufferBounds
+import com.isaakhanimann.journal.ui.tabs.stats.pk.computeZoomedViewport
+import com.isaakhanimann.journal.ui.tabs.stats.pk.shouldRecenterSimulationBuffer
+import kotlin.math.abs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -103,8 +112,101 @@ class ExperienceViewModel @Inject constructor(
     private val _includePkCarryoverFlow = MutableStateFlow(true)
     val includePkCarryoverFlow: StateFlow<Boolean> = _includePkCarryoverFlow.asStateFlow()
 
+    /** 用户手动平移/缩放后的血药视口 (startEpochSec, endEpochSec)；null 表示跟随体验默认窗口。 */
+    private val _pkCustomViewportFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+
+    /** 后台预计算模拟缓冲区间；仅在逼近边缘或大幅缩放时刷新，保证拖动 60fps 零卡顿。 */
+    private val _pkBufferOverrideFlow = MutableStateFlow<Pair<Long, Long>?>(null)
+
+    /** 用户点击/长按定格的游标时间戳；null 表示自动跟读（默认视口盯住此刻或视口中心）。 */
+    private val _pkScrubEpochFlow = MutableStateFlow<Long?>(null)
+
+    @Volatile
+    private var latestDefaultPkViewport: Pair<Long, Long>? = null
+
+    @Volatile
+    private var latestPkBufferBounds: Pair<Long, Long>? = null
+
+    @Volatile
+    private var latestNowEpochSecond: Long = Instant.now().epochSecond
+
+    @Volatile
+    private var hasEverHadPkSimulation: Boolean = false
+
     fun setIncludePkCarryover(include: Boolean) {
         _includePkCarryoverFlow.value = include
+    }
+
+    fun updatePkScrubEpochSecond(epochSecond: Long) {
+        val (vpStart, vpEnd) = _pkCustomViewportFlow.value ?: latestDefaultPkViewport ?: return
+        _pkScrubEpochFlow.value = epochSecond.coerceIn(vpStart, vpEnd.coerceAtLeast(vpStart + 3600L))
+    }
+
+    fun panPkViewportBySeconds(deltaSeconds: Long) {
+        if (deltaSeconds == 0L) return
+        val defaultBounds = latestDefaultPkViewport ?: return
+        val (curStart, curEnd) = _pkCustomViewportFlow.value ?: defaultBounds
+        val span = (curEnd - curStart).coerceAtLeast(PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS)
+        val anchorEpoch = maxOf(latestNowEpochSecond, defaultBounds.first)
+        val minStart = anchorEpoch - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = anchorEpoch + PK_MAX_PAN_OFFSET_SECONDS - span
+        val newStart = (curStart + deltaSeconds).coerceIn(minStart, maxStart)
+        val newEnd = newStart + span
+        _pkCustomViewportFlow.value = newStart to newEnd
+        _pkScrubEpochFlow.value = null
+        maybeRecenterPkBuffer(newStart, newEnd)
+    }
+
+    fun zoomPkViewport(scaleFactor: Float, anchorFraction: Float) {
+        if (!scaleFactor.isFinite() || abs(scaleFactor - 1f) < 0.002f) return
+        val defaultBounds = latestDefaultPkViewport ?: return
+        val (curStart, curEnd) = _pkCustomViewportFlow.value ?: defaultBounds
+        val (rawStart, rawEnd) = computeZoomedViewport(
+            currentStartEpochSecond = curStart,
+            currentEndEpochSecond = curEnd,
+            scaleFactor = scaleFactor,
+            anchorFraction = anchorFraction,
+            minSpanSeconds = PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS,
+            maxSpanSeconds = PK_MAX_VIEWPORT_SPAN_SECONDS,
+        )
+        val span = (rawEnd - rawStart).coerceAtLeast(PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS)
+        val anchorEpoch = maxOf(latestNowEpochSecond, defaultBounds.first)
+        val minStart = anchorEpoch - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = anchorEpoch + PK_MAX_PAN_OFFSET_SECONDS - span
+        val newStart = rawStart.coerceIn(minStart, maxStart)
+        val newEnd = newStart + span
+        _pkCustomViewportFlow.value = newStart to newEnd
+        _pkScrubEpochFlow.value?.let { currentScrub ->
+            if (currentScrub !in newStart..newEnd) {
+                _pkScrubEpochFlow.value = null
+            }
+        }
+        maybeRecenterPkBuffer(newStart, newEnd)
+    }
+
+    fun resetPkViewport() {
+        _pkCustomViewportFlow.value = null
+        _pkBufferOverrideFlow.value = null
+        _pkScrubEpochFlow.value = null
+    }
+
+    private fun maybeRecenterPkBuffer(viewportStart: Long, viewportEnd: Long) {
+        val currentBuffer = _pkBufferOverrideFlow.value ?: latestPkBufferBounds
+        if (currentBuffer == null || shouldRecenterSimulationBuffer(
+                viewportStartEpochSecond = viewportStart,
+                viewportEndEpochSecond = viewportEnd,
+                bufferStartEpochSecond = currentBuffer.first,
+                bufferEndEpochSecond = currentBuffer.second,
+            )
+        ) {
+            val newBuffer = computeSimulationBufferBounds(
+                viewportStartEpochSecond = viewportStart,
+                viewportEndEpochSecond = viewportEnd,
+                minSidePadSeconds = EXPERIENCE_PK_BUFFER_MIN_SIDE_PAD_SECONDS,
+            )
+            latestPkBufferBounds = newBuffer
+            _pkBufferOverrideFlow.value = newBuffer
+        }
     }
 
     private val allCustomSubstancesFlow: Flow<List<CustomSubstance>> =
@@ -416,8 +518,20 @@ class ExperienceViewModel @Inject constructor(
         val activeDdiFindings: List<EnzymaticDdiFinding> = emptyList(),
     )
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val pkWindowStateFlow: StateFlow<PkWindowState> = combine(
+    private data class PkBufferSpec(
+        val defaultStartEpochSecond: Long,
+        val defaultEndEpochSecond: Long,
+        val bufferStartEpochSecond: Long,
+        val bufferEndEpochSecond: Long,
+        val gridSteps: Int,
+        val isCustomBuffer: Boolean,
+    )
+
+    private val minuteNowFlow: Flow<Long> = currentTimeFlow
+        .map { now -> (now.epochSecond / 60L) * 60L }
+        .distinctUntilChanged()
+
+    private val defaultPkWindowFlow: Flow<Pair<Long, Long>?> = combine(
         sortedIngestionsWithCompanionsFlow,
         experienceFlow
     ) { ingestions, exp ->
@@ -425,41 +539,80 @@ class ExperienceViewModel @Inject constructor(
         if (myIngestions.isEmpty()) {
             if (ingestions.isNotEmpty()) return@combine null
             val fallbackAnchor = exp?.sortDate ?: return@combine null
-            val winStart = fallbackAnchor.minus(1, ChronoUnit.HOURS)
-            val winEnd = fallbackAnchor.plus(24, ChronoUnit.HOURS)
-            return@combine winStart to winEnd
+            val winStart = fallbackAnchor.minus(1, ChronoUnit.HOURS).epochSecond
+            val winEnd = fallbackAnchor.plus(24, ChronoUnit.HOURS).epochSecond
+            val bounds = winStart to winEnd
+            latestDefaultPkViewport = bounds
+            return@combine bounds
         }
         val firstTime = myIngestions.minOf { it.ingestion.time }
         val lastTime = myIngestions.maxOf { it.ingestion.endTime ?: it.ingestion.time }
-        val winStart = firstTime.minus(1, ChronoUnit.HOURS)
-        val plusFirst = firstTime.plus(24, ChronoUnit.HOURS)
-        val plusLast = lastTime.plus(18, ChronoUnit.HOURS)
-        val winEnd = if (plusLast.isAfter(plusFirst)) plusLast else plusFirst
-        winStart to winEnd
-    }
-        .distinctUntilChanged()
-        .flatMapLatest { window ->
-            if (window == null) {
+        val winStart = firstTime.minus(1, ChronoUnit.HOURS).epochSecond
+        val plusFirst = firstTime.plus(24, ChronoUnit.HOURS).epochSecond
+        val plusLast = lastTime.plus(18, ChronoUnit.HOURS).epochSecond
+        val winEnd = maxOf(plusFirst, plusLast)
+        val bounds = winStart to winEnd
+        latestDefaultPkViewport = bounds
+        bounds
+    }.distinctUntilChanged()
+
+    private val pkBufferSpecFlow: Flow<PkBufferSpec?> = combine(
+        defaultPkWindowFlow,
+        _pkBufferOverrideFlow,
+    ) { defaultWindow, overrideBounds ->
+        if (defaultWindow == null) return@combine null
+        val (defaultStart, defaultEnd) = defaultWindow
+        val (bufStart, bufEnd) = overrideBounds ?: computeSimulationBufferBounds(
+            viewportStartEpochSecond = defaultStart,
+            viewportEndEpochSecond = defaultEnd,
+            minSidePadSeconds = EXPERIENCE_PK_BUFFER_MIN_SIDE_PAD_SECONDS,
+        )
+        latestPkBufferBounds = bufStart to bufEnd
+        val refViewportSpan = _pkCustomViewportFlow.value?.let { (s, e) -> (e - s).coerceAtLeast(3600L) }
+            ?: (defaultEnd - defaultStart).coerceAtLeast(3600L)
+        val gridSteps = computeBufferGridSteps(
+            baseGridSteps = 180,
+            viewportSpanSeconds = refViewportSpan,
+            bufferSpanSeconds = (bufEnd - bufStart).coerceAtLeast(3600L),
+        )
+        PkBufferSpec(
+            defaultStartEpochSecond = defaultStart,
+            defaultEndEpochSecond = defaultEnd,
+            bufferStartEpochSecond = bufStart,
+            bufferEndEpochSecond = bufEnd,
+            gridSteps = gridSteps,
+            isCustomBuffer = overrideBounds != null,
+        )
+    }.distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val pkWindowStateFlow: StateFlow<PkWindowState> = pkBufferSpecFlow
+        .flatMapLatest { spec ->
+            if (spec == null) {
                 flowOf(PkWindowState())
             } else {
-                val (winStart, winEnd) = window
-                val lookbackStart = winStart.minus(
+                val bufStartInstant = Instant.ofEpochSecond(spec.bufferStartEpochSecond)
+                val bufEndInstant = Instant.ofEpochSecond(spec.bufferEndEpochSecond)
+                val lookbackStart = bufStartInstant.minus(
                     SmartExperienceSelector.MAX_PK_CARRYOVER_LOOKBACK_HOURS,
                     ChronoUnit.HOURS
                 )
-                val minuteNowFlow = currentTimeFlow
-                    .map { now -> (now.epochSecond / 60L) * 60L }
-                    .distinctUntilChanged()
+                val effectiveNowFlow: Flow<Long> = if (spec.isCustomBuffer) {
+                    flowOf(latestNowEpochSecond)
+                } else {
+                    minuteNowFlow
+                }
                 combine(
                     experienceRepo.getIngestionsWithExperiencesFlow(
                         fromInstant = lookbackStart,
-                        toInstant = winEnd.plusSeconds(1)
+                        toInstant = bufEndInstant.plusSeconds(1)
                     ),
                     allSubstanceCompanionsFlow,
-                    minuteNowFlow,
+                    effectiveNowFlow,
                     _includePkCarryoverFlow,
                     pkContextFlow,
                 ) { windowIngestions, companions, nowMinuteEpoch, includeCarryover, pkContext ->
+                    latestNowEpochSecond = nowMinuteEpoch
                     val (customSubstances, pkCustomizations, enabledExtraInteractions) = pkContext
                     val assembled = livePkTimelineAssembler.assemble(
                         windowIngestions = windowIngestions,
@@ -467,16 +620,30 @@ class ExperienceViewModel @Inject constructor(
                         customSubstances = customSubstances,
                         pkCustomizations = pkCustomizations,
                         enabledExtraInteractions = enabledExtraInteractions,
-                        windowStartEpochSecond = winStart.epochSecond,
-                        windowEndEpochSecond = winEnd.epochSecond,
+                        windowStartEpochSecond = spec.bufferStartEpochSecond,
+                        windowEndEpochSecond = spec.bufferEndEpochSecond,
                         currentTimeEpochSecond = nowMinuteEpoch,
                         consumerName = null,
                         currentExperienceId = experienceId,
                         includeCarryover = includeCarryover,
                         includeUnconfirmedRoutineDoses = false,
+                        gridSteps = spec.gridSteps,
                     )
+                    if (assembled.simulation != null && assembled.simulation.profiles.isNotEmpty()) {
+                        hasEverHadPkSimulation = true
+                    }
+                    val effectiveSimulation = assembled.simulation ?: if (hasEverHadPkSimulation && _pkCustomViewportFlow.value != null) {
+                        ExperienceLivePkSimulation(
+                            windowStartEpochSecond = spec.bufferStartEpochSecond,
+                            windowEndEpochSecond = spec.bufferEndEpochSecond,
+                            currentTimeEpochSecond = nowMinuteEpoch,
+                            profiles = emptyList(),
+                        )
+                    } else {
+                        null
+                    }
                     PkWindowState(
-                        simulation = assembled.simulation,
+                        simulation = effectiveSimulation,
                         activeDdiFindings = assembled.activeDdiFindings,
                     )
                 }
@@ -488,6 +655,45 @@ class ExperienceViewModel @Inject constructor(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000)
         )
+
+    val pkViewportStateFlow: StateFlow<ExperiencePkViewportState> = combine(
+        defaultPkWindowFlow,
+        _pkCustomViewportFlow,
+        _pkScrubEpochFlow,
+        minuteNowFlow,
+    ) { defaultWindow, customViewport, scrubEpoch, liveNowEpoch ->
+        latestNowEpochSecond = liveNowEpoch
+        if (defaultWindow == null) {
+            ExperiencePkViewportState(nowEpochSecond = liveNowEpoch)
+        } else {
+            val (defaultStart, defaultEnd) = defaultWindow
+            val (vpStart, vpEnd) = customViewport ?: defaultWindow
+            val safeVpEnd = vpEnd.coerceAtLeast(vpStart + 3600L)
+            val isAtDefault = customViewport == null || (
+                abs(vpStart - defaultStart) <= 120L &&
+                    abs(safeVpEnd - defaultEnd) <= 120L
+                )
+            val clampedScrub = when {
+                scrubEpoch != null -> scrubEpoch.coerceIn(vpStart, safeVpEnd)
+                isAtDefault && liveNowEpoch in vpStart..safeVpEnd -> liveNowEpoch
+                else -> (vpStart + safeVpEnd) / 2L
+            }
+            ExperiencePkViewportState(
+                viewportStartEpochSecond = vpStart,
+                viewportEndEpochSecond = safeVpEnd,
+                defaultStartEpochSecond = defaultStart,
+                defaultEndEpochSecond = defaultEnd,
+                scrubEpochSecond = clampedScrub,
+                nowEpochSecond = liveNowEpoch,
+                isViewportAtDefault = isAtDefault,
+                isScrubPinned = scrubEpoch != null,
+            )
+        }
+    }.stateIn(
+        initialValue = ExperiencePkViewportState(nowEpochSecond = latestNowEpochSecond),
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000)
+    )
 
     val livePkSimulationFlow: StateFlow<ExperienceLivePkSimulation?> =
         pkWindowStateFlow
@@ -686,6 +892,7 @@ class ExperienceViewModel @Inject constructor(
         )
 
     companion object {
+        internal const val EXPERIENCE_PK_BUFFER_MIN_SIDE_PAD_SECONDS: Long = 3L * 3600L
 
         fun getDataForEffectTimelines(
             ingestionElements: List<IngestionElement>,

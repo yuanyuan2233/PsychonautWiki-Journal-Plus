@@ -13,6 +13,7 @@ import java.time.Instant
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
+const val PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS: Long = 2L * 3600L
 const val PK_MIN_VIEWPORT_SPAN_SECONDS: Long = 6L * 3600L
 const val PK_MAX_VIEWPORT_SPAN_SECONDS: Long = 90L * 24L * 3600L
 const val PK_MAX_PAN_OFFSET_SECONDS: Long = 3650L * 24L * 3600L
@@ -56,9 +57,10 @@ fun computeSimulationBufferBounds(
     viewportStartEpochSecond: Long,
     viewportEndEpochSecond: Long,
     bufferSideMultiplier: Double = 1.5,
+    minSidePadSeconds: Long = 12L * 3600L,
 ): Pair<Long, Long> {
     val span = (viewportEndEpochSecond - viewportStartEpochSecond).coerceAtLeast(3600L)
-    val sidePad = (span * bufferSideMultiplier).roundToLong().coerceAtLeast(12L * 3600L)
+    val sidePad = (span * bufferSideMultiplier).roundToLong().coerceAtLeast(minSidePadSeconds)
     return (viewportStartEpochSecond - sidePad) to (viewportEndEpochSecond + sidePad)
 }
 
@@ -90,6 +92,8 @@ fun computeZoomedViewport(
     currentEndEpochSecond: Long,
     scaleFactor: Float,
     anchorFraction: Float,
+    minSpanSeconds: Long = PK_MIN_VIEWPORT_SPAN_SECONDS,
+    maxSpanSeconds: Long = PK_MAX_VIEWPORT_SPAN_SECONDS,
 ): Pair<Long, Long> {
     if (!scaleFactor.isFinite() || scaleFactor <= 0f) {
         return currentStartEpochSecond to currentEndEpochSecond
@@ -97,7 +101,7 @@ fun computeZoomedViewport(
     val oldSpan = (currentEndEpochSecond - currentStartEpochSecond).coerceAtLeast(3600L)
     val safeAnchor = anchorFraction.coerceIn(0f, 1f).toDouble()
     val newSpan = (oldSpan.toDouble() / scaleFactor.toDouble())
-        .coerceIn(PK_MIN_VIEWPORT_SPAN_SECONDS.toDouble(), PK_MAX_VIEWPORT_SPAN_SECONDS.toDouble())
+        .coerceIn(minSpanSeconds.toDouble(), maxSpanSeconds.toDouble())
         .roundToLong()
     val anchorEpoch = currentStartEpochSecond + (oldSpan * safeAnchor).roundToLong()
     val newStart = anchorEpoch - (newSpan * safeAnchor).roundToLong()
