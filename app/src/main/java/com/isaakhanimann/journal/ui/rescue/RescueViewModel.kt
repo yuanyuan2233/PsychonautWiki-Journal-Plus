@@ -225,29 +225,11 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
                         writer.beginArray()
                         try {
                             db.rawQuery("SELECT * FROM \"$table\"", null).use { cursor ->
-                                val cols = cursor.columnNames
-                                while (cursor.moveToNext()) {
-                                    writer.beginObject()
-                                    for (i in cols.indices) {
-                                        writer.name(cols[i])
-                                        when (cursor.getType(i)) {
-                                            Cursor.FIELD_TYPE_NULL -> writer.nullValue()
-                                            Cursor.FIELD_TYPE_INTEGER -> writer.value(cursor.getLong(i))
-                                            Cursor.FIELD_TYPE_FLOAT -> {
-                                                val v = cursor.getDouble(i)
-                                                if (v.isFinite()) writer.value(v) else writer.nullValue()
-                                            }
-                                            Cursor.FIELD_TYPE_STRING -> writer.value(cursor.getString(i))
-                                            Cursor.FIELD_TYPE_BLOB -> {
-                                                val encoded = base64Encoder.encodeToString(cursor.getBlob(i))
-                                                writer.value("base64:$encoded")
-                                            }
-                                            else -> writer.nullValue()
-                                        }
-                                    }
-                                    writer.endObject()
-                                    rescuedRows++
-                                }
+                                rescuedRows += writeCursorRowsSafely(
+                                    cursor = cursor,
+                                    writer = writer,
+                                    base64Encoder = base64Encoder
+                                )
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "Salvage failed on table $table", e)
@@ -291,6 +273,90 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
         private const val TAG = "RescueViewModel"
         private const val BACKUP_DIR_NAME = "db_migration_backups"
         private const val LIVE_DB_NAME = "experiences_db"
+
+        internal interface SalvageRowReader {
+            val columnNames: Array<String>
+            fun moveToNext(): Boolean
+            fun readColumnValue(index: Int, base64Encoder: Base64.Encoder): Any?
+        }
+
+        internal interface SalvageJsonSink {
+            fun beginObject()
+            fun endObject()
+            fun name(name: String)
+            fun nullValue()
+            fun value(value: Long)
+            fun value(value: Double)
+            fun value(value: String)
+        }
+
+        private class CursorRowReader(private val cursor: Cursor) : SalvageRowReader {
+            override val columnNames: Array<String> = cursor.columnNames
+            override fun moveToNext(): Boolean = cursor.moveToNext()
+            override fun readColumnValue(index: Int, base64Encoder: Base64.Encoder): Any? =
+                when (cursor.getType(index)) {
+                    Cursor.FIELD_TYPE_NULL -> null
+                    Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
+                    Cursor.FIELD_TYPE_FLOAT -> cursor.getDouble(index).takeIf { it.isFinite() }
+                    Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
+                    Cursor.FIELD_TYPE_BLOB -> "base64:${base64Encoder.encodeToString(cursor.getBlob(index))}"
+                    else -> null
+                }
+        }
+
+        private class AndroidJsonWriterSink(private val writer: JsonWriter) : SalvageJsonSink {
+            override fun beginObject() { writer.beginObject() }
+            override fun endObject() { writer.endObject() }
+            override fun name(name: String) { writer.name(name) }
+            override fun nullValue() { writer.nullValue() }
+            override fun value(value: Long) { writer.value(value) }
+            override fun value(value: Double) { writer.value(value) }
+            override fun value(value: String) { writer.value(value) }
+        }
+
+        /**
+         * 先将单行全部列值完整读入内存后再写入 JsonWriter，
+         * 确保读列抛异常（如 SQLiteDatabaseCorruptException / SQLiteBlobTooBigException）时
+         * 不会留下半开对象导致外层 writer.endArray() 崩溃。
+         */
+        internal fun writeCursorRowsSafely(
+            cursor: Cursor,
+            writer: JsonWriter,
+            base64Encoder: Base64.Encoder = Base64.getEncoder()
+        ): Int = writeRowsSafely(
+            reader = CursorRowReader(cursor),
+            sink = AndroidJsonWriterSink(writer),
+            base64Encoder = base64Encoder
+        )
+
+        internal fun writeRowsSafely(
+            reader: SalvageRowReader,
+            sink: SalvageJsonSink,
+            base64Encoder: Base64.Encoder = Base64.getEncoder()
+        ): Int {
+            val cols = reader.columnNames
+            var writtenRows = 0
+            while (reader.moveToNext()) {
+                val rowValues = ArrayList<Pair<String, Any?>>(cols.size)
+                for (i in cols.indices) {
+                    rowValues += cols[i] to reader.readColumnValue(i, base64Encoder)
+                }
+                sink.beginObject()
+                for ((colName, value) in rowValues) {
+                    sink.name(colName)
+                    when (value) {
+                        null -> sink.nullValue()
+                        is Long -> sink.value(value)
+                        is Double -> sink.value(value)
+                        is String -> sink.value(value)
+                        else -> sink.nullValue()
+                    }
+                }
+                sink.endObject()
+                writtenRows++
+            }
+            return writtenRows
+        }
 
         // 包含全部个人业务与临床记忆表，严守隐私隔离红线排除 AnonymousContributionOutbox
         internal val CANDIDATE_TABLES = listOf(

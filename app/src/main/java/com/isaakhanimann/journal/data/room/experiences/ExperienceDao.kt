@@ -236,6 +236,9 @@ interface ExperienceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(experience: Experience): Long
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewExperience(experience: Experience): Long
+
     @Update(onConflict = OnConflictStrategy.REPLACE)
     suspend fun update(experience: Experience)
 

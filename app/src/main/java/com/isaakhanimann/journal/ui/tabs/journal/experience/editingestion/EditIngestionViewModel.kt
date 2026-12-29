@@ -83,7 +83,6 @@ class EditIngestionViewModel @Inject constructor(
         private set
     var selectedFormulationOption by mutableStateOf<FormulationReleaseOption?>(null)
         private set
-    private var initialFormulationId: String? = null
     private var initialReleaseBucketKey: String? = null
     private var hasUserChangedFormulation: Boolean = false
     val ingestionTimePickerOptionFlow = MutableStateFlow(IngestionTimePickerOption.POINT_IN_TIME)
@@ -136,7 +135,6 @@ class EditIngestionViewModel @Inject constructor(
                 localDateTimeEndFlow.emit(ing.time.plus(30, ChronoUnit.MINUTES).getLocalDateTime())
             }
             customUnit = ingestionAndCustomUnit.customUnit
-            initialFormulationId = ing.formulationId
             val options = FormulationBindingResolver.loadReleaseOptionsForIngestion(
                 substanceName = ing.substanceName,
                 currentFormulationId = ing.formulationId,

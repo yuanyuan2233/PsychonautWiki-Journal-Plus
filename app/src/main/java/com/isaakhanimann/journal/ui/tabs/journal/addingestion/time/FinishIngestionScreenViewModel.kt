@@ -79,7 +79,8 @@ class FinishIngestionScreenViewModel @Inject constructor(
     private val clinicalCatalogReader: ClinicalDrugCatalogReader,
     state: SavedStateHandle
 ) : ViewModel() {
-    var substanceName by mutableStateOf("")
+    private val finishIngestionRoute = state.toRoute<FinishIngestionRoute>()
+    var substanceName by mutableStateOf(finishIngestionRoute.substanceName)
     val localDateTimeStartFlow = MutableStateFlow(LocalDateTime.now())
     val localDateTimeEndFlow = MutableStateFlow(LocalDateTime.now().plusMinutes(30))
     val ingestionTimePickerOptionFlow = MutableStateFlow(IngestionTimePickerOption.POINT_IN_TIME)
@@ -94,8 +95,6 @@ class FinishIngestionScreenViewModel @Inject constructor(
         viewModelScope.launch {
             ingestionTimePickerOptionFlow.emit(ingestionTimePickerOption)
         }
-
-    private val sortedExperiencesFlow = experienceRepo.getSortedExperiencesWithIngestionsFlow()
 
     val sortedConsumerNamesFlow =
         experienceRepo.getSortedIngestions(limit = 200).map { ingestions ->
@@ -160,14 +159,7 @@ class FinishIngestionScreenViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5000)
         )
 
-    private val newExperienceIdToUseFlow: Flow<Int> = sortedExperiencesFlow.map { experiences ->
-        val previousMax = experiences.maxOfOrNull { it.experience.id } ?: 1
-        return@map previousMax + 1
-    }
-
     init {
-        val finishIngestionRoute = state.toRoute<FinishIngestionRoute>()
-        substanceName = finishIngestionRoute.substanceName
         administrationRoute = finishIngestionRoute.administrationRoute
         dose = finishIngestionRoute.dose
         estimatedDoseStandardDeviation = finishIngestionRoute.estimatedDoseStandardDeviation
@@ -304,18 +296,17 @@ class FinishIngestionScreenViewModel @Inject constructor(
         )
         val oldIdToUse = selectedExperienceFlow.firstOrNull()?.experience?.id
         val request = if (oldIdToUse == null) {
-            val newIdToUse = newExperienceIdToUseFlow.firstOrNull() ?: 1
             val ingestionTime =
                 localDateTimeStartFlow.first().atZone(ZoneId.systemDefault()).toInstant()
             val newExperience = Experience(
-                id = newIdToUse,
+                id = 0,
                 title = enteredTitle,
                 text = "",
                 creationDate = Instant.now(),
                 sortDate = ingestionTime,
                 location = null // todo: allow to add real location
             )
-            val newIngestion = createNewIngestion(newExperience.id)
+            val newIngestion = createNewIngestion(0)
             RecordManualIngestionRequest(
                 ingestion = newIngestion,
                 substanceCompanion = substanceCompanion,

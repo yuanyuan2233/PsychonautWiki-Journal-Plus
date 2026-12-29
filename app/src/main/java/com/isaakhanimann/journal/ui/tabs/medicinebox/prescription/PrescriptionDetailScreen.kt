@@ -362,6 +362,7 @@ fun PrescriptionDetailScreen(
             )
         }
         var note by remember(record) { mutableStateOf(record.note.orEmpty()) }
+        var dateError by remember(record) { mutableStateOf(false) }
 
         AlertDialog(
             onDismissRequest = { showEditDialog = false },
@@ -384,8 +385,15 @@ fun PrescriptionDetailScreen(
                     )
                     OutlinedTextField(
                         value = dateText,
-                        onValueChange = { dateText = it },
+                        onValueChange = {
+                            dateText = it
+                            dateError = false
+                        },
                         label = { Text(stringResource(R.string.prescription_field_date)) },
+                        isError = dateError,
+                        supportingText = if (dateError) {
+                            { Text(stringResource(R.string.prescription_err_invalid_date)) }
+                        } else null,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -401,8 +409,11 @@ fun PrescriptionDetailScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.updateRecordMeta(record, title, hospital, dateText, note)
-                        showEditDialog = false
+                        if (viewModel.updateRecordMeta(record, title, hospital, dateText, note)) {
+                            showEditDialog = false
+                        } else {
+                            dateError = true
+                        }
                     }
                 ) {
                     Text(stringResource(android.R.string.ok))

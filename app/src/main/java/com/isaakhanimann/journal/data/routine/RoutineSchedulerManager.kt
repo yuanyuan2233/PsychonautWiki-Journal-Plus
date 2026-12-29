@@ -358,6 +358,27 @@ class RoutineSchedulerManager private constructor(
         }
     }
 
+    suspend fun refreshAlarmsForSchedule(scheduleId: Int, now: Instant = Instant.now()) {
+        withSyncLock {
+            val schedule = routineDao.getSchedule(scheduleId)
+            if (schedule == null || !schedule.isEnabled) {
+                cancelAlarmForSchedule(scheduleId, schedule)
+                return@withSyncLock
+            }
+            val localizedContext = notificationHelper.getLocalizedContext()
+            notificationHelper.ensureNotificationChannel(localizedContext)
+            val catchUpDays = userPreferences.routineCatchUpDaysFlow.first()
+            reconcileSingleScheduleLocked(
+                schedule = schedule,
+                now = now,
+                catchUpDays = catchUpDays,
+                notifyLiveTargetMillis = null,
+                localizedContext = localizedContext,
+                zoneId = ZoneId.systemDefault()
+            )
+        }
+    }
+
     private suspend fun cancelAllAlarmsLocked() {
         val allSchedules = routineDao.getAllSchedulesSorted()
         for (schedule in allSchedules) {
