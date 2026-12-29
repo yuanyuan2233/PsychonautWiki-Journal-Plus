@@ -101,9 +101,7 @@ cd PsychonautWiki-Journal-Plus
 # 生产环境 Release 构建（启用 R8 混淆、资源压缩与独立包名 .zh.plus）
 ./gradlew assembleRelease
 ```
-- **签名与 CI 自动发版配置**：
-  - 本地执行 `assembleRelease` 时可通过 Gradle 属性或环境变量提供 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；
-  - 远端 `.github/workflows/build-release.yml` 已接入 GitHub Actions Repository Secrets（`KEYSTORE`、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`），支持 `workflow_dispatch` 手动构建与 `v*.*` 标签自动签名发版，并强制执行离线资产核验、单测/Lint 门禁、`apksigner` 验签、`aapt2` 包名与非调试断言及 `SHA256SUMS.txt` 生成。
+- **签名配置**：本地执行 `assembleRelease` 时可通过 Gradle 属性或环境变量提供 `KEYSTORE_FILE`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。
 - **离线资产说明**：`app/src/main/assets/` 已纳入离线 PP-OCRv5 模型、`Substances.json`、`Substances.original.json`（英文模式叠加层）及签名只读数据包 `pharma_packs/core-pharma-v2.db`；构建期仅排除中间映射文件 `substances_zh_dict.json`。
 
 ---
