@@ -1,5 +1,6 @@
 package com.isaakhanimann.journal.data.memory.impl
 
+import com.isaakhanimann.journal.data.coordinator.InventoryDeductionCalculator
 import com.isaakhanimann.journal.data.memory.ConsumptionRateMode
 import com.isaakhanimann.journal.data.memory.ReplenishmentAlertDto
 import com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization
@@ -407,39 +408,15 @@ class DefaultReplenishmentMemoryEngine private constructor(
     ): Double {
         val dose = slotDose?.takeIf { it.isFinite() && it > 0.0 } ?: return 1.0
         val batch = referenceBatch ?: return dose
-        val rawSlotUnit = slotUnits?.trim()?.lowercase(Locale.ROOT)
-        val rawQtyUnit = batch.qtyUnit.trim().lowercase(Locale.ROOT)
-        val rawStrengthUnit = batch.strengthUnit?.trim()?.lowercase(Locale.ROOT)
-        val cleanSlotUnit = rawSlotUnit?.takeIf { it.isNotEmpty() }?.let {
-            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
-        }
-        val cleanQtyUnit = rawQtyUnit.takeIf { it.isNotEmpty() }?.let {
-            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
-        }.orEmpty()
-        val cleanStrengthUnit = rawStrengthUnit?.takeIf { it.isNotEmpty() }?.let {
-            UnitAndProfileLocalization.normalizeUnitCode(it).ifBlank { it }
-        }
-        val strengthPerUnit = batch.strengthPerUnit?.takeIf { it.isFinite() && it > 0.0 }
-
-        return when {
-            cleanSlotUnit.isNullOrEmpty() -> dose
-            cleanQtyUnit.isNotEmpty() && cleanSlotUnit == cleanQtyUnit -> dose
-            strengthPerUnit != null && cleanStrengthUnit != null && cleanSlotUnit == cleanStrengthUnit ->
-                dose / strengthPerUnit
-            else -> {
-                val doseMg = convertToMgOrNull(dose, cleanSlotUnit)
-                val strengthMg = if (strengthPerUnit != null && cleanStrengthUnit != null) {
-                    convertToMgOrNull(strengthPerUnit, cleanStrengthUnit)
-                } else {
-                    null
-                }
-                if (doseMg != null && strengthMg != null && strengthMg > 0.0) {
-                    doseMg / strengthMg
-                } else {
-                    1.0
-                }
-            }
-        }
+        if (slotUnits.isNullOrBlank()) return dose
+        val plan = InventoryDeductionCalculator.calculateDeductionForBatch(
+            primaryDose = dose,
+            primaryUnit = slotUnits,
+            batchQtyUnit = batch.qtyUnit,
+            batchStrengthPerUnit = batch.strengthPerUnit,
+            batchStrengthUnit = batch.strengthUnit
+        )
+        return if (plan.isDeductible) plan.deductQtyInBatchUnit else 0.0
     }
 
     private fun computeRecentPrnConsumedQty(

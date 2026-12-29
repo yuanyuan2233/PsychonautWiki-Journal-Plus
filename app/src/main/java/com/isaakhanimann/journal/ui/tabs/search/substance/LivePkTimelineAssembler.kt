@@ -252,10 +252,14 @@ class LivePkTimelineAssembler private constructor(
                 customFraction = effectiveBioOverride,
             )
 
+            val customTMax = customization?.customTMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+            val customHl = customization?.customHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+            val customPkRole = customization?.customPkRole?.trim()?.takeIf { it.isNotEmpty() }
+
             val eventReleaseMechanism = clinicalForm?.releaseMechanism?.name
                 ?: basePk?.releaseMechanism
                 ?: substance.clinicalReleaseMechanism
-            val eventPkRole = when {
+            val eventPkRole = customPkRole ?: when {
                 clinicalForm?.releaseMechanism == ReleaseMechanism.DEPOT ||
                     clinicalForm?.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP -> ClinicalPkRole.DEPOT_FLIP_FLOP.name
                 clinicalForm?.releaseMechanism == ReleaseMechanism.ER ||
@@ -275,9 +279,11 @@ class LivePkTimelineAssembler private constructor(
             }
             val eventReleaseDuration = clinicalForm?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }
                 ?: basePk?.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }
-            val eventTMax = clinicalForm?.tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
+            val eventTMax = customTMax
+                ?: clinicalForm?.tmaxHours?.takeIf { it > 0.0 && it.isFinite() }
                 ?: basePk?.tMaxHours?.takeIf { it > 0.0 && it.isFinite() }
             val eventHl = scheduleHalfLife?.takeIf { it > 0.0 && it.isFinite() }
+                ?: customHl
                 ?: clinicalForm?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
                 ?: basePk?.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
 

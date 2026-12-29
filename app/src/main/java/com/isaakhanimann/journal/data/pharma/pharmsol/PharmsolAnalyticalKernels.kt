@@ -23,6 +23,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
+ * 解析核在遇到复根或近似重根奇点时抛出的受控退化信号（继承 [IllegalArgumentException] 保持兼容），
+ * 供上层求解器无缝自动回退至同构 DOPRI45 ODE 数值积分。
+ */
+class AnalyticalDegenerateEigenException(message: String) : IllegalArgumentException(message)
+
+/**
  * 1/2/3 室闭式解析核函数签名（对齐 LAPKB/pharmsol AnalyticalEq）：
  * 输入当前状态向量 [x]、模型参数向量 [p]、时间步长 [t]（dt >= 0）、当前常量输注速率向量 [rateiv]，
  * 返回推进 [t] 后的新状态向量。
@@ -160,12 +166,20 @@ object PharmsolAnalyticalKernels {
 
         val sumK = ke + kcp + kpc
         val disc = sumK * sumK - 4.0 * ke * kpc
-        require(disc >= 0.0) { "Two-compartment analytical characteristic discriminant is negative (complex roots): disc=$disc" }
+        if (!disc.isFinite() || disc < 0.0) {
+            throw AnalyticalDegenerateEigenException(
+                "Two-compartment analytical characteristic discriminant is negative (complex roots): disc=$disc"
+            )
+        }
         val sqrtDisc = sqrt(disc)
         val l1 = (sumK + sqrtDisc) / 2.0
         val l2 = (sumK - sqrtDisc) / 2.0
         val lDiff = l1 - l2
-        require(abs(lDiff) >= SINGULARITY_EPS) { "Two-compartment analytical eigenvalues coincide: l1=$l1, l2=$l2" }
+        if (!lDiff.isFinite() || abs(lDiff) < SINGULARITY_EPS) {
+            throw AnalyticalDegenerateEigenException(
+                "Two-compartment analytical eigenvalues coincide: l1=$l1, l2=$l2"
+            )
+        }
 
         val expL1T = exp(-l1 * t)
         val expL2T = exp(-l2 * t)
@@ -221,12 +235,20 @@ object PharmsolAnalyticalKernels {
 
         val sumK = ke + kcp + kpc
         val disc = sumK * sumK - 4.0 * ke * kpc
-        require(disc >= 0.0) { "Two-compartment absorption characteristic discriminant is negative (complex roots): disc=$disc" }
+        if (!disc.isFinite() || disc < 0.0) {
+            throw AnalyticalDegenerateEigenException(
+                "Two-compartment absorption characteristic discriminant is negative (complex roots): disc=$disc"
+            )
+        }
         val sqrtDisc = sqrt(disc)
         val l1 = (sumK + sqrtDisc) / 2.0
         val l2 = (sumK - sqrtDisc) / 2.0
         val lDiff = l1 - l2
-        require(abs(lDiff) >= SINGULARITY_EPS) { "Two-compartment absorption eigenvalues coincide: l1=$l1, l2=$l2" }
+        if (!lDiff.isFinite() || abs(lDiff) < SINGULARITY_EPS) {
+            throw AnalyticalDegenerateEigenException(
+                "Two-compartment absorption eigenvalues coincide: l1=$l1, l2=$l2"
+            )
+        }
 
         val expL1T = exp(-l1 * t)
         val expL2T = exp(-l2 * t)
@@ -302,9 +324,16 @@ object PharmsolAnalyticalKernels {
         val m = (3.0 * b - a * a) / 3.0
         val n = (2.0 * a * a * a - 9.0 * a * b + 27.0 * cTerm) / 27.0
         val q = (n * n) / 4.0 + (m * m * m) / 27.0
-        require(q <= 0.0) { "Three-compartment analytical characteristic equation has complex roots: q=$q" }
+        val qScale = maxOf(1.0, abs(m * m * m / 27.0), abs(n * n / 4.0))
+        val qTol = 1e-12 * qScale
+        if (!q.isFinite() || q > qTol) {
+            throw AnalyticalDegenerateEigenException(
+                "Three-compartment analytical characteristic equation has complex roots: q=$q"
+            )
+        }
+        val qClamped = minOf(0.0, q)
 
-        val alpha = sqrt(-q)
+        val alpha = sqrt(-qClamped)
         val beta = -n / 2.0
         val gamma = sqrt(beta * beta + alpha * alpha)
         val theta = atan2(alpha, beta)
@@ -316,9 +345,26 @@ object PharmsolAnalyticalKernels {
         val l2 = a / 3.0 + gammaCbrt * (cosThird - SQRT_3 * sinThird)
         val l3 = a / 3.0 - (2.0 * gammaCbrt * cosThird)
 
+        val minEigenGap = minOf(abs(l2 - l1), abs(l3 - l1), abs(l3 - l2))
+        val eigenScale = maxOf(1.0, abs(l1), abs(l2), abs(l3))
+        if (!minEigenGap.isFinite() || minEigenGap < SINGULARITY_EPS * eigenScale) {
+            throw AnalyticalDegenerateEigenException(
+                "Three-compartment analytical eigenvalues coincide or near-degenerate: l1=$l1, l2=$l2, l3=$l3"
+            )
+        }
+
         val d1 = (l2 - l1) * (l3 - l1)
         val d2 = (l1 - l2) * (l3 - l2)
         val d3 = (l1 - l3) * (l2 - l3)
+        if (!d1.isFinite() || !d2.isFinite() || !d3.isFinite() ||
+            abs(d1) < SINGULARITY_EPS * SINGULARITY_EPS ||
+            abs(d2) < SINGULARITY_EPS * SINGULARITY_EPS ||
+            abs(d3) < SINGULARITY_EPS * SINGULARITY_EPS
+        ) {
+            throw AnalyticalDegenerateEigenException(
+                "Three-compartment partial fraction denominator degenerate: d1=$d1, d2=$d2, d3=$d3"
+            )
+        }
         val k1Sum = k10 + k12 + k13
 
         val coef = doubleArrayOf(

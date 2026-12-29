@@ -6,6 +6,7 @@ import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
 import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
 import com.isaakhanimann.journal.data.catalog.MetaboliteRole
 import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
+import com.isaakhanimann.journal.data.pharma.pharmsol.AnalyticalDegenerateEigenException
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolAnalyticalKernels
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolAnalyticalSolver
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolEvent
@@ -575,7 +576,111 @@ object ClinicalPkSimulator {
             outputs = { x, _, _, _, y -> y[0] = x[centralIndex] / vdCentral }
         )
 
-        val predictions = solver.simulate(events, params)
+        val predictions = try {
+            val analyticalPreds = solver.simulate(events, params)
+            if (analyticalPreds.any { !it.prediction.isFinite() }) {
+                return simulateParentCompartmentOdeFallback(
+                    events = events,
+                    effectiveCompartments = effectiveCompartments,
+                    hasAbsorptionCompartment = hasAbsorptionCompartment,
+                    ka = safeKa,
+                    ke = ke,
+                    kcp = kcp ?: 0.0,
+                    kpc = kpc ?: 0.0,
+                    k13 = k13 ?: 0.0,
+                    k31 = k31 ?: 0.0,
+                    vdCentral = vdCentral,
+                    lagTime = lagTime,
+                    bioFraction = bioFraction
+                )
+            }
+            analyticalPreds
+        } catch (_: AnalyticalDegenerateEigenException) {
+            return simulateParentCompartmentOdeFallback(
+                events = events,
+                effectiveCompartments = effectiveCompartments,
+                hasAbsorptionCompartment = hasAbsorptionCompartment,
+                ka = safeKa,
+                ke = ke,
+                kcp = kcp ?: 0.0,
+                kpc = kpc ?: 0.0,
+                k13 = k13 ?: 0.0,
+                k31 = k31 ?: 0.0,
+                vdCentral = vdCentral,
+                lagTime = lagTime,
+                bioFraction = bioFraction
+            )
+        }
+        return predictions.map { pred ->
+            val parentConc = pred.prediction.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
+            ClinicalPkPoint(
+                timeHours = pred.time,
+                parentConcentration = parentConc,
+                metaboliteConcentrations = emptyMap(),
+                totalActiveExposure = parentConc,
+                compartmentState = pred.state
+            )
+        }
+    }
+
+    /**
+     * 解析核遭遇近似重根奇点或非有限输出时的同构 DOPRI45 ODE 数值回退（支持 1/2/3 室、有无吸收室）。
+     */
+    private fun simulateParentCompartmentOdeFallback(
+        events: List<PharmsolEvent>,
+        effectiveCompartments: Int,
+        hasAbsorptionCompartment: Boolean,
+        ka: Double,
+        ke: Double,
+        kcp: Double,
+        kpc: Double,
+        k13: Double,
+        k31: Double,
+        vdCentral: Double,
+        lagTime: Double,
+        bioFraction: Double
+    ): List<ClinicalPkPoint> {
+        val gutIdx = if (hasAbsorptionCompartment) 0 else -1
+        val centralIdx = if (hasAbsorptionCompartment) 1 else 0
+        val periph1Idx = if (effectiveCompartments >= 2) centralIdx + 1 else -1
+        val periph2Idx = if (effectiveCompartments >= 3) centralIdx + 2 else -1
+        val nStates = effectiveCompartments + if (hasAbsorptionCompartment) 1 else 0
+
+        val odeSolver = PharmsolOdeSolver(
+            nStates = nStates,
+            nInputs = 1,
+            nOutputs = 1,
+            rhs = { x, _, _, rateiv, dx ->
+                dx.fill(0.0)
+                var inflowToCentral = rateiv[0]
+                if (gutIdx >= 0) {
+                    val absRate = ka * x[gutIdx]
+                    dx[gutIdx] = -absRate
+                    inflowToCentral += absRate
+                }
+                dx[centralIdx] = inflowToCentral - ke * x[centralIdx]
+                if (periph1Idx >= 0) {
+                    val cToP1 = kcp * x[centralIdx]
+                    val p1ToC = kpc * x[periph1Idx]
+                    dx[centralIdx] += p1ToC - cToP1
+                    dx[periph1Idx] = cToP1 - p1ToC
+                }
+                if (periph2Idx >= 0) {
+                    val cToP2 = k13 * x[centralIdx]
+                    val p2ToC = k31 * x[periph2Idx]
+                    dx[centralIdx] += p2ToC - cToP2
+                    dx[periph2Idx] = cToP2 - p2ToC
+                }
+            },
+            lag = { _, _, _ -> lagTime },
+            bioavailability = { _, _, _ -> bioFraction },
+            applyBolus = { x, _, amount ->
+                if (gutIdx >= 0) x[gutIdx] += amount else x[centralIdx] += amount
+            },
+            outputs = { x, _, _, _, y -> y[0] = x[centralIdx] / vdCentral }
+        )
+
+        val predictions = odeSolver.simulate(events, doubleArrayOf())
         return predictions.map { pred ->
             val parentConc = pred.prediction.takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
             ClinicalPkPoint(

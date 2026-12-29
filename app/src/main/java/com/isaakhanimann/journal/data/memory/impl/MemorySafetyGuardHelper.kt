@@ -262,6 +262,9 @@ class MemorySafetyGuardHelper private constructor(
                 dailyLimitByMoiety.putIfAbsent(primaryCandMoietyId, it)
             }
         }
+        externalDailyLimitsByMoiety.forEach { (moietyId, limit) ->
+            dailyLimitByMoiety.putIfAbsent(moietyId, limit)
+        }
 
         val moietySummaries = safetyReport.cumulative24hMgByMoiety.map { (moietyId, totalMg) ->
             val moietyObj = interactionMoieties[moietyId]
@@ -343,18 +346,36 @@ class MemorySafetyGuardHelper private constructor(
     ): Pair<Double, Double> {
         val validDose = doseValue?.takeIf { it.isFinite() && it > 0.0 }
         val normalizedUnit = units?.trim()?.lowercase(Locale.ROOT)
+        val unitCode = normalizedUnit?.let { UnitAndProfileLocalization.normalizeUnitCode(it).lowercase(Locale.ROOT) }
+
         val doseMg = if (validDose != null && normalizedUnit != null) {
             convertMassUnitToMg(validDose, normalizedUnit)
         } else {
             null
         }
 
+        // 显式拦截液体体积单位（mL / L）：优先按浓度元数据精确换算毫克，无浓度元数据则安全置 0.0，
+        // 严禁将 "5 mL" 当作 "5" 整瓶/整支乘以总毫克数放大 10~100 倍暴露。
+        val resolvedLiquidDoseMg: Double? = if (validDose != null && (unitCode == "ml" || unitCode == "l")) {
+            val doseMl = if (unitCode == "l") validDose * 1000.0 else validDose
+            val mgPerMl = resolveLiquidConcentrationMgPerMl(detail)
+            if (mgPerMl != null && mgPerMl.isFinite() && mgPerMl > 0.0) {
+                doseMl * mgPerMl
+            } else {
+                return 0.0 to 0.0
+            }
+        } else {
+            null
+        }
+
+        val effectiveDoseMg = doseMg ?: resolvedLiquidDoseMg
+
         if (detail.components.isEmpty()) {
-            val fallbackMg = doseMg ?: validDose ?: 0.0
+            val fallbackMg = effectiveDoseMg ?: validDose ?: 0.0
             return 1.0 to fallbackMg
         }
 
-        if (doseMg != null) {
+        if (effectiveDoseMg != null) {
             val primaryComp = detail.components.minByOrNull { it.sortOrder }
             val primaryCompMg = primaryComp?.let { comp ->
                 comp.strengthMgEquivalent?.takeIf { it.isFinite() && it > 0.0 }
@@ -365,11 +386,11 @@ class MemorySafetyGuardHelper private constructor(
                     }
             }
             val multiplier = if (primaryCompMg != null && primaryCompMg > 0.0) {
-                doseMg / primaryCompMg
+                effectiveDoseMg / primaryCompMg
             } else {
                 1.0
             }
-            return multiplier to doseMg
+            return multiplier to effectiveDoseMg
         }
 
         // 计数单位（片/粒/袋等）或未填写单位时直接作为制剂份数乘子（未填则默认 1 份）
@@ -377,8 +398,70 @@ class MemorySafetyGuardHelper private constructor(
         return countMultiplier to 0.0
     }
 
+    private fun resolveLiquidConcentrationMgPerMl(detail: ClinicalFormulationDetailDto): Double? {
+        // 1. 优先从主组分的浓度单位提取（如 strengthValue=100, strengthUnit="mg/5ml" 或 "mg/ml"）
+        val primaryComp = detail.components.minByOrNull { it.sortOrder }
+        if (primaryComp != null) {
+            val sv = primaryComp.strengthValue?.takeIf { it.isFinite() && it > 0.0 }
+            val su = primaryComp.strengthUnit?.trim()?.lowercase(Locale.ROOT)
+            if (sv != null && !su.isNullOrEmpty()) {
+                parseConcentrationUnitMgPerMl(sv, su)?.let { return it }
+            }
+        }
+
+        // 2. 从关联 L3 品种规格标签提取（如 "100ml:2g" / "10ml:100mg" / "100mg/5ml"），仅当所有可解析规格浓度一致时采信
+        val parsedConcs = detail.variants.mapNotNull { variant ->
+            parseSpecLabelConcentrationMgPerMl(variant.specLabelZh)
+                ?: variant.specLabelEn?.let { parseSpecLabelConcentrationMgPerMl(it) }
+        }
+        if (parsedConcs.isNotEmpty()) {
+            val first = parsedConcs.first()
+            val allConsistent = parsedConcs.all { c ->
+                kotlin.math.abs(c - first) <= first * 0.02
+            }
+            if (allConsistent) {
+                return first
+            }
+        }
+        return null
+    }
+
+    private fun parseConcentrationUnitMgPerMl(strengthValue: Double, rawUnit: String): Double? {
+        val m = CONC_UNIT_REGEX.matchEntire(rawUnit.replace(" ", "")) ?: return null
+        val massUnit = m.groupValues[1]
+        val denomVal = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val volUnit = m.groupValues[3]
+        val massMg = convertMassUnitToMg(strengthValue, massUnit) ?: return null
+        val volMl = if (volUnit == "l") denomVal * 1000.0 else denomVal
+        return (massMg / volMl).takeIf { it.isFinite() && it > 0.0 }
+    }
+
+    private fun parseSpecLabelConcentrationMgPerMl(specLabel: String): Double? {
+        val text = specLabel.trim().lowercase(Locale.ROOT)
+        if (text.isEmpty()) return null
+        VOL_COLON_MASS_REGEX.find(text)?.let { m ->
+            val vol = m.groupValues[1].toDoubleOrNull() ?: return@let
+            val volUnit = m.groupValues[2]
+            val mass = m.groupValues[3].toDoubleOrNull() ?: return@let
+            val massUnit = m.groupValues[4]
+            val volMl = if (volUnit == "l") vol * 1000.0 else vol
+            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
+            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
+        }
+        MASS_SLASH_VOL_REGEX.find(text)?.let { m ->
+            val mass = m.groupValues[1].toDoubleOrNull() ?: return@let
+            val massUnit = m.groupValues[2]
+            val vol = m.groupValues[3].toDoubleOrNull() ?: 1.0
+            val volUnit = m.groupValues[4]
+            val volMl = if (volUnit == "l") vol * 1000.0 else vol
+            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
+            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
+        }
+        return null
+    }
+
     private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
-        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit)) {
+        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit).lowercase(Locale.ROOT)) {
             "mg" -> value
             "g" -> value * 1000.0
             "mcg" -> value / 1000.0
@@ -389,5 +472,8 @@ class MemorySafetyGuardHelper private constructor(
     companion object {
         private const val DEFAULT_WINDOW_HOURS: Long = 24L
         private const val MILLIS_PER_HOUR: Double = 3_600_000.0
+        private val CONC_UNIT_REGEX = Regex("""^(mg|g|mcg|ug|μg)/(\d+(?:\.\d+)?)?(ml|l)$""")
+        private val VOL_COLON_MASS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(ml|l)\s*[:：]\s*(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)""")
+        private val MASS_SLASH_VOL_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)\s*[/／:：]\s*(\d+(?:\.\d+)?)?\s*(ml|l)""")
     }
 }

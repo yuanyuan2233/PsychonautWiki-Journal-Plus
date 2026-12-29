@@ -229,12 +229,14 @@ class PharmsolOdeSolver(
         var maxSteps = 200_000
 
         rhs.evaluate(x, p, t, rates, k1)
+        if (hasNonFinite(x) || hasNonFinite(k1)) return
 
         while (t < tEnd && maxSteps-- > 0) {
+            if (!h.isFinite() || h <= 0.0) break
             if (t + h > tEnd) {
                 h = tEnd - t
             }
-            if (h <= 0.0) break
+            if (!h.isFinite() || h <= 0.0) break
 
             for (i in 0 until n) xTmp[i] = x[i] + h * (A21 * k1[i])
             rhs.evaluate(xTmp, p, t + C2 * h, rates, k2)
@@ -258,7 +260,9 @@ class PharmsolOdeSolver(
             for (i in 0 until n) {
                 xNext[i] = x[i] + h * (B1 * k1[i] + B3 * k3[i] + B4 * k4[i] + B5 * k5[i] + B6 * k6[i])
             }
+            if (hasNonFinite(xNext)) break
             rhs.evaluate(xNext, p, t + h, rates, k7)
+            if (hasNonFinite(k7)) break
 
             var errNormSq = 0.0
             for (i in 0 until n) {
@@ -268,6 +272,7 @@ class PharmsolOdeSolver(
                 errNormSq += ratio * ratio
             }
             val errNorm = kotlin.math.sqrt(errNormSq / n)
+            if (!errNorm.isFinite()) break
 
             if (errNorm <= 1.0 || h <= hMin) {
                 System.arraycopy(xNext, 0, x, 0, n)
@@ -284,6 +289,13 @@ class PharmsolOdeSolver(
                 h = max(hMin, h * factor)
             }
         }
+    }
+
+    private fun hasNonFinite(values: DoubleArray): Boolean {
+        for (v in values) {
+            if (!v.isFinite()) return true
+        }
+        return false
     }
 
     private companion object {
