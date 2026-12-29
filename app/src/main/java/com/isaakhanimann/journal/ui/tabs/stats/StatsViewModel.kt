@@ -87,7 +87,9 @@ class StatsViewModel @Inject constructor(
     private val areThereAnyIngestionsFlow =
         allExperiencesSortedFlow.combine(consumerFlow) { experiences, consumerName ->
             experiences.any { experience ->
-                experience.ingestionsWithCompanionAndCustomUnit.any { it.ingestion.consumerName == consumerName }
+                experience.ingestionsWithCompanionAndCustomUnit.any {
+                    it.ingestion.consumerName == consumerName && it.ingestion.isConfirmed
+                }
             }
         }
 
@@ -132,7 +134,8 @@ class StatsViewModel @Inject constructor(
         consumerName: String?
     ): List<ColorCount> {
         return experiences.map { experience ->
-            experience.ingestionsWithCompanionAndCustomUnit.filter { it.ingestion.consumerName == consumerName }
+            experience.ingestionsWithCompanionAndCustomUnit
+                .filter { it.ingestion.consumerName == consumerName && it.ingestion.isConfirmed }
                 .map { it.ingestion.substanceName }.toSet()
         }.flatten()
             .groupBy { it }.values.mapNotNull { sameNames ->
@@ -153,10 +156,16 @@ class StatsViewModel @Inject constructor(
         companionFlow
     ) { relevantExperiencesSorted, consumerName, companions ->
         val allIngestions =
-            relevantExperiencesSorted.flatMap { experience -> experience.ingestionsWithCompanionAndCustomUnit.filter { it.ingestion.consumerName == consumerName } }
+            relevantExperiencesSorted.flatMap { experience ->
+                experience.ingestionsWithCompanionAndCustomUnit.filter {
+                    it.ingestion.consumerName == consumerName && it.ingestion.isConfirmed
+                }
+            }
         val experienceNamesMap =
             relevantExperiencesSorted.map { experience ->
-                experience.ingestionsWithCompanionAndCustomUnit.filter { it.ingestion.consumerName == consumerName }.map { it.ingestion.substanceName }
+                experience.ingestionsWithCompanionAndCustomUnit
+                    .filter { it.ingestion.consumerName == consumerName && it.ingestion.isConfirmed }
+                    .map { it.ingestion.substanceName }
                     .toSet()
             }.flatten().groupBy { it }
         val map = allIngestions.groupBy { it.ingestion.substanceName }
@@ -188,13 +197,17 @@ class StatsViewModel @Inject constructor(
         val units = groupedIngestions.firstOrNull()?.originalUnit ?: return null
         if (groupedIngestions.any { it.originalUnit != units || it.pureDose == null }) return null
         val sumDose = groupedIngestions.sumOf { it.pureDose ?: 0.0 }
-        val sumStandardDeviations = groupedIngestions.sumOf { it.pureDoseStandardDeviation ?: 0.0 }
+        val sumVariance = groupedIngestions
+            .mapNotNull { it.pureDoseStandardDeviation }
+            .filter { it.isFinite() && it > 0.0 }
+            .sumOf { it * it }
+        val combinedStdDev = kotlin.math.sqrt(sumVariance)
         val isEstimate = groupedIngestions.any { it.isEstimate }
         return TotalDose(
             dose = sumDose,
             units = units,
             isEstimate = isEstimate,
-            estimatedDoseStandardDeviation = sumStandardDeviations.takeIf { it > 0 })
+            estimatedDoseStandardDeviation = combinedStdDev.takeIf { it > 0.0 })
     }
 
     val statsModelFlow: StateFlow<StatsModel> =
@@ -345,8 +358,8 @@ enum class TimePickerOption(
     abstract val allBucketSizes: Period
 }
 
-fun Instant.getEndOfDay(): Instant {
-    return this.atOffset(ZoneOffset.UTC)
-        .with(LocalTime.of(23,59,59, this.nano))
+fun Instant.getEndOfDay(zoneId: ZoneId = ZoneId.systemDefault()): Instant {
+    return this.atZone(zoneId)
+        .with(LocalTime.MAX)
         .toInstant()
 }

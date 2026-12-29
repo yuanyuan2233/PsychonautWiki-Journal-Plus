@@ -25,8 +25,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import androidx.room.withTransaction
+import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
+import com.isaakhanimann.journal.data.room.v2.InventoryDao
+import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
+import com.isaakhanimann.journal.data.substances.PkCustomizationStore
 import com.isaakhanimann.journal.ui.main.navigation.graphs.EditCustomSubstanceRoute
+import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxGroupKeyResolver
+import com.isaakhanimann.journal.ui.tabs.stats.tolerance.ToleranceCustomizationStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -35,6 +42,11 @@ import javax.inject.Inject
 @HiltViewModel
 class EditCustomSubstanceViewModel @Inject constructor(
     val experienceRepo: ExperienceRepository,
+    private val appDatabase: AppDatabase,
+    private val inventoryDao: InventoryDao,
+    private val routineSchedulerManager: RoutineSchedulerManager,
+    private val pkCustomizationStore: PkCustomizationStore,
+    private val toleranceCustomizationStore: ToleranceCustomizationStore,
     state: SavedStateHandle
 ) : ViewModel() {
 
@@ -76,10 +88,39 @@ class EditCustomSubstanceViewModel @Inject constructor(
                 description = description
             )
             if (id > 0) {
-                experienceRepo.renameCustomSubstanceAndReferences(
-                    customSubstance = customSubstance,
-                    oldName = originalName
-                )
+                val renamed = originalName.isNotBlank() && originalName != cleanName
+                if (renamed) {
+                    val oldLegacyKey = MedicineBoxGroupKeyResolver.buildLegacyGroupKey(originalName)
+                    val newLegacyKey = MedicineBoxGroupKeyResolver.buildLegacyGroupKey(cleanName)
+                    val nowMillis = System.currentTimeMillis()
+                    routineSchedulerManager.runWithSyncLock(reconcileAfter = false) {
+                        appDatabase.withTransaction {
+                            experienceRepo.renameCustomSubstanceAndReferences(
+                                customSubstance = customSubstance,
+                                oldName = originalName
+                            )
+                            inventoryDao.renameLegacyBatches(
+                                oldName = originalName,
+                                newName = cleanName,
+                                oldLegacyGroupKey = oldLegacyKey,
+                                newLegacyGroupKey = newLegacyKey,
+                                updatedAt = nowMillis
+                            )
+                            inventoryDao.renameLegacyPolicyTargetKey(
+                                oldLegacyGroupKey = oldLegacyKey,
+                                newLegacyGroupKey = newLegacyKey,
+                                updatedAt = nowMillis
+                            )
+                        }
+                    }
+                    pkCustomizationStore.renameKey(originalName, cleanName)
+                    toleranceCustomizationStore.renameKey(originalName, cleanName)
+                } else {
+                    experienceRepo.renameCustomSubstanceAndReferences(
+                        customSubstance = customSubstance,
+                        oldName = originalName
+                    )
+                }
             } else {
                 experienceRepo.insert(customSubstance)
             }

@@ -88,11 +88,16 @@ class ToleranceViewModel @Inject constructor(
                     ?: 0L
                 val lookbackLimit = fromInstant.minus(maxCustomLookbackDays.coerceIn(120L, 3650L), ChronoUnit.DAYS)
 
-                // 提取用户历史上的真实摄入（>= lookbackLimit），按时间升序归并同一本地日历日以避免 UTC 跨日偏移与冲突
+                // 提取用户本人已确认的真实历史摄入（[lookbackLimit, now]），按时间升序归并同一本地日历日以避免 UTC 跨日偏移与冲突
                 val realIngestions = experiencesWithIngestions.flatMap { exp ->
                     exp.ingestionsWithCompanionAndCustomUnit
                         .map { it.ingestion }
-                        .filter { ing -> !ing.time.isBefore(lookbackLimit) }
+                        .filter { ing ->
+                            ing.consumerName.isNullOrBlank() &&
+                                ing.isConfirmed &&
+                                !ing.time.isBefore(lookbackLimit) &&
+                                !ing.time.isAfter(now)
+                        }
                         .map { ing ->
                             SubstanceAndDay(
                                 substanceName = ing.substanceName,

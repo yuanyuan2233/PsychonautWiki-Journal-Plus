@@ -813,7 +813,9 @@ class ExperienceViewModel @Inject constructor(
             allCustomSubstancesFlow,
             pkCustomizationsFlow,
         ) { ingestions, enabledInteractions, customSubstances, _ ->
-            val currentUserIngestions = ingestions.filter { it.ingestion.consumerName == null }
+            val currentUserIngestions = ingestions.filter {
+                it.ingestion.consumerName == null && it.ingestion.isConfirmed
+            }
             val currentSubstanceNames = currentUserIngestions.map { it.ingestion.substanceName }
             val expStart = currentUserIngestions.minOfOrNull { it.ingestion.time }
                 ?: ingestions.minOfOrNull { it.ingestion.time }
@@ -825,7 +827,7 @@ class ExperienceViewModel @Inject constructor(
                 fromTime = expStart.minus(SmartExperienceSelector.MAX_INTERACTION_LOOKBACK_HOURS, ChronoUnit.HOURS),
                 toTime = expEnd
             ).filter { routineIng ->
-                routineIng.consumerName == null && routineIng.experienceId != experienceId
+                routineIng.isConfirmed && routineIng.consumerName == null && routineIng.experienceId != experienceId
             }
             val residualRoutineIngestions = lookbackIngestions.filter { routineIng ->
                 val windowHours = routineSchedulerManager.getInteractionWashoutHoursForIngestion(routineIng)
@@ -1009,9 +1011,11 @@ class ExperienceViewModel @Inject constructor(
                                 val cumulativeDose =
                                     groupedIngestions.mapNotNull { it.ingestionWithCompanionAndCustomUnit.pureDose }
                                         .sum()
-                                val cumulativeDoseStandardDeviation =
-                                    groupedIngestions.mapNotNull { it.ingestionWithCompanionAndCustomUnit.pureDoseStandardDeviation }
-                                        .sum()
+                                val sumVariance = groupedIngestions
+                                    .mapNotNull { it.ingestionWithCompanionAndCustomUnit.pureDoseStandardDeviation }
+                                    .filter { it.isFinite() && it > 0.0 }
+                                    .sumOf { it * it }
+                                val cumulativeDoseStandardDeviation = kotlin.math.sqrt(sumVariance)
                                 val numDots = groupedIngestions.first().roaDose?.getNumDots(
                                     ingestionDose = cumulativeDose,
                                     ingestionUnits = units

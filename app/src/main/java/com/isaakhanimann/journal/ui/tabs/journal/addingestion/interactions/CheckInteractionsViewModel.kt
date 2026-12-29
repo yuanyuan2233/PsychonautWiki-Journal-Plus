@@ -109,7 +109,10 @@ class CheckInteractionsViewModel @Inject constructor(
                 SmartExperienceSelector.MAX_INTERACTION_LOOKBACK_HOURS,
                 ChronoUnit.HOURS
             )
-            val candidates = experienceRepo.getLatestIngestionOfEverySubstanceSinceDate(lookbackCutoff)
+            val candidates = experienceRepo.getLatestIngestionOfEverySubstanceSinceDate(
+                fromInstant = lookbackCutoff,
+                nowInstant = now
+            )
             val scheduleHalfLifeMap = mutableMapOf<Int, Double?>()
             candidates.mapNotNull { it.routineScheduleId }.distinct().forEach { scheduleId ->
                 scheduleHalfLifeMap[scheduleId] = routineDao.getSchedule(scheduleId)?.customHalfLifeHours

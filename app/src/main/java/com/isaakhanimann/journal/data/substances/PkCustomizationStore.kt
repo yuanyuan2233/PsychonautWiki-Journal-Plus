@@ -91,6 +91,34 @@ class PkCustomizationStore @VisibleForTesting internal constructor(
         _customizationsFlow.value = currentMap.toMap()
     }
 
+    @Synchronized
+    fun renameKey(oldName: String, newName: String) {
+        val cleanOld = oldName.trim()
+        val cleanNew = newName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld.equals(cleanNew, ignoreCase = true)) {
+            return
+        }
+        val currentMap = _customizationsFlow.value.toMutableMap()
+        val matchingOldKeys = currentMap.keys.filter { it.equals(cleanOld, ignoreCase = true) }
+        if (matchingOldKeys.isEmpty()) return
+
+        val existingConfig = matchingOldKeys.firstNotNullOfOrNull { currentMap[it] } ?: return
+        val hasTarget = currentMap.keys.any { it.equals(cleanNew, ignoreCase = true) }
+        val editor = prefs.edit()
+        for (oldKey in matchingOldKeys) {
+            currentMap.remove(oldKey)
+            editor.remove(getKey(oldKey))
+        }
+        editor.remove(getKey(cleanOld))
+        if (!hasTarget) {
+            val migrated = existingConfig.copy(substanceName = cleanNew)
+            currentMap[cleanNew] = migrated
+            editor.putString(getKey(cleanNew), serializeCustomization(migrated))
+        }
+        editor.apply()
+        _customizationsFlow.value = currentMap.toMap()
+    }
+
     fun getAllCustomizations(): Map<String, SubstancePkCustomization> {
         return _customizationsFlow.value
     }

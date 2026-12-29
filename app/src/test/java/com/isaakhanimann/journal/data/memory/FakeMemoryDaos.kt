@@ -545,6 +545,56 @@ internal class FakeInventoryDao : InventoryDao {
         policiesFlow.update { list -> list.filterNot { it.id == policyId } }
     }
 
+    override suspend fun renameLegacyBatches(
+        oldName: String,
+        newName: String,
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    ) {
+        val normOld = oldName.trim().lowercase()
+        batchesFlow.update { list ->
+            list.map { batch ->
+                if (batch.formulationId == null && (
+                        batch.legacyName?.trim()?.lowercase() == normOld ||
+                            batch.groupKey == oldLegacyGroupKey
+                        )
+                ) {
+                    batch.copy(
+                        legacyName = newName,
+                        groupKey = newLegacyGroupKey,
+                        updatedAt = updatedAt
+                    )
+                } else {
+                    batch
+                }
+            }
+        }
+    }
+
+    override suspend fun renameLegacyPolicyTargetKey(
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    ) {
+        policiesFlow.update { list ->
+            val existingNewTargets = list
+                .filter { it.targetScope == ReplenishScope.GROUP && it.targetKey == newLegacyGroupKey }
+                .map { it.profileId }
+                .toSet()
+            list.map { policy ->
+                if (policy.targetScope == ReplenishScope.GROUP &&
+                    policy.targetKey == oldLegacyGroupKey &&
+                    policy.profileId !in existingNewTargets
+                ) {
+                    policy.copy(targetKey = newLegacyGroupKey, updatedAt = updatedAt)
+                } else {
+                    policy
+                }
+            }
+        }
+    }
+
     override suspend fun deleteAllTransactions() {
         transactionsFlow.value = emptyList()
     }
