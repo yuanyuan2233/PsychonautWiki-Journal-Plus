@@ -205,4 +205,66 @@ class RecurrenceCalculatorTest {
             occurrences.map { it.scheduledInstant }
         )
     }
+
+    @Test
+    fun everyNMinutesBeyond20000HistoricalOccurrencesStillEmitsCurrentWindow() {
+        val anchor = zdt(2025, 1, 1, 0, 0)
+        // 每 10 分钟一次，第 25,000 次在 anchor + 250,000 分钟处（约 173.6 天后）
+        val schedule = MedicationSchedule(
+            id = 6,
+            substanceName = "Nicotine",
+            administrationRoute = AdministrationRoute.ORAL,
+            recurrenceType = RecurrenceType.EVERY_N_MINUTES,
+            intervalMinutes = 10,
+            anchorEpochMillis = anchor.toEpochMilli(),
+            maxOccurrences = null,
+            timeSlotsJson = ScheduleSlotCodec.encodeSlots(
+                listOf(ScheduleTimeSlot(id = "q10m", hour = 0, minute = 0))
+            ),
+            createdAt = anchor
+        )
+
+        val windowStart = anchor.plusSeconds(25_000L * 10L * 60L)
+        val windowEnd = windowStart.plusSeconds(25L * 60L)
+        val occurrences = RecurrenceCalculator.getOccurrencesInRange(
+            schedule = schedule,
+            fromInclusive = windowStart,
+            toInclusive = windowEnd,
+            zoneId = zone
+        )
+
+        assertEquals(
+            listOf(
+                windowStart,
+                windowStart.plusSeconds(10L * 60L),
+                windowStart.plusSeconds(20L * 60L)
+            ),
+            occurrences.map { it.scheduledInstant }
+        )
+        val next = RecurrenceCalculator.getNextOccurrenceAfter(
+            schedule = schedule,
+            afterExclusive = windowEnd,
+            zoneId = zone
+        )
+        assertEquals(windowStart.plusSeconds(30L * 60L), next?.scheduledInstant)
+    }
+
+    @Test
+    fun selectEarlierAlarmTarget_picksEarlierBetweenNextRecurrenceAndSnooze() {
+        val earlierSnooze = RoutineSchedulerManager.selectEarlierAlarmTarget(
+            nextRecurrenceSlotId = "pm",
+            nextRecurrenceEpochMillis = 2_000_000L,
+            earliestSnoozeSlotId = "am",
+            earliestSnoozeUntilMillis = 1_500_000L
+        )
+        assertEquals("am" to 1_500_000L, earlierSnooze)
+
+        val earlierRecurrence = RoutineSchedulerManager.selectEarlierAlarmTarget(
+            nextRecurrenceSlotId = "pm",
+            nextRecurrenceEpochMillis = 1_200_000L,
+            earliestSnoozeSlotId = "am",
+            earliestSnoozeUntilMillis = 1_500_000L
+        )
+        assertEquals("pm" to 1_200_000L, earlierRecurrence)
+    }
 }

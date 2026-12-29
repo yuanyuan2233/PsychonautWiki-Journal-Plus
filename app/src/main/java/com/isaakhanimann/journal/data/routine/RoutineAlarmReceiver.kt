@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -36,36 +38,40 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         receiverScope.launch {
             try {
-                when (action) {
-                    RoutineNotificationHelper.ACTION_TRIGGER_SCHEDULE -> {
-                        val scheduleId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_SCHEDULE_ID, -1)
-                        val slotId = intent.getStringExtra(RoutineNotificationHelper.EXTRA_SLOT_ID).orEmpty()
-                        val scheduledMillis = intent.getLongExtra(RoutineNotificationHelper.EXTRA_SCHEDULED_MILLIS, -1L)
-                        if (scheduleId > 0 && scheduledMillis > 0L) {
-                            schedulerManager.handleAlarmTrigger(
-                                scheduleId = scheduleId,
-                                slotId = slotId,
-                                scheduledEpochMillis = scheduledMillis
-                            )
+                withTimeout(ALARM_HANDLER_TIMEOUT_MS) {
+                    when (action) {
+                        RoutineNotificationHelper.ACTION_TRIGGER_SCHEDULE -> {
+                            val scheduleId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_SCHEDULE_ID, -1)
+                            val slotId = intent.getStringExtra(RoutineNotificationHelper.EXTRA_SLOT_ID).orEmpty()
+                            val scheduledMillis = intent.getLongExtra(RoutineNotificationHelper.EXTRA_SCHEDULED_MILLIS, -1L)
+                            if (scheduleId > 0 && scheduledMillis > 0L) {
+                                schedulerManager.handleAlarmTrigger(
+                                    scheduleId = scheduleId,
+                                    slotId = slotId,
+                                    scheduledEpochMillis = scheduledMillis
+                                )
+                            }
                         }
-                    }
 
-                    RoutineNotificationHelper.ACTION_CONFIRM_DOSE -> {
-                        val ingestionId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_INGESTION_ID, -1)
-                        val notificationId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_NOTIFICATION_ID, 0)
-                        if (ingestionId > 0) {
-                            schedulerManager.confirmDose(ingestionId, notificationId)
+                        RoutineNotificationHelper.ACTION_CONFIRM_DOSE -> {
+                            val ingestionId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_INGESTION_ID, -1)
+                            val notificationId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_NOTIFICATION_ID, 0)
+                            if (ingestionId > 0) {
+                                schedulerManager.confirmDose(ingestionId, notificationId)
+                            }
                         }
-                    }
 
-                    RoutineNotificationHelper.ACTION_SKIP_DOSE -> {
-                        val ingestionId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_INGESTION_ID, -1)
-                        val notificationId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_NOTIFICATION_ID, 0)
-                        if (ingestionId > 0) {
-                            schedulerManager.skipOrDeleteRoutineIngestion(ingestionId, notificationId)
+                        RoutineNotificationHelper.ACTION_SKIP_DOSE -> {
+                            val ingestionId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_INGESTION_ID, -1)
+                            val notificationId = intent.getIntExtra(RoutineNotificationHelper.EXTRA_NOTIFICATION_ID, 0)
+                            if (ingestionId > 0) {
+                                schedulerManager.skipOrDeleteRoutineIngestion(ingestionId, notificationId)
+                            }
                         }
                     }
                 }
+            } catch (e: TimeoutCancellationException) {
+                Log.w(TAG, "RoutineAlarmReceiver timed out after ${ALARM_HANDLER_TIMEOUT_MS}ms on action=$action", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -78,6 +84,7 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "RoutineAlarmReceiver"
+        internal const val ALARM_HANDLER_TIMEOUT_MS = 8_000L
         private val SUPPORTED_ACTIONS = setOf(
             RoutineNotificationHelper.ACTION_TRIGGER_SCHEDULE,
             RoutineNotificationHelper.ACTION_CONFIRM_DOSE,

@@ -23,8 +23,10 @@ import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
+import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithIngestions
+import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -446,17 +448,113 @@ class RoutineSchedulerManager private constructor(
             )
         }
 
+        // 处理已推迟（SNOOZED）的待核对提醒：到点则 CAS 恢复 DUE 并重新唤醒通知，未到点则参与下一次闹钟竞选
+        val nowMillis = now.toEpochMilli()
+        val earliestFutureSnooze = processSnoozedOccurrencesLocked(
+            schedule = schedule,
+            now = now,
+            nowMillis = nowMillis
+        )
+
         val next = RecurrenceCalculator.getNextOccurrenceAfter(
             schedule = schedule,
             afterExclusive = now,
             zoneId = zoneId
         )
-        if (next != null) {
-            cancelAlarmForSchedule(schedule.id, schedule, keepEntryKey = alarmRegistryKey(next.slotId, next.scheduledEpochMillis))
-            scheduleAlarmForOccurrence(schedule.id, next)
+        val nextAlarmTarget: Pair<String, Long>? = selectEarlierAlarmTarget(
+            nextRecurrenceSlotId = next?.slotId,
+            nextRecurrenceEpochMillis = next?.scheduledEpochMillis,
+            earliestSnoozeSlotId = earliestFutureSnooze?.slotId,
+            earliestSnoozeUntilMillis = earliestFutureSnooze?.snoozeUntil
+        )
+        if (nextAlarmTarget != null) {
+            val (targetSlotId, targetMillis) = nextAlarmTarget
+            cancelAlarmForSchedule(
+                schedule.id,
+                schedule,
+                keepEntryKey = alarmRegistryKey(targetSlotId, targetMillis)
+            )
+            scheduleAlarmAt(schedule.id, targetSlotId, targetMillis)
         } else {
             cancelAlarmForSchedule(schedule.id, schedule)
         }
+    }
+
+    private suspend fun processSnoozedOccurrencesLocked(
+        schedule: MedicationSchedule,
+        now: Instant,
+        nowMillis: Long
+    ): RoutineOccurrence? {
+        val snoozed = routineDao.getOccurrencesForSchedule(schedule.id).filter { occ ->
+            occ.memoryState == MedicationMemoryState.SNOOZED &&
+                occ.status == RoutineOccurrenceStatus.RECORDED_UNCONFIRMED &&
+                occ.snoozeUntil != null
+        }
+        if (snoozed.isEmpty()) return null
+
+        val decodedSlots = schedule.decodedSlots()
+        var earliestFuture: RoutineOccurrence? = null
+        for (occ in snoozed) {
+            val snoozeUntil = occ.snoozeUntil ?: continue
+            if (snoozeUntil <= nowMillis) {
+                val renotifyInfo = appDatabase.withTransaction {
+                    val updatedRows = routineDao.updateOccurrenceMemoryState(
+                        id = occ.id,
+                        expectedVersion = occ.stateVersion,
+                        memoryState = MedicationMemoryState.DUE,
+                        status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                        snoozeUntil = null,
+                        alarmDeliveredAt = nowMillis,
+                        graceWindowEnd = occ.graceWindowEnd,
+                        handledAt = now
+                    )
+                    if (updatedRows <= 0) return@withTransaction null
+                    val ing = occ.ingestionId?.let { routineDao.getIngestionById(it) }
+                    val customUnit = (ing?.customUnitId ?: schedule.customUnitId)
+                        ?.let { routineDao.getCustomUnitById(it) }
+                    val slot = decodedSlots.firstOrNull { it.id == occ.slotId }
+                        ?: decodedSlots.firstOrNull()
+                        ?: ScheduleTimeSlot(id = occ.slotId, hour = 0, minute = 0)
+                    if (ing != null) {
+                        Triple(ing, slot, customUnit)
+                    } else {
+                        null
+                    }
+                }
+                if (renotifyInfo != null && schedule.notifyOnTrigger) {
+                    val (ing, slot, customUnit) = renotifyInfo
+                    val isMuted = try {
+                        reminderController.isReminderMuted(
+                            occurrenceId = occ.id,
+                            scheduleId = schedule.id,
+                            profileId = schedule.profileId,
+                            nowEpochMillis = nowMillis
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to check mute state on snooze wakeup; failing closed", e)
+                        true
+                    }
+                    if (!isMuted) {
+                        notificationHelper.showReminderNotification(
+                            ingestionId = ing.id,
+                            experienceId = ing.experienceId,
+                            schedule = schedule,
+                            slot = slot,
+                            scheduledInstant = Instant.ofEpochMilli(occ.scheduledEpochMillis),
+                            customUnit = customUnit
+                        )
+                    }
+                }
+            } else {
+                val currentBest = earliestFuture?.snoozeUntil
+                if (currentBest == null || snoozeUntil < currentBest) {
+                    earliestFuture = occ
+                }
+            }
+        }
+        return earliestFuture
     }
 
     private data class PendingReminderNotification(
@@ -672,16 +770,15 @@ class RoutineSchedulerManager private constructor(
         )
     }
 
-    private fun scheduleAlarmForOccurrence(scheduleId: Int, occ: ScheduledOccurrence) {
+    private fun scheduleAlarmAt(scheduleId: Int, slotId: String, triggerAtMillis: Long) {
         val manager = alarmManager ?: return
         val pendingIntent = buildAlarmPendingIntent(
             scheduleId = scheduleId,
-            slotId = occ.slotId,
-            scheduledEpochMillis = occ.scheduledEpochMillis,
+            slotId = slotId,
+            scheduledEpochMillis = triggerAtMillis,
             flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         ) ?: return
-        recordScheduledAlarmKey(scheduleId, occ.slotId, occ.scheduledEpochMillis)
-        val triggerAtMillis = occ.scheduledEpochMillis
+        recordScheduledAlarmKey(scheduleId, slotId, triggerAtMillis)
         if (canScheduleExactAlarms()) {
             try {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
@@ -820,5 +917,27 @@ class RoutineSchedulerManager private constructor(
         private const val ALARM_REQUEST_CODE_BASE = 0x1000_0000
         private const val ALARM_REQUEST_CODE_MASK = 0x0FFF_FFFF
         private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
+
+        internal fun selectEarlierAlarmTarget(
+            nextRecurrenceSlotId: String?,
+            nextRecurrenceEpochMillis: Long?,
+            earliestSnoozeSlotId: String?,
+            earliestSnoozeUntilMillis: Long?
+        ): Pair<String, Long>? {
+            val hasNext = nextRecurrenceSlotId != null && nextRecurrenceEpochMillis != null
+            val hasSnooze = earliestSnoozeSlotId != null && earliestSnoozeUntilMillis != null
+            return when {
+                hasSnooze && hasNext -> {
+                    if (earliestSnoozeUntilMillis!! < nextRecurrenceEpochMillis!!) {
+                        earliestSnoozeSlotId!! to earliestSnoozeUntilMillis
+                    } else {
+                        nextRecurrenceSlotId!! to nextRecurrenceEpochMillis
+                    }
+                }
+                hasSnooze -> earliestSnoozeSlotId!! to earliestSnoozeUntilMillis!!
+                hasNext -> nextRecurrenceSlotId!! to nextRecurrenceEpochMillis!!
+                else -> null
+            }
+        }
     }
 }

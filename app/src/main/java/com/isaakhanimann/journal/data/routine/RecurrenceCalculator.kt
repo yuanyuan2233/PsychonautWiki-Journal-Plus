@@ -200,10 +200,11 @@ object RecurrenceCalculator {
         val maxOccurrences = schedule.maxOccurrences
         val result = mutableListOf<ScheduledOccurrence>()
         var k = jumpIndex
+        var iterations = 0L
         while (true) {
             val emittedIndex = (k - firstStepIndex) + 1
             if (maxOccurrences != null && emittedIndex > maxOccurrences.toLong()) break
-            if (emittedIndex > MAX_ITERATION_OCCURRENCES.toLong()) break
+            if (++iterations > MAX_ITERATION_OCCURRENCES.toLong()) break
 
             val occMillis = anchorMillis + k * intervalMillis
             if (occMillis > upperBoundMillis) break
