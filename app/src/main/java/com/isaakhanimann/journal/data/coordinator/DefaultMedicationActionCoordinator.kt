@@ -1555,11 +1555,27 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         actionTime: Instant,
         note: String?
     ): Int {
+        val effectiveSubstanceName = legacySubstanceName.ifBlank { schedule.substanceName }
+        val existingCompanions = routineDao.getAllSubstanceCompanions()
+        if (existingCompanions.none { it.substanceName == effectiveSubstanceName }) {
+            val distinctColor = com.isaakhanimann.journal.data.room.experiences.entities.DistinctColorSelector
+                .pickMostDistinctColor(
+                    usedColors = existingCompanions.map { it.color },
+                    preferPreferredColors = true
+                )
+            routineDao.insertSubstanceCompanion(
+                com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion(
+                    substanceName = effectiveSubstanceName,
+                    color = distinctColor
+                )
+            )
+        }
+
         // 严守外键顺序：先插父表 Experience，再插子表 Ingestion
         val expId = routineDao.insertExperience(
             Experience(
                 id = 0,
-                title = legacySubstanceName.ifBlank { schedule.substanceName },
+                title = effectiveSubstanceName,
                 text = "",
                 creationDate = actionTime,
                 sortDate = actionTime,
@@ -1572,7 +1588,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         return routineDao.insertIngestion(
             Ingestion(
                 id = 0,
-                substanceName = legacySubstanceName.ifBlank { schedule.substanceName },
+                substanceName = effectiveSubstanceName,
                 time = actionTime,
                 endTime = null,
                 creationDate = actionTime,

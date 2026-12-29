@@ -104,6 +104,7 @@ object FormulationBindingResolver {
         currentFormulationId: String?,
         substanceRepo: SubstanceRepositoryInterface,
         catalogReader: ClinicalDrugCatalogReader,
+        route: AdministrationRoute? = null,
         isZh: Boolean = SubstanceLocalizationHelper.isChinese(),
     ): List<FormulationReleaseOption> {
         val currentDetail = currentFormulationId?.trim()?.takeIf { it.isNotEmpty() }?.let { fid ->
@@ -120,8 +121,16 @@ object FormulationBindingResolver {
             }
             ?: return emptyList()
 
-        val allFormulations = runCatching { catalogReader.findFormulationsByMoietyId(moietyId) }
+        val rawFormulations = runCatching { catalogReader.findFormulationsByMoietyId(moietyId) }
             .getOrDefault(emptyList())
+        if (rawFormulations.isEmpty()) return emptyList()
+
+        val targetRouteUpper = route?.name?.uppercase(Locale.ROOT)
+        val allFormulations = if (targetRouteUpper != null) {
+            rawFormulations.filter { matchesRoute(it.route, targetRouteUpper) }
+        } else {
+            rawFormulations
+        }
         if (allFormulations.isEmpty()) return emptyList()
 
         val grouped = LinkedHashMap<String, MutableList<ClinicalFormulationDto>>()
@@ -141,12 +150,17 @@ object FormulationBindingResolver {
                 ?: items.firstOrNull()
                 ?: return@mapNotNull null
 
-            val linkedSub = moietySubstances.firstOrNull { sub ->
+            val bucketSubstances = moietySubstances.filter { sub ->
                 releaseBucketKeyFromRaw(
                     rawRelease = sub.clinicalReleaseMechanism ?: sub.pharmacokinetics?.releaseMechanism,
                     rawPkRole = sub.pharmacokinetics?.pkRole,
                 ) == bucketKey
             }
+            val linkedSub = (if (route != null) {
+                bucketSubstances.firstOrNull { sub -> sub.getRoa(route) != null }
+            } else {
+                null
+            }) ?: bucketSubstances.firstOrNull()
             val displayName = linkedSub?.let {
                 SubstanceLocalizationHelper.getSubstanceDisplayName(it.name, it.commonNames)
             } ?: rep.localizedGenericName(isZh)

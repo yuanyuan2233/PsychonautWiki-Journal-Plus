@@ -9,6 +9,8 @@ import android.os.Build
 import android.util.Log
 import androidx.room.withTransaction
 import com.isaakhanimann.journal.R
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.memory.MedicationReminderController
 import dagger.Lazy
@@ -43,16 +45,68 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 @Singleton
-class RoutineSchedulerManager @Inject constructor(
-    @ApplicationContext private val appContext: Context,
+class RoutineSchedulerManager private constructor(
+    private val appContext: Context,
     private val appDatabase: AppDatabase,
     private val routineDao: RoutineDao,
     private val substanceRepository: SubstanceRepository,
     private val userPreferences: UserPreferences,
     private val notificationHelper: RoutineNotificationHelper,
     private val reminderController: MedicationReminderController,
-    private val actionCoordinator: Lazy<MedicationActionCoordinator>
+    private val actionCoordinator: Lazy<MedicationActionCoordinator>,
+    private val formulationLookup: suspend (String) -> ClinicalFormulationDto?,
 ) {
+    @Inject
+    constructor(
+        @ApplicationContext appContext: Context,
+        appDatabase: AppDatabase,
+        routineDao: RoutineDao,
+        substanceRepository: SubstanceRepository,
+        userPreferences: UserPreferences,
+        notificationHelper: RoutineNotificationHelper,
+        reminderController: MedicationReminderController,
+        actionCoordinator: Lazy<MedicationActionCoordinator>,
+        clinicalCatalogReader: ClinicalDrugCatalogReader,
+    ) : this(
+        appContext = appContext,
+        appDatabase = appDatabase,
+        routineDao = routineDao,
+        substanceRepository = substanceRepository,
+        userPreferences = userPreferences,
+        notificationHelper = notificationHelper,
+        reminderController = reminderController,
+        actionCoordinator = actionCoordinator,
+        formulationLookup = { fid ->
+            try {
+                clinicalCatalogReader.getFormulationById(fid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        },
+    )
+
+    constructor(
+        appContext: Context,
+        appDatabase: AppDatabase,
+        routineDao: RoutineDao,
+        substanceRepository: SubstanceRepository,
+        userPreferences: UserPreferences,
+        notificationHelper: RoutineNotificationHelper,
+        reminderController: MedicationReminderController,
+        actionCoordinator: Lazy<MedicationActionCoordinator>,
+    ) : this(
+        appContext = appContext,
+        appDatabase = appDatabase,
+        routineDao = routineDao,
+        substanceRepository = substanceRepository,
+        userPreferences = userPreferences,
+        notificationHelper = notificationHelper,
+        reminderController = reminderController,
+        actionCoordinator = actionCoordinator,
+        formulationLookup = { null },
+    )
     private class SyncLockContextElement : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<SyncLockContextElement>
     }
@@ -324,11 +378,20 @@ class RoutineSchedulerManager @Inject constructor(
     suspend fun getInteractionWashoutHoursForIngestion(ingestion: Ingestion): Double {
         val schedule = ingestion.routineScheduleId?.let { routineDao.getSchedule(it) }
         val substance = substanceRepository.getSubstance(ingestion.substanceName)
-        return SmartExperienceSelector.resolveInteractionWashoutHours(
+        val baseWashout = SmartExperienceSelector.resolveInteractionWashoutHours(
             customHalfLifeHours = schedule?.customHalfLifeHours,
             substance = substance,
             route = ingestion.administrationRoute
         )
+        val explicitFormId = ingestion.formulationId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: schedule?.formulationId?.trim()?.takeIf { it.isNotEmpty() }
+        val clinicalForm = explicitFormId?.let { fid ->
+            formulationLookup(fid)
+        } ?: return baseWashout
+        val relExtra = clinicalForm.releaseDurationHours.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val hlWashout = clinicalForm.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }?.let { it * 5.0 } ?: 0.0
+        val formWashout = (relExtra + hlWashout).coerceAtMost(SmartExperienceSelector.MAX_INTERACTION_WASHOUT_HOURS)
+        return maxOf(baseWashout, formWashout)
     }
 
     private suspend fun reconcileSingleScheduleLocked(
@@ -439,7 +502,10 @@ class RoutineSchedulerManager @Inject constructor(
                 customUnitId = customUnit?.id,
                 isConfirmed = false,
                 routineScheduleId = schedule.id,
-                scheduledEpochMillis = occ.scheduledEpochMillis
+                scheduledEpochMillis = occ.scheduledEpochMillis,
+                profileId = schedule.profileId,
+                formulationId = schedule.formulationId,
+                variantId = schedule.variantId
             )
             val ingestionId = requireValidRowId(routineDao.insertIngestion(newIngestion), "insertIngestion")
             val nowMillis = System.currentTimeMillis()

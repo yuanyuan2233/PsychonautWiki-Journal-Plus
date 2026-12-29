@@ -127,6 +127,9 @@ class EditRoutineScheduleViewModel @Inject constructor(
     private var existingFormulationId: String? = null
     private var existingVariantId: String? = null
     private var existingSubstanceName: String? = null
+    private var existingRoute: AdministrationRoute? = null
+    private var existingFirstSlotDose: Double? = null
+    private var existingFirstSlotUnits: String? = null
 
     init {
         viewModelScope.launch {
@@ -152,6 +155,10 @@ class EditRoutineScheduleViewModel @Inject constructor(
         existingFormulationId = schedule.formulationId
         existingVariantId = schedule.variantId
         existingSubstanceName = schedule.substanceName
+        existingRoute = schedule.administrationRoute
+        val firstExistingSlot = schedule.decodedSlots().firstOrNull()
+        existingFirstSlotDose = firstExistingSlot?.dose
+        existingFirstSlotUnits = firstExistingSlot?.units
         substanceName = schedule.substanceName
         selectedRoute = schedule.administrationRoute
         selectedCustomUnit = schedule.customUnitId?.let { experienceRepository.getCustomUnit(it) }
@@ -324,9 +331,19 @@ class EditRoutineScheduleViewModel @Inject constructor(
             try {
                 val substanceChanged = existingSubstanceName != null &&
                     !existingSubstanceName.equals(baseSchedule.substanceName, ignoreCase = true)
+                val routeChanged = existingRoute != null && existingRoute != baseSchedule.administrationRoute
                 val firstSlot = baseSchedule.decodedSlots().firstOrNull()
+                val slotSpecChanged = isEditMode && (
+                    existingFirstSlotDose != firstSlot?.dose ||
+                        !existingFirstSlotUnits.orEmpty().equals(firstSlot?.units.orEmpty(), ignoreCase = true)
+                    )
                 val matchedSub = substanceRepository.getSubstance(baseSchedule.substanceName)
-                val resolvedFormulationId = if (!substanceChanged && !existingFormulationId.isNullOrBlank()) {
+                val resolvedFormulationId = if (
+                    !substanceChanged &&
+                    !routeChanged &&
+                    !slotSpecChanged &&
+                    !existingFormulationId.isNullOrBlank()
+                ) {
                     existingFormulationId
                 } else {
                     FormulationBindingResolver.resolveBestFormulationId(
@@ -335,12 +352,12 @@ class EditRoutineScheduleViewModel @Inject constructor(
                         units = firstSlot?.units,
                         route = baseSchedule.administrationRoute,
                         catalogReader = clinicalCatalogReader,
-                    )
+                    ) ?: if (!substanceChanged && !routeChanged) existingFormulationId else null
                 }
                 val finalSchedule = baseSchedule.copy(
                     profileId = existingProfileId,
                     formulationId = resolvedFormulationId,
-                    variantId = if (substanceChanged) null else existingVariantId,
+                    variantId = if (substanceChanged || routeChanged) null else existingVariantId,
                 )
                 schedulerManager.saveScheduleAndReschedule(finalSchedule)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
