@@ -474,28 +474,34 @@ class MedicationInventoryLifecycleIntegrationTest {
             )
         ) as CoordinatorActionResult.Success).affectedRecordId!!
 
-        coordinator.recordManualIngestion(
+        val firstRes = coordinator.recordManualIngestion(
             RecordManualIngestionRequest(
-                ingestion = manualIngestion(substanceName = "Sertraline", dose = 50.0, units = "mg", experienceId = 10),
+                ingestion = manualIngestion(substanceName = "Sertraline", dose = 50.0, units = "mg", experienceId = 0),
                 substanceCompanion = SubstanceCompanion("Sertraline", AppColor(AdaptiveColor.BLUE)),
-                newExperience = newExperience(id = 10, title = "Multi-drug"),
+                newExperience = newExperience(id = 0, title = "Multi-drug"),
                 actionTime = fixedNow
             )
         )
-        coordinator.recordManualIngestion(
+        assertTrue(firstRes is CoordinatorActionResult.Success)
+        val firstIngestionId = (firstRes as CoordinatorActionResult.Success).affectedRecordId!!.toInt()
+        val createdExperienceId = db.routineDao().getIngestionById(firstIngestionId)!!.experienceId
+        assertTrue(createdExperienceId > 0)
+
+        val secondRes = coordinator.recordManualIngestion(
             RecordManualIngestionRequest(
-                ingestion = manualIngestion(substanceName = "Ibuprofen", dose = 400.0, units = "mg", experienceId = 10),
+                ingestion = manualIngestion(substanceName = "Ibuprofen", dose = 400.0, units = "mg", experienceId = createdExperienceId),
                 substanceCompanion = SubstanceCompanion("Ibuprofen", AppColor(AdaptiveColor.GREEN)),
                 newExperience = null,
                 actionTime = fixedNow.plusSeconds(60)
             )
         )
+        assertTrue(secondRes is CoordinatorActionResult.Success)
         assertEquals(9.0, db.inventoryDao().getBatchById(b1)!!.currentQty, 1e-6)
         assertEquals(10.0, db.inventoryDao().getBatchById(b2)!!.currentQty, 1e-6)
 
-        val delExp = coordinator.deleteExperienceWithInventory(10, actionTime = fixedNow.plusSeconds(120))
+        val delExp = coordinator.deleteExperienceWithInventory(createdExperienceId, actionTime = fixedNow.plusSeconds(120))
         assertTrue(delExp is CoordinatorActionResult.Success)
-        assertNull(db.routineDao().getExperienceById(10))
+        assertNull(db.routineDao().getExperienceById(createdExperienceId))
         assertEquals(10.0, db.inventoryDao().getBatchById(b1)!!.currentQty, 1e-6)
         assertEquals(12.0, db.inventoryDao().getBatchById(b2)!!.currentQty, 1e-6)
     }
