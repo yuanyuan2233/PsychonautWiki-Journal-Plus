@@ -149,7 +149,7 @@ private val EXTRA_CATEGORY_EN_NAMES = mapOf(
 
 @StringRes
 fun getCategoryStringRes(categoryName: String): Int? {
-    return when (categoryName.lowercase(Locale.ROOT)) {
+    return when (categoryName.trim().lowercase(Locale.ROOT).replace(' ', '-')) {
         "common" -> R.string.drugs_category_common
         "psychedelic" -> R.string.drugs_category_psychedelic
         "stimulant" -> R.string.drugs_category_stimulant
@@ -176,6 +176,14 @@ fun getCategoryStringRes(categoryName: String): Int? {
     }
 }
 
+internal fun resolveExtraCategoryDisplayName(categoryName: String, isZh: Boolean): String? {
+    val normalized = categoryName.trim().lowercase(Locale.ROOT)
+    val spaceVariant = normalized.replace('-', ' ')
+    val hyphenVariant = normalized.replace(' ', '-')
+    val dict = if (isZh) EXTRA_CATEGORY_ZH_NAMES else EXTRA_CATEGORY_EN_NAMES
+    return dict[normalized] ?: dict[hyphenVariant] ?: dict[spaceVariant]
+}
+
 @Composable
 fun getCategoryDisplayName(categoryName: String): String {
     val resId = getCategoryStringRes(categoryName)
@@ -184,10 +192,5 @@ fun getCategoryDisplayName(categoryName: String): String {
     }
     val locales = LocalConfiguration.current.locales
     val isZh = !locales.isEmpty && locales[0].language.startsWith("zh")
-    val normalized = categoryName.lowercase(Locale.ROOT)
-    return if (isZh) {
-        EXTRA_CATEGORY_ZH_NAMES[normalized] ?: categoryName
-    } else {
-        EXTRA_CATEGORY_EN_NAMES[normalized] ?: categoryName
-    }
+    return resolveExtraCategoryDisplayName(categoryName, isZh) ?: categoryName
 }

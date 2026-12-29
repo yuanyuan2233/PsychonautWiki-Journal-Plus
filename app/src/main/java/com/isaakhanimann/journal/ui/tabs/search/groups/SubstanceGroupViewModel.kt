@@ -263,7 +263,15 @@ class SubstanceGroupViewModel @Inject constructor(
                     val sub = item.substance
                     val mainLower = stripAndLower(sub.name)
                     val localizedLower = stripAndLower(displayNameResolver(item))
-                    val allAliases = sub.commonNames.map { stripAndLower(it) }
+                    val allAliases = buildList {
+                        sub.commonNames.forEach { add(stripAndLower(it)) }
+                        SubstanceLocalizationHelper.getEquivalentNames(sub.name).forEach { eq ->
+                            val stripped = stripAndLower(eq)
+                            if (stripped.isNotEmpty() && stripped != mainLower && stripped != localizedLower) {
+                                add(stripped)
+                            }
+                        }
+                    }
                     when {
                         mainLower.startsWith(query) || localizedLower.startsWith(query) -> mainPrefix.add(item)
                         allAliases.any { it.startsWith(query) } -> aliasPrefix.add(item)

@@ -107,6 +107,8 @@ class SearchViewModel @Inject constructor(
 
     private val recentNamesFlow = experienceRepo.getSortedLastUsedSubstanceNamesFlow(limit = 200)
 
+    private val customSubstancesFlow = experienceRepo.getCustomSubstancesFlow()
+
     val groupSummariesFlow: StateFlow<List<SubstanceGroupSummary>> =
         substanceRepo.catalogRevisionFlow.map {
             SubstanceCategoryGroups.buildGroupSummaries(
@@ -121,15 +123,17 @@ class SearchViewModel @Inject constructor(
                 started = SharingStarted.WhileSubscribed(5000)
             )
 
-    val totalSubstanceCountFlow: StateFlow<Int> =
-        substanceRepo.catalogRevisionFlow.map {
-            substanceRepo.getAllSubstancesWithCategories().size
-        }.flowOn(Dispatchers.Default)
-            .stateIn(
-                initialValue = 0,
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000)
-            )
+    val totalSubstanceCountFlow: StateFlow<Int> = combine(
+        substanceRepo.catalogRevisionFlow,
+        customSubstancesFlow,
+    ) { _, customs ->
+        substanceRepo.getAllSubstancesWithCategories().size + customs.size
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            initialValue = 0,
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000)
+        )
 
     val recentSubstancesFlow: StateFlow<List<SubstanceModel>> = combine(
         recentNamesFlow,
@@ -175,8 +179,6 @@ class SearchViewModel @Inject constructor(
             _searchTextFlow.emit(searchText)
         }
     }
-
-    private val customSubstancesFlow = experienceRepo.getCustomSubstancesFlow()
 
     val totalCustomCountFlow: StateFlow<Int> = customSubstancesFlow
         .map { it.size }

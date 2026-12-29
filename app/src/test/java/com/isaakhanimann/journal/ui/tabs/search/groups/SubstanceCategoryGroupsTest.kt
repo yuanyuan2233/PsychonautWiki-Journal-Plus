@@ -10,8 +10,11 @@ import com.isaakhanimann.journal.data.substances.classes.SubstanceWithCategories
 import com.isaakhanimann.journal.data.substances.parse.SubstanceParser
 import com.isaakhanimann.journal.data.substances.repositories.ClinicalCatalogSubstanceAdapter
 import com.isaakhanimann.journal.ui.tabs.search.CategoryModel
+import com.isaakhanimann.journal.ui.tabs.search.getCategoryStringRes
+import com.isaakhanimann.journal.ui.tabs.search.resolveExtraCategoryDisplayName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -263,5 +266,38 @@ class SubstanceCategoryGroupsTest {
             displayNameResolver = { it.substance.name },
         )
         assertEquals(listOf("Fluoxetine"), aliasSearch.map { it.substance.name })
+
+        // 5. 英文界面快照（commonNames 不含中文、displayName 为英文）下输入中文通用名依然可通过等价名词典命中
+        val enSnapshotFluoxetine = makeItem("Fluoxetine", listOf("antidepressant", "ssri"), listOf("Prozac"))
+        val enSnapshotSertraline = makeItem("Sertraline", listOf("antidepressant", "ssri"), listOf("Zoloft"))
+        val zhQueryOnEnItems = SubstanceGroupViewModel.filterAndSortGroupSubstances(
+            baseItems = listOf(enSnapshotFluoxetine, enSnapshotSertraline),
+            searchText = "舍曲林",
+            selectedSubcategories = emptySet(),
+            selectedAttributes = emptySet(),
+            sortMode = SubstanceSortMode.RECOMMENDED,
+            recentlyUsedNames = emptyList(),
+            displayNameResolver = { it.substance.name },
+        )
+        assertEquals(listOf("Sertraline"), zhQueryOnEnItems.map { it.substance.name })
+    }
+
+    @Test
+    fun allGroupMemberCategoriesAndAttributes_resolveBilingualDisplayNamesEvenWithHyphens() {
+        val allKeys = buildSet {
+            addAll(SubstanceCategoryGroups.ATTRIBUTE_CATEGORY_KEYS)
+            SubstanceCategoryGroups.ALL_GROUPS.forEach { addAll(it.memberCategoryKeys) }
+        }
+        for (catKey in allKeys) {
+            val resId = getCategoryStringRes(catKey)
+            if (resId == null) {
+                val zh = resolveExtraCategoryDisplayName(catKey, isZh = true)
+                val en = resolveExtraCategoryDisplayName(catKey, isZh = false)
+                assertNotNull("Missing ZH display name for category key '$catKey'", zh)
+                assertNotNull("Missing EN display name for category key '$catKey'", en)
+                assertFalse("ZH display name for '$catKey' must not fall back to raw hyphenated key", zh == catKey)
+                assertFalse("EN display name for '$catKey' must not fall back to raw hyphenated key", en == catKey)
+            }
+        }
     }
 }
