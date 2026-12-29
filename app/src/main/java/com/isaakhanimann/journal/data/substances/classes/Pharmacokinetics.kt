@@ -83,10 +83,16 @@ data class Pharmacokinetics(
                 ?.let { (it * 0.2).coerceIn(0.25, 6.0) }
             ?: 1.5
 
-        val isExtendedReleaseOral = pkRole == "EXTENDED_RELEASE" &&
-            (route == null || route == AdministrationRoute.ORAL)
-        if (isExtendedReleaseOral) {
-            return maxOf(baseTMax, 3.5)
+        val isExtendedRelease = pkRole == "EXTENDED_RELEASE" ||
+            releaseMechanism.equals("ER", ignoreCase = true) ||
+            releaseMechanism.equals("CR", ignoreCase = true)
+        if (isExtendedRelease && route != AdministrationRoute.INTRAVENOUS) {
+            if (route == null || route == AdministrationRoute.ORAL) {
+                return maxOf(baseTMax, 3.5)
+            }
+            tMaxHours?.takeIf { it > 0.0 && it.isFinite() }?.let { explicitTMax ->
+                return maxOf(explicitTMax, 3.5)
+            }
         }
 
         val durationRefHours = run {
@@ -207,15 +213,15 @@ data class Pharmacokinetics(
             ?.toFloat() ?: return null
         val tMax = resolveTMaxHoursForRoute(route).toFloat()
         val relDur = releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() }?.toFloat()
-        val isErOral = (pkRole == "EXTENDED_RELEASE" ||
+        val isErNonIv = (pkRole == "EXTENDED_RELEASE" ||
             releaseMechanism.equals("ER", ignoreCase = true) ||
             releaseMechanism.equals("CR", ignoreCase = true) ||
             (relDur != null && relDur > 0f)) &&
-            (route == null || route == AdministrationRoute.ORAL || route == AdministrationRoute.TRANSDERMAL)
+            route != AdministrationRoute.INTRAVENOUS
         val isDepot = pkRole == "DEPOT_FLIP_FLOP" ||
             releaseMechanism.equals("DEPOT", ignoreCase = true)
 
-        if (isErOral) {
+        if (isErNonIv) {
             val effectiveRel = relDur ?: maxOf(tMax * 2.2f, 10f)
             val onsetMin = (minOf(tMax * 0.12f, 0.75f)).coerceIn(0.25f, 1.0f)
             val onsetMax = (minOf(tMax * 0.25f, 1.5f)).coerceIn(onsetMin + 0.15f, 2.0f)

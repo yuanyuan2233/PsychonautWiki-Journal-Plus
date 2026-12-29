@@ -22,6 +22,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
+import com.isaakhanimann.journal.data.catalog.ClinicalPkRole
+import com.isaakhanimann.journal.data.catalog.ReleaseMechanism
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.room.experiences.ExperienceRepository
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
@@ -36,6 +39,7 @@ import com.isaakhanimann.journal.data.substances.EnzymaticDdiFinding
 import com.isaakhanimann.journal.data.substances.PkCustomizationStore
 import com.isaakhanimann.journal.data.substances.SubstancePkCustomization
 import com.isaakhanimann.journal.data.substances.UnifiedSubstanceResolver
+import com.isaakhanimann.journal.data.substances.classes.Pharmacokinetics
 import com.isaakhanimann.journal.data.substances.classes.Substance
 import com.isaakhanimann.journal.data.substances.classes.roa.RoaDose
 import com.isaakhanimann.journal.data.substances.classes.roa.RoaDuration
@@ -106,6 +110,7 @@ class ExperienceViewModel @Inject constructor(
     private val unifiedSubstanceResolver: UnifiedSubstanceResolver,
     private val pkCustomizationStore: PkCustomizationStore,
     private val livePkTimelineAssembler: LivePkTimelineAssembler,
+    private val clinicalCatalogReader: ClinicalDrugCatalogReader,
     state: SavedStateHandle
 ) : ViewModel() {
 
@@ -146,10 +151,14 @@ class ExperienceViewModel @Inject constructor(
         if (deltaSeconds == 0L) return
         val defaultBounds = latestDefaultPkViewport ?: return
         val (curStart, curEnd) = _pkCustomViewportFlow.value ?: defaultBounds
-        val span = (curEnd - curStart).coerceAtLeast(PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS)
-        val anchorEpoch = maxOf(latestNowEpochSecond, defaultBounds.first)
-        val minStart = anchorEpoch - PK_MAX_PAN_OFFSET_SECONDS
-        val maxStart = anchorEpoch + PK_MAX_PAN_OFFSET_SECONDS - span
+        val span = (curEnd - curStart).coerceIn(
+            PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS,
+            PK_MAX_VIEWPORT_SPAN_SECONDS,
+        )
+        val lowerAnchor = minOf(latestNowEpochSecond, defaultBounds.first)
+        val upperAnchor = maxOf(latestNowEpochSecond, defaultBounds.second)
+        val minStart = lowerAnchor - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = maxOf(minStart, upperAnchor + PK_MAX_PAN_OFFSET_SECONDS - span)
         val newStart = (curStart + deltaSeconds).coerceIn(minStart, maxStart)
         val newEnd = newStart + span
         _pkCustomViewportFlow.value = newStart to newEnd
@@ -169,10 +178,14 @@ class ExperienceViewModel @Inject constructor(
             minSpanSeconds = PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS,
             maxSpanSeconds = PK_MAX_VIEWPORT_SPAN_SECONDS,
         )
-        val span = (rawEnd - rawStart).coerceAtLeast(PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS)
-        val anchorEpoch = maxOf(latestNowEpochSecond, defaultBounds.first)
-        val minStart = anchorEpoch - PK_MAX_PAN_OFFSET_SECONDS
-        val maxStart = anchorEpoch + PK_MAX_PAN_OFFSET_SECONDS - span
+        val span = (rawEnd - rawStart).coerceIn(
+            PK_EXPERIENCE_MIN_VIEWPORT_SPAN_SECONDS,
+            PK_MAX_VIEWPORT_SPAN_SECONDS,
+        )
+        val lowerAnchor = minOf(latestNowEpochSecond, defaultBounds.first)
+        val upperAnchor = maxOf(latestNowEpochSecond, defaultBounds.second)
+        val minStart = lowerAnchor - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = maxOf(minStart, upperAnchor + PK_MAX_PAN_OFFSET_SECONDS - span)
         val newStart = rawStart.coerceIn(minStart, maxStart)
         val newEnd = newStart + span
         _pkCustomViewportFlow.value = newStart to newEnd
@@ -387,6 +400,7 @@ class ExperienceViewModel @Inject constructor(
             pkCustomizationsFlow,
         ) { ingestionsWithComps, customSubstances, _ ->
             val scheduleHalfLifeMap = loadScheduleHalfLifeMap(ingestionsWithComps.map { it.ingestion })
+            val formulationCache = HashMap<String, com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto?>()
             ingestionsWithComps.map { oneIngestionWithComp ->
                 val ingestion = oneIngestionWithComp.ingestion
                 val scheduleHalfLife = ingestion.routineScheduleId?.let { scheduleHalfLifeMap[it] }
@@ -396,7 +410,54 @@ class ExperienceViewModel @Inject constructor(
                     scheduleCustomHalfLifeHours = scheduleHalfLife,
                 )
                 val roa = substance?.getRoa(ingestion.administrationRoute)
-                val roaDuration = roa?.roaDuration
+                val explicitForm = ingestion.formulationId?.trim()?.takeIf { it.isNotEmpty() }?.let { fid ->
+                    if (formulationCache.containsKey(fid)) {
+                        formulationCache[fid]
+                    } else {
+                        val loaded = runCatching { clinicalCatalogReader.getFormulationById(fid) }.getOrNull()
+                        formulationCache[fid] = loaded
+                        loaded
+                    }
+                }
+                val isFormSustained = explicitForm != null && (
+                    explicitForm.releaseMechanism == ReleaseMechanism.ER ||
+                        explicitForm.releaseMechanism == ReleaseMechanism.CR ||
+                        explicitForm.releaseMechanism == ReleaseMechanism.DEPOT ||
+                        explicitForm.pkRole == ClinicalPkRole.EXTENDED_RELEASE ||
+                        explicitForm.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP ||
+                        explicitForm.releaseDurationHours > 0.0
+                    )
+                val isSubSustained = substance != null && (
+                    substance.clinicalReleaseMechanism.equals("ER", ignoreCase = true) ||
+                        substance.clinicalReleaseMechanism.equals("CR", ignoreCase = true) ||
+                        substance.clinicalReleaseMechanism.equals("DEPOT", ignoreCase = true) ||
+                        substance.pharmacokinetics?.pkRole == "EXTENDED_RELEASE" ||
+                        substance.pharmacokinetics?.pkRole == "DEPOT_FLIP_FLOP" ||
+                        (substance.pharmacokinetics?.releaseDurationHours ?: 0.0) > 0.0
+                    )
+                val formulationOverrideDuration = if (isFormSustained && !isSubSustained) {
+                    val form = explicitForm!!
+                    val basePk = substance?.pharmacokinetics ?: Pharmacokinetics()
+                    val overrideRole = when {
+                        form.releaseMechanism == ReleaseMechanism.DEPOT ||
+                            form.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP -> "DEPOT_FLIP_FLOP"
+                        else -> "EXTENDED_RELEASE"
+                    }
+                    basePk.copy(
+                        halfLifeHours = scheduleHalfLife?.takeIf { it > 0.0 }
+                            ?: form.halfLifeHours?.takeIf { it > 0.0 }
+                            ?: basePk.halfLifeHours,
+                        tMaxHours = form.tmaxHours?.takeIf { it > 0.0 } ?: basePk.tMaxHours,
+                        pkRole = overrideRole,
+                        releaseMechanism = form.releaseMechanism.name,
+                        releaseDurationHours = form.releaseDurationHours.takeIf { it > 0.0 }
+                            ?: basePk.releaseDurationHours,
+                    ).toFallbackRoaDuration(ingestion.administrationRoute)
+                } else {
+                    null
+                }
+                val roaDuration = formulationOverrideDuration
+                    ?: roa?.roaDuration
                     ?: substance?.pharmacokinetics?.toFallbackRoaDuration(ingestion.administrationRoute)
                 IngestionWithAssociatedData(
                     ingestionWithCompanionAndCustomUnit = oneIngestionWithComp,

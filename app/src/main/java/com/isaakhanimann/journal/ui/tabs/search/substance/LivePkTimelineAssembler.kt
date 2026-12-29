@@ -194,9 +194,22 @@ class LivePkTimelineAssembler private constructor(
             val groupKey = singleMoietyId?.lowercase(Locale.ROOT)
                 ?: substance.name.lowercase(Locale.ROOT)
 
-            activeAllSubstancesByKey.putIfAbsent(groupKey, substance)
+            val isSubErOrDepot = substance.clinicalReleaseMechanism.equals("ER", ignoreCase = true) ||
+                substance.clinicalReleaseMechanism.equals("CR", ignoreCase = true) ||
+                substance.clinicalReleaseMechanism.equals("DEPOT", ignoreCase = true) ||
+                substance.pharmacokinetics?.pkRole == "EXTENDED_RELEASE" ||
+                substance.pharmacokinetics?.pkRole == "DEPOT_FLIP_FLOP"
+            activeAllSubstancesByKey[groupKey] = mergeDdiSubstanceRepresentative(
+                existing = activeAllSubstancesByKey[groupKey],
+                incoming = substance,
+                isIncomingErOrDepot = isSubErOrDepot,
+            )
             if (isInTargetScope || includeCarryover) {
-                activePlotSubstancesByKey.putIfAbsent(groupKey, substance)
+                activePlotSubstancesByKey[groupKey] = mergeDdiSubstanceRepresentative(
+                    existing = activePlotSubstancesByKey[groupKey],
+                    incoming = substance,
+                    isIncomingErOrDepot = isSubErOrDepot,
+                )
             }
 
             val basePk = substance.pharmacokinetics
@@ -372,11 +385,18 @@ class LivePkTimelineAssembler private constructor(
                 it.victimName.lowercase(Locale.ROOT) in groupSubstanceNames ||
                     it.perpetratorName.lowercase(Locale.ROOT) in groupSubstanceNames
             }
-            val adjustedPk = if (victimFindings.isNotEmpty()) {
+            val normalizedVictimFindings = victimFindings.map { finding ->
+                if (finding.victimName.equals(substance.name, ignoreCase = true)) {
+                    finding
+                } else {
+                    finding.copy(victimName = substance.name)
+                }
+            }
+            val adjustedPk = if (normalizedVictimFindings.isNotEmpty()) {
                 EnzymaticDdiModifier.applyModifiers(
                     victimName = substance.name,
                     basePk = basePk,
-                    findings = victimFindings,
+                    findings = normalizedVictimFindings,
                 )
             } else {
                 basePk
@@ -467,6 +487,34 @@ class LivePkTimelineAssembler private constructor(
             activeDdiFindings = activeDdiFindings,
             unmodeledSubstances = unmodeledAccumulator.values.toList(),
         )
+    }
+
+    private fun mergeDdiSubstanceRepresentative(
+        existing: Substance?,
+        incoming: Substance,
+        isIncomingErOrDepot: Boolean,
+    ): Substance {
+        if (existing == null) return incoming
+        val isExistingErOrDepot = existing.clinicalReleaseMechanism.equals("ER", ignoreCase = true) ||
+            existing.clinicalReleaseMechanism.equals("CR", ignoreCase = true) ||
+            existing.clinicalReleaseMechanism.equals("DEPOT", ignoreCase = true) ||
+            existing.pharmacokinetics?.pkRole == "EXTENDED_RELEASE" ||
+            existing.pharmacokinetics?.pkRole == "DEPOT_FLIP_FLOP"
+        // 优先保留常释基础条目作为 DDI 分析代表名，同时无损合并双方携带的 CYP450 酶谱标签
+        val preferred = if (isExistingErOrDepot && !isIncomingErOrDepot) incoming else existing
+        val secondary = if (preferred === incoming) existing else incoming
+        val mergedCyps = (
+            preferred.pharmacokinetics?.cypEnzymes.orEmpty() +
+                secondary.pharmacokinetics?.cypEnzymes.orEmpty()
+            ).distinct()
+        val basePk = preferred.pharmacokinetics
+        return if (basePk != null && mergedCyps != basePk.cypEnzymes) {
+            preferred.copy(pharmacokinetics = basePk.copy(cypEnzymes = mergedCyps))
+        } else if (basePk == null && mergedCyps.isNotEmpty()) {
+            preferred.copy(pharmacokinetics = Pharmacokinetics(cypEnzymes = mergedCyps))
+        } else {
+            preferred
+        }
     }
 
     private fun isErEvent(ev: RealDoseEvent): Boolean {

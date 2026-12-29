@@ -183,14 +183,20 @@ object PkCurveCalculator {
         isDepotEvent: Boolean = model.isDepot,
     ): MicroDoseEvent {
         val isErOral = isExtendedReleaseEvent && (route == null || route == AdministrationRoute.ORAL)
-        val kaFast = if (isErOral) solveAbsorptionRate(ke = keEvent, tMax = minOf(tMaxRoute, 1.5)) else kaRoute
-        val kaSlow = if (isErOral) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = maxOf(tMaxRoute * 1.6, 3.0)) else kaRoute
-        val kaDepot = if (isDepotEvent) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = tMaxRoute) else kaRoute
+        val isErNonOral = isExtendedReleaseEvent && !isErOral && route != AdministrationRoute.INTRAVENOUS
+        val effectiveKaRoute = if (isErNonOral) {
+            solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = tMaxRoute)
+        } else {
+            kaRoute
+        }
+        val kaFast = if (isErOral) solveAbsorptionRate(ke = keEvent, tMax = minOf(tMaxRoute, 1.5)) else effectiveKaRoute
+        val kaSlow = if (isErOral) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = maxOf(tMaxRoute * 1.6, 3.0)) else effectiveKaRoute
+        val kaDepot = if (isDepotEvent || isErNonOral) solveAbsorptionRateAllowingFlipFlop(ke = keEvent, tMax = tMaxRoute) else effectiveKaRoute
         return MicroDoseEvent(
             offsetHours = offsetHours,
             weight = weight,
             tMaxRoute = tMaxRoute,
-            kaRoute = kaRoute,
+            kaRoute = effectiveKaRoute,
             kaFast = kaFast,
             kaSlow = kaSlow,
             kaDepot = kaDepot,
@@ -1095,16 +1101,14 @@ object PkCurveCalculator {
     ): Double {
         if (dt <= 0.0) return 0.0
         val ke = item.keEvent
-        if (item.releaseDurationHours > 0.0 &&
-            (item.route == null || item.route == AdministrationRoute.ORAL || item.route == AdministrationRoute.TRANSDERMAL)
-        ) {
+        if (item.releaseDurationHours > 0.0 && item.route != AdministrationRoute.INTRAVENOUS) {
             return unitZeroOrderRelease(dt = dt, releaseDurationHours = item.releaseDurationHours, ke = ke)
         }
         if (item.isExtendedReleaseEvent && (item.route == null || item.route == AdministrationRoute.ORAL)) {
             return 0.3 * unitBateman(dt, item.kaFast, ke) +
                 0.7 * unitBateman(dt, item.kaSlow, ke)
         }
-        if (item.isDepotEvent) {
+        if (item.isDepotEvent || (item.isExtendedReleaseEvent && item.route != AdministrationRoute.INTRAVENOUS)) {
             return unitBateman(dt, item.kaDepot, ke)
         }
         return unitBateman(dt, item.kaRoute, ke)
@@ -1420,8 +1424,9 @@ object PkCurveCalculator {
     }
 
     /**
-     * 估算从 [fromHours] 起总活性水平衰减至低于 [thresholdNormalized]（默认 5%）的参考剩余小时数。
-     * 若窗口内已跌破阈值则返回实际耗时；若窗口末仍高于阈值则依据有效半衰期按一级指数尾段外推估算。
+     * 估算从 [fromHours] 起总活性水平最终衰减至低于 [thresholdNormalized]（默认 5%）的参考剩余小时数：
+     * - 识别刚服药吸收爬坡期与中途再次给药重升（反向定位最后一次跌破阈值的交叉点）；
+     * - 计入窗口外尚未完成的零级持续释药期/达峰期，以及混合释药/长效储库 Flip-Flop 的慢表观消除半衰期。
      */
     fun estimateRemainingWashoutHours(
         profile: SubstanceLivePkProfile,
@@ -1430,31 +1435,102 @@ object PkCurveCalculator {
     ): Double? {
         val points = profile.totalActivePoints
         if (points.isEmpty()) return null
-        val startVal = interpolatePointSeries(points, fromHours).first
-        if (startVal <= thresholdNormalized) return 0.0
-
         val tailPoints = points.filter { it.hoursFromStart >= fromHours }
-        for (i in 1 until tailPoints.size) {
-            val prev = tailPoints[i - 1]
-            val curr = tailPoints[i]
-            if (prev.normalizedValue >= thresholdNormalized && curr.normalizedValue <= thresholdNormalized) {
-                val dv = prev.normalizedValue - curr.normalizedValue
-                val frac = if (abs(dv) > 1e-6f) ((prev.normalizedValue - thresholdNormalized) / dv).coerceIn(0f, 1f) else 0f
-                val crossH = prev.hoursFromStart + (curr.hoursFromStart - prev.hoursFromStart) * frac
-                return (crossH - fromHours).toDouble().coerceAtLeast(0.0)
+        val startVal = interpolatePointSeries(points, fromHours).first
+
+        var maxActivePhaseEndHours = Double.NEGATIVE_INFINITY
+        var maxEventApparentHl = 0.0
+        for (ev in profile.doseEventsInWindow) {
+            val evStartH = (ev.timeEpochSecond - profile.windowStartEpochSecond) / 3600.0
+            val evEndH = ev.endTimeEpochSecond?.takeIf { it > ev.timeEpochSecond }
+                ?.let { (it - profile.windowStartEpochSecond) / 3600.0 } ?: evStartH
+            val relDur = ev.releaseDurationHours?.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+            val tMaxEv = ev.eventTMaxHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: profile.pk.resolveTMaxHoursForRoute(ev.route)
+            val phaseEnd = evEndH + maxOf(relDur, tMaxEv)
+            if (phaseEnd > maxActivePhaseEndHours) {
+                maxActivePhaseEndHours = phaseEnd
             }
+            val evHl = ev.eventHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: profile.pk.resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: profile.pk.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
+                ?: 0.0
+            if (evHl > maxEventApparentHl) maxEventApparentHl = evHl
+
+            val rm = ev.releaseMechanism?.trim()?.uppercase(Locale.ROOT)
+            val role = ev.eventPkRole?.trim()?.uppercase(Locale.ROOT)
+            val allowsFlipFlop = rm == "DEPOT" || role == "DEPOT_FLIP_FLOP" ||
+                ((rm == "ER" || rm == "CR" || role == "EXTENDED_RELEASE") &&
+                    relDur <= 0.0 &&
+                    ev.route != null &&
+                    ev.route != AdministrationRoute.ORAL &&
+                    ev.route != AdministrationRoute.INTRAVENOUS)
+            if (allowsFlipFlop && evHl > 0.0 && tMaxEv > 0.0) {
+                val ke = LN2 / evHl
+                val ka = solveAbsorptionRateAllowingFlipFlop(ke = ke, tMax = tMaxEv)
+                if (ka > 0.0 && ka < ke) {
+                    val flipFlopHl = LN2 / ka
+                    if (flipFlopHl.isFinite() && flipFlopHl > maxEventApparentHl) {
+                        maxEventApparentHl = flipFlopHl
+                    }
+                }
+            }
+        }
+
+        val peakAfterFrom = maxOf(startVal, tailPoints.maxOfOrNull { it.normalizedValue } ?: startVal)
+        val hasUnfinishedPhaseAtFrom = maxActivePhaseEndHours > fromHours.toDouble() + 1e-3
+        if (peakAfterFrom <= thresholdNormalized && !hasUnfinishedPhaseAtFrom) {
+            return 0.0
         }
 
         val lastPt = points.last()
         val endVal = lastPt.normalizedValue
-        if (endVal <= thresholdNormalized) {
-            return (lastPt.hoursFromStart - fromHours).toDouble().coerceAtLeast(0.0)
+        val hasUnfinishedPhaseAtWindowEnd = maxActivePhaseEndHours > lastPt.hoursFromStart.toDouble() + 1e-3
+
+        if (endVal <= thresholdNormalized && !hasUnfinishedPhaseAtWindowEnd && tailPoints.size >= 2) {
+            for (i in tailPoints.lastIndex downTo 1) {
+                val prev = tailPoints[i - 1]
+                val curr = tailPoints[i]
+                if (prev.normalizedValue > thresholdNormalized && curr.normalizedValue <= thresholdNormalized) {
+                    val dv = prev.normalizedValue - curr.normalizedValue
+                    val frac = if (abs(dv) > 1e-6f) {
+                        ((prev.normalizedValue - thresholdNormalized) / dv).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val crossH = prev.hoursFromStart + (curr.hoursFromStart - prev.hoursFromStart) * frac
+                    return (crossH - fromHours).toDouble().coerceAtLeast(0.0)
+                }
+            }
+            if (startVal > thresholdNormalized && tailPoints.first().normalizedValue <= thresholdNormalized) {
+                val firstTail = tailPoints.first()
+                val dv = startVal - firstTail.normalizedValue
+                val frac = if (abs(dv) > 1e-6f) ((startVal - thresholdNormalized) / dv).coerceIn(0f, 1f) else 0f
+                val crossH = fromHours + (firstTail.hoursFromStart - fromHours) * frac
+                return (crossH - fromHours).toDouble().coerceAtLeast(0.0)
+            }
+            return 0.0
         }
-        val effHl = profile.pk.resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
-            ?: profile.pk.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }
-            ?: return null
-        val tailExtra = effHl * ln(endVal.toDouble() / thresholdNormalized.toDouble()) / LN2
-        return ((lastPt.hoursFromStart - fromHours).toDouble() + tailExtra).coerceAtLeast(0.0)
+
+        val effHl = listOfNotNull(
+            profile.pk.resolvedEffectiveHalfLifeHours?.takeIf { it > 0.0 && it.isFinite() },
+            profile.pk.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() },
+            maxEventApparentHl.takeIf { it > 0.0 && it.isFinite() },
+        ).maxOrNull() ?: return null
+
+        val remainingPhaseAfterEnd = (maxActivePhaseEndHours - lastPt.hoursFromStart.toDouble()).coerceAtLeast(0.0)
+        val effectiveStartForDecay = if (hasUnfinishedPhaseAtWindowEnd) {
+            maxOf(endVal.toDouble(), peakAfterFrom.toDouble(), (thresholdNormalized * 4f).toDouble().coerceAtMost(1.0))
+        } else {
+            endVal.toDouble()
+        }
+        val tailExtra = if (effectiveStartForDecay > thresholdNormalized.toDouble()) {
+            effHl * ln(effectiveStartForDecay / thresholdNormalized.toDouble()) / LN2
+        } else {
+            0.0
+        }
+        return ((lastPt.hoursFromStart - fromHours).toDouble().coerceAtLeast(0.0) + remainingPhaseAfterEnd + tailExtra)
+            .coerceAtLeast(0.0)
     }
 
     private fun interpolatePointSeries(

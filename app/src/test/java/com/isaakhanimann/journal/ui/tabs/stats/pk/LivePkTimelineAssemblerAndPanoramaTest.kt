@@ -580,6 +580,161 @@ class LivePkTimelineAssemblerAndPanoramaTest {
         assertEquals(0.10f, computeSmartYAxisMaxFraction(0.06f), 1e-4f)
     }
 
+    @Test
+    fun assembler_mixedReleaseWithCypInhibitor_appliesDdiMultiplierEvenWhenErPrecedesIr() = runBlocking {
+        val anchorEpoch = 1_760_000_000L
+        val winStart = anchorEpoch
+        val winEnd = anchorEpoch + 36L * 3600L
+
+        val metoMoiety = com.isaakhanimann.journal.data.catalog.ActiveMoietyDto(
+            moietyId = "moi:metoprolol",
+            canonicalNameZh = "美托洛尔",
+            canonicalNameEn = "Metoprolol",
+            referenceHalfLifeHours = 4.0,
+        )
+        val erForm = com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto(
+            formulationId = "frm:metoprolol:tablet:er:47_5mg",
+            genericNameZh = "琥珀酸美托洛尔缓释片",
+            genericNameEn = "Metoprolol Succinate ER Tablet",
+            dosageForm = "缓释片",
+            releaseMechanism = com.isaakhanimann.journal.data.catalog.ReleaseMechanism.ER,
+            route = "ORAL",
+            halfLifeHours = 4.0,
+            tmaxHours = 7.0,
+            releaseDurationHours = 20.0,
+            pkRole = com.isaakhanimann.journal.data.catalog.ClinicalPkRole.EXTENDED_RELEASE,
+        )
+        val irForm = com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto(
+            formulationId = "frm:metoprolol:tablet:ir:25mg",
+            genericNameZh = "酒石酸美托洛尔片",
+            genericNameEn = "Metoprolol Tartrate Tablet",
+            dosageForm = "片剂",
+            releaseMechanism = com.isaakhanimann.journal.data.catalog.ReleaseMechanism.IR,
+            route = "ORAL",
+            halfLifeHours = 4.0,
+            tmaxHours = 1.5,
+            releaseDurationHours = 0.0,
+            pkRole = com.isaakhanimann.journal.data.catalog.ClinicalPkRole.STANDARD,
+        )
+        val formMap = mapOf(
+            erForm.formulationId to com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto(
+                formulation = erForm,
+                components = listOf(com.isaakhanimann.journal.data.catalog.FormulationComponentDto(erForm.formulationId, metoMoiety.moietyId, 47.5, "mg", 47.5, 0)),
+                moieties = listOf(metoMoiety),
+            ),
+            irForm.formulationId to com.isaakhanimann.journal.data.catalog.ClinicalFormulationDetailDto(
+                formulation = irForm,
+                components = listOf(com.isaakhanimann.journal.data.catalog.FormulationComponentDto(irForm.formulationId, metoMoiety.moietyId, 25.0, "mg", 25.0, 0)),
+                moieties = listOf(metoMoiety),
+            ),
+        )
+
+        val metoIrSub = Substance(
+            name = "Metoprolol",
+            commonNames = listOf("美托洛尔"),
+            url = "",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = emptyList(),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = emptyList(),
+            roas = emptyList(),
+            pharmacokinetics = Pharmacokinetics(
+                halfLifeHours = 4.0,
+                tMaxHours = 1.5,
+                cypEnzymes = listOf("CYP2D6 (Substrate)"),
+                releaseMechanism = "IR",
+            ),
+            clinicalMoietyId = "moi:metoprolol",
+            clinicalFormulationId = irForm.formulationId,
+            clinicalReleaseMechanism = "IR",
+        )
+        val metoErSub = Substance(
+            name = "Metoprolol Succinate Extended-Release Tablet",
+            commonNames = listOf("琥珀酸美托洛尔缓释片"),
+            url = "",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = emptyList(),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = emptyList(),
+            roas = emptyList(),
+            pharmacokinetics = Pharmacokinetics(
+                halfLifeHours = 4.0,
+                tMaxHours = 7.0,
+                pkRole = "EXTENDED_RELEASE",
+                cypEnzymes = listOf("CYP2D6 (Substrate)"),
+                releaseMechanism = "ER",
+                releaseDurationHours = 20.0,
+            ),
+            clinicalMoietyId = "moi:metoprolol",
+            clinicalFormulationId = erForm.formulationId,
+            clinicalReleaseMechanism = "ER",
+        )
+        val paroxetineSub = Substance(
+            name = "Paroxetine",
+            commonNames = listOf("帕罗西汀"),
+            url = "",
+            isApproved = true,
+            tolerance = null,
+            crossTolerances = emptyList(),
+            addictionPotential = null,
+            toxicities = emptyList(),
+            categories = emptyList(),
+            roas = emptyList(),
+            pharmacokinetics = Pharmacokinetics(
+                halfLifeHours = 21.0,
+                tMaxHours = 5.0,
+                cypEnzymes = listOf("CYP2D6 (强效抑制剂)"),
+            ),
+        )
+
+        val resolver = UnifiedSubstanceResolver(
+            substanceRepo = FakeSubstanceRepository(listOf(metoIrSub, metoErSub, paroxetineSub)),
+            pkCustomizationStore = PkCustomizationStore(FakeSharedPreferences()),
+        )
+        val assembler = LivePkTimelineAssembler(
+            unifiedSubstanceResolver = resolver,
+            formulationDetailMap = formMap,
+        )
+
+        // ER 在前、IR 在后 + 强效 CYP2D6 抑制剂 Paroxetine 联用
+        val assembled = assembler.assemble(
+            windowIngestions = listOf(
+                makeIngestionItem(1, "Metoprolol Succinate Extended-Release Tablet", anchorEpoch, 47.5, null, true)
+                    .let { it.copy(ingestion = it.ingestion.copy(formulationId = erForm.formulationId)) },
+                makeIngestionItem(2, "Metoprolol", anchorEpoch + 8L * 3600L, 25.0, null, true)
+                    .let { it.copy(ingestion = it.ingestion.copy(formulationId = irForm.formulationId)) },
+                makeIngestionItem(3, "Paroxetine", anchorEpoch, 20.0, null, true),
+            ),
+            companions = emptyList(),
+            customSubstances = emptyList(),
+            pkCustomizations = emptyMap(),
+            enabledExtraInteractions = emptyList(),
+            windowStartEpochSecond = winStart,
+            windowEndEpochSecond = winEnd,
+            currentTimeEpochSecond = anchorEpoch + 28L * 3600L,
+        )
+
+        val metoProfile = assembled.simulation!!.profiles.first { it.canonicalName == "Metoprolol" }
+        assertTrue("Expected CYP2D6 DDI finding on mixed-release profile", metoProfile.ddiFindings.isNotEmpty())
+        assertEquals(
+            "Strong CYP2D6 inhibitor must scale Metoprolol half-life by 2.5x (4h -> 10h) even under mixed ER+IR",
+            10.0,
+            metoProfile.pk.halfLifeHours!!,
+            0.05
+        )
+        assertTrue("Unadjusted baseline curve must be populated", metoProfile.unadjustedTotalActivePoints.size >= 2)
+        val adjAt30h = metoProfile.totalActivePoints.minByOrNull { kotlin.math.abs(it.hoursFromStart - 30f) }!!.normalizedValue
+        val unadjAt30h = metoProfile.unadjustedTotalActivePoints.minByOrNull { kotlin.math.abs(it.hoursFromStart - 30f) }!!.normalizedValue
+        assertTrue(
+            "DDI-adjusted tail at 30h ($adjAt30h) must clearly exceed unadjusted baseline ($unadjAt30h)",
+            adjAt30h > unadjAt30h * 1.8f
+        )
+    }
+
     private fun makeIngestionItem(
         id: Int,
         substanceName: String,

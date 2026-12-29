@@ -478,10 +478,13 @@ class PkPanoramaViewModel @Inject constructor(
 
     fun panViewportBySeconds(deltaSeconds: Long) {
         if (deltaSeconds == 0L) return
-        val (curStart, curEnd) = _customViewportFlow.value ?: latestDefaultViewport
-        val span = (curEnd - curStart).coerceAtLeast(3600L)
-        val minStart = latestNowEpochSecond - PK_MAX_PAN_OFFSET_SECONDS
-        val maxStart = latestNowEpochSecond + PK_MAX_PAN_OFFSET_SECONDS - span
+        val defaultBounds = latestDefaultViewport
+        val (curStart, curEnd) = _customViewportFlow.value ?: defaultBounds
+        val span = (curEnd - curStart).coerceIn(PK_MIN_VIEWPORT_SPAN_SECONDS, PK_MAX_VIEWPORT_SPAN_SECONDS)
+        val lowerAnchor = minOf(latestNowEpochSecond, defaultBounds.first)
+        val upperAnchor = maxOf(latestNowEpochSecond, defaultBounds.second)
+        val minStart = lowerAnchor - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = maxOf(minStart, upperAnchor + PK_MAX_PAN_OFFSET_SECONDS - span)
         val newStart = (curStart + deltaSeconds).coerceIn(minStart, maxStart)
         val newEnd = newStart + span
         _customViewportFlow.value = newStart to newEnd
@@ -493,16 +496,19 @@ class PkPanoramaViewModel @Inject constructor(
 
     fun zoomViewport(scaleFactor: Float, anchorFraction: Float) {
         if (!scaleFactor.isFinite() || abs(scaleFactor - 1f) < 0.002f) return
-        val (curStart, curEnd) = _customViewportFlow.value ?: latestDefaultViewport
+        val defaultBounds = latestDefaultViewport
+        val (curStart, curEnd) = _customViewportFlow.value ?: defaultBounds
         val (rawStart, rawEnd) = computeZoomedViewport(
             currentStartEpochSecond = curStart,
             currentEndEpochSecond = curEnd,
             scaleFactor = scaleFactor,
             anchorFraction = anchorFraction,
         )
-        val span = (rawEnd - rawStart).coerceAtLeast(PK_MIN_VIEWPORT_SPAN_SECONDS)
-        val minStart = latestNowEpochSecond - PK_MAX_PAN_OFFSET_SECONDS
-        val maxStart = latestNowEpochSecond + PK_MAX_PAN_OFFSET_SECONDS - span
+        val span = (rawEnd - rawStart).coerceIn(PK_MIN_VIEWPORT_SPAN_SECONDS, PK_MAX_VIEWPORT_SPAN_SECONDS)
+        val lowerAnchor = minOf(latestNowEpochSecond, defaultBounds.first)
+        val upperAnchor = maxOf(latestNowEpochSecond, defaultBounds.second)
+        val minStart = lowerAnchor - PK_MAX_PAN_OFFSET_SECONDS
+        val maxStart = maxOf(minStart, upperAnchor + PK_MAX_PAN_OFFSET_SECONDS - span)
         val newStart = rawStart.coerceIn(minStart, maxStart)
         val newEnd = newStart + span
         _customViewportFlow.value = newStart to newEnd

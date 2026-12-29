@@ -876,6 +876,139 @@ class PkCurveCalculatorTest {
         assertEquals(24.0, erSteady.dosingIntervalHours!!, 0.01)
     }
 
+    @Test
+    fun washoutEstimationAndNonOralEr_handlesAbsorptionRampRedoseZeroOrderAndFlipFlop() {
+        val t0 = 1_760_000_000L
+
+        // 1 & 2: 刚服药吸收爬坡期 (t=0.05h, startVal < 5%) 与 16h 再次补服后的最终洗脱时间
+        val shortPk = Pharmacokinetics(halfLifeHours = 2.5, tMaxHours = 1.0)
+        val twoDoseSim = PkCurveCalculator.simulateExperienceLivePk(
+            substances = listOf(
+                LivePkSubstanceInput(
+                    canonicalName = "ShortMed",
+                    displayName = "ShortMed",
+                    color = AppColor.BLUE,
+                    pk = shortPk,
+                    doseEvents = listOf(
+                        RealDoseEvent(
+                            substanceName = "ShortMed",
+                            timeEpochSecond = t0,
+                            dose = 10.0,
+                            units = "mg",
+                            isFromCurrentExperience = true,
+                        ),
+                        RealDoseEvent(
+                            substanceName = "ShortMed",
+                            timeEpochSecond = t0 + 16L * 3600L,
+                            dose = 10.0,
+                            units = "mg",
+                            isFromCurrentExperience = true,
+                        ),
+                    ),
+                )
+            ),
+            windowStartEpochSecond = t0,
+            windowEndEpochSecond = t0 + 36L * 3600L,
+            currentTimeEpochSecond = t0 + 180L,
+        )
+        val twoDoseProfile = twoDoseSim.profiles.single()
+        val earlyRampWashout = PkCurveCalculator.estimateRemainingWashoutHours(twoDoseProfile, fromHours = 0.02f)!!
+        assertTrue(
+            "Washout during initial absorption ramp (0.02h) must span past the 16h redose (>24h), got $earlyRampWashout",
+            earlyRampWashout > 24.0
+        )
+        val afterFirstPeakWashout = PkCurveCalculator.estimateRemainingWashoutHours(twoDoseProfile, fromHours = 2.0f)!!
+        assertTrue(
+            "Washout from 2h must not stop at first dose trough (~11h) when a 16h redose exists, got $afterFirstPeakWashout",
+            afterFirstPeakWashout > 22.0
+        )
+
+        // 3: 20h 零级控释片在短窗口 (6h) 末端尚未释放完毕时的剩余洗脱外推
+        val er20Pk = Pharmacokinetics(
+            halfLifeHours = 4.0,
+            tMaxHours = 7.0,
+            pkRole = "EXTENDED_RELEASE",
+            releaseMechanism = "ER",
+            releaseDurationHours = 20.0,
+        )
+        val shortWinErSim = PkCurveCalculator.simulateExperienceLivePk(
+            substances = listOf(
+                LivePkSubstanceInput(
+                    canonicalName = "ZeroOrderEr",
+                    displayName = "ZeroOrderEr",
+                    color = AppColor.TEAL,
+                    pk = er20Pk,
+                    doseEvents = listOf(
+                        RealDoseEvent(
+                            substanceName = "ZeroOrderEr",
+                            timeEpochSecond = t0,
+                            dose = 50.0,
+                            units = "mg",
+                            isFromCurrentExperience = true,
+                            route = AdministrationRoute.ORAL,
+                            releaseMechanism = "ER",
+                            releaseDurationHours = 20.0,
+                            eventTMaxHours = 7.0,
+                            eventHalfLifeHours = 4.0,
+                            eventPkRole = "EXTENDED_RELEASE",
+                        )
+                    ),
+                )
+            ),
+            windowStartEpochSecond = t0,
+            windowEndEpochSecond = t0 + 6L * 3600L,
+            currentTimeEpochSecond = t0 + 2L * 3600L,
+        )
+        val shortWinErProfile = shortWinErSim.profiles.single()
+        val erWashoutFrom2h = PkCurveCalculator.estimateRemainingWashoutHours(shortWinErProfile, fromHours = 2.0f)!!
+        assertTrue(
+            "20h zero-order ER at t=2h must require >24h remaining washout (18h release left + decay), got $erWashoutFrom2h",
+            erWashoutFrom2h > 24.0
+        )
+
+        // 4: 非口服 INTRAMUSCULAR:ER 无 releaseDurationHours 时允许 Flip-Flop 慢吸收达峰
+        val imErPk = Pharmacokinetics(
+            halfLifeHours = 6.0,
+            tMaxHours = 36.0,
+            pkRole = "EXTENDED_RELEASE",
+            releaseMechanism = "ER",
+        )
+        val imErSim = PkCurveCalculator.simulateExperienceLivePk(
+            substances = listOf(
+                LivePkSubstanceInput(
+                    canonicalName = "ImMicrosphereEr",
+                    displayName = "ImMicrosphereEr",
+                    color = AppColor.PURPLE,
+                    pk = imErPk,
+                    doseEvents = listOf(
+                        RealDoseEvent(
+                            substanceName = "ImMicrosphereEr",
+                            timeEpochSecond = t0,
+                            dose = 100.0,
+                            units = "mg",
+                            isFromCurrentExperience = true,
+                            route = AdministrationRoute.INTRAMUSCULAR,
+                            releaseMechanism = "ER",
+                            eventTMaxHours = 36.0,
+                            eventHalfLifeHours = 6.0,
+                            eventPkRole = "EXTENDED_RELEASE",
+                        )
+                    ),
+                )
+            ),
+            windowStartEpochSecond = t0,
+            windowEndEpochSecond = t0 + 96L * 3600L,
+            currentTimeEpochSecond = t0 + 36L * 3600L,
+            gridSteps = 240,
+        )
+        val imErProfile = imErSim.profiles.single()
+        val imPeakHour = imErProfile.totalActivePoints.maxByOrNull { it.normalizedValue }!!.hoursFromStart
+        assertTrue(
+            "Non-oral IM ER with Tmax=36h must exhibit Flip-Flop delayed peak (>24h), got $imPeakHour",
+            imPeakHour > 24f
+        )
+    }
+
     private fun makeSubstance(
         name: String,
         pk: Pharmacokinetics?,
