@@ -300,9 +300,39 @@ class SubstanceGroupViewModel @Inject constructor(
                     }
                 }
                 SubstanceSortMode.RECOMMENDED -> {
+                    val aliasToCanonical = HashMap<String, String>(searchFiltered.size * 4)
+                    for (item in searchFiltered) {
+                        val sub = item.substance
+                        aliasToCanonical[sub.name.trim().lowercase(Locale.ROOT)] = sub.name
+                        val displayLower = displayNameResolver(item).trim().lowercase(Locale.ROOT)
+                        if (displayLower.isNotEmpty()) {
+                            aliasToCanonical.putIfAbsent(displayLower, sub.name)
+                        }
+                    }
+                    for (item in searchFiltered) {
+                        val sub = item.substance
+                        for (alias in sub.commonNames) {
+                            val lower = alias.trim().lowercase(Locale.ROOT)
+                            if (lower.isNotEmpty()) aliasToCanonical.putIfAbsent(lower, sub.name)
+                        }
+                        for (eq in SubstanceLocalizationHelper.getEquivalentNames(sub.name)) {
+                            val lower = eq.trim().lowercase(Locale.ROOT)
+                            if (lower.isNotEmpty()) aliasToCanonical.putIfAbsent(lower, sub.name)
+                        }
+                    }
                     val recentRank = HashMap<String, Int>(recentlyUsedNames.size * 2)
-                    recentlyUsedNames.forEachIndexed { idx, name ->
-                        recentRank.putIfAbsent(name, idx)
+                    recentlyUsedNames.forEachIndexed { idx, rawName ->
+                        val trimmed = rawName.trim()
+                        if (trimmed.isEmpty()) return@forEachIndexed
+                        val lower = trimmed.lowercase(Locale.ROOT)
+                        val canonical = aliasToCanonical[lower]
+                            ?: SubstanceLocalizationHelper.getCanonicalEnglishName(trimmed)
+                                ?.trim()
+                                ?.lowercase(Locale.ROOT)
+                                ?.let { aliasToCanonical[it] }
+                        if (canonical != null) {
+                            recentRank.putIfAbsent(canonical, idx)
+                        }
                     }
                     val recentItems = ArrayList<SubstanceWithCategories>()
                     val commonItems = ArrayList<SubstanceWithCategories>()

@@ -493,6 +493,16 @@ class DefaultDataPackManager @Inject constructor(
             }
             val deleted = removedRecord.dbFile.delete()
             sha256MarkerFile(removedRecord.dbFile).delete()
+            goldenSpecMarkerFile(removedRecord.dbFile).delete()
+            val parentDir = removedRecord.dbFile.parentFile
+            val importedRoot = File(rootDir, "imported")
+            if (parentDir != null &&
+                parentDir != importedRoot &&
+                parentDir.parentFile == importedRoot &&
+                parentDir.listFiles().isNullOrEmpty()
+            ) {
+                parentDir.delete()
+            }
             deleted
         }
     }

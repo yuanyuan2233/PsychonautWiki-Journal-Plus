@@ -43,6 +43,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -112,6 +113,12 @@ class SettingsViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5000)
     )
 
+    val isPureOfflineModeEnabledFlow = userPreferences.isPureOfflineModeEnabledFlow.stateIn(
+        initialValue = false,
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000)
+    )
+
     fun saveAppLanguage(value: AppLanguage) = viewModelScope.launch {
         userPreferences.saveAppLanguage(value)
     }
@@ -123,6 +130,10 @@ class SettingsViewModel @Inject constructor(
     fun checkForUpdates(currentVersionName: String = VERSION_NAME) {
         if (updateCheckJob?.isActive == true) return
         updateCheckJob = viewModelScope.launch {
+            if (userPreferences.isPureOfflineModeEnabledFlow.first()) {
+                emitSnackbar(R.string.settings_datapack_import_offline)
+                return@launch
+            }
             _updateCheckState.value = UpdateCheckUiState.Checking
             _updateCheckState.value = AppUpdateChecker.checkLatestRelease(currentVersionName)
         }

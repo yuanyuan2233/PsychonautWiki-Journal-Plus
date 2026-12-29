@@ -169,6 +169,7 @@ fun SettingsScreen(
         saveAreSubstanceHeightsIndependent = viewModel::saveAreSubstanceHeightsIndependent,
         appLanguage = viewModel.appLanguageFlow.collectAsStateWithLifecycle().value,
         saveAppLanguage = viewModel::saveAppLanguage,
+        isPureOfflineModeEnabled = viewModel.isPureOfflineModeEnabledFlow.collectAsStateWithLifecycle().value,
         updateCheckState = viewModel.updateCheckStateFlow.collectAsStateWithLifecycle().value,
         onCheckForUpdates = { viewModel.checkForUpdates() },
         onDismissUpdateDialog = viewModel::dismissUpdateDialog,
@@ -197,6 +198,7 @@ fun SettingsScreen(
     navigateToRoutineSchedules: () -> Unit = {},
     navigateToSaferUse: () -> Unit = {},
     navigateToDataPackManage: () -> Unit = {},
+    isPureOfflineModeEnabled: Boolean = false,
     updateCheckState: UpdateCheckUiState = UpdateCheckUiState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onDismissUpdateDialog: () -> Unit = {},
@@ -732,8 +734,14 @@ fun SettingsScreen(
                 HorizontalDivider()
                 val isCheckingUpdates = updateCheckState is UpdateCheckUiState.Checking
                 TextButton(
-                    onClick = { if (!isCheckingUpdates) onCheckForUpdates() },
-                    enabled = !isCheckingUpdates,
+                    onClick = {
+                        if (isPureOfflineModeEnabled) {
+                            showSnackbarMessage(R.string.settings_datapack_import_offline)
+                        } else if (!isCheckingUpdates) {
+                            onCheckForUpdates()
+                        }
+                    },
+                    enabled = !isCheckingUpdates && !isPureOfflineModeEnabled,
                     modifier = Modifier.padding(horizontal = 2.dp)
                 ) {
                     if (isCheckingUpdates) {
@@ -750,10 +758,10 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                     Text(
-                        text = if (isCheckingUpdates) {
-                            stringResource(R.string.settings_checking_updates)
-                        } else {
-                            stringResource(R.string.settings_check_updates)
+                        text = when {
+                            isCheckingUpdates -> stringResource(R.string.settings_checking_updates)
+                            isPureOfflineModeEnabled -> stringResource(R.string.settings_datapack_import_offline)
+                            else -> stringResource(R.string.settings_check_updates)
                         }
                     )
                     Spacer(modifier = Modifier.weight(1f))

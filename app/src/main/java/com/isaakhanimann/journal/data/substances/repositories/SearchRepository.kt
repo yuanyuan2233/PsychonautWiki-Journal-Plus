@@ -43,6 +43,7 @@ class SearchRepository @Inject constructor(
         val isChinese: Boolean,
         val entries: List<IndexedSubstance>,
         val entriesByName: Map<String, IndexedSubstance>,
+        val canonicalByNormalizedAlias: Map<String, String>,
     )
 
     private val indexBuildLock = Any()
@@ -78,6 +79,7 @@ class SearchRepository @Inject constructor(
 
             val entries = ArrayList<IndexedSubstance>(latestItems.size)
             val byName = HashMap<String, IndexedSubstance>(latestItems.size * 2)
+            val canonicalByAlias = HashMap<String, String>(latestItems.size * 6)
             for (item in latestItems) {
                 val sub = item.substance
                 val localized = SubstanceLocalizationHelper.getSubstanceDisplayName(sub.name, sub.commonNames)
@@ -107,6 +109,29 @@ class SearchRepository @Inject constructor(
                 )
                 entries.add(indexed)
                 byName[sub.name] = indexed
+                val mainLower = sub.name.trim().lowercase(Locale.ROOT)
+                if (mainLower.isNotEmpty()) canonicalByAlias[mainLower] = sub.name
+                val locLower = localized.trim().lowercase(Locale.ROOT)
+                if (locLower.isNotEmpty()) canonicalByAlias.putIfAbsent(locLower, sub.name)
+            }
+            // 第二轮注册常见别名与去连字符/空格变体，确保不覆盖任意物质的主名与中文显示名
+            for (indexed in entries) {
+                val sub = indexed.item.substance
+                for (alias in sub.commonNames) {
+                    val trimmedLower = alias.trim().lowercase(Locale.ROOT)
+                    if (trimmedLower.isNotEmpty()) {
+                        canonicalByAlias.putIfAbsent(trimmedLower, sub.name)
+                    }
+                }
+                for (eq in SubstanceLocalizationHelper.getEquivalentNames(sub.name)) {
+                    val eqLower = eq.trim().lowercase(Locale.ROOT)
+                    if (eqLower.isNotEmpty()) {
+                        canonicalByAlias.putIfAbsent(eqLower, sub.name)
+                    }
+                }
+                if (indexed.strippedMainLower.isNotEmpty()) {
+                    canonicalByAlias.putIfAbsent(indexed.strippedMainLower, sub.name)
+                }
             }
 
             SearchIndexCache(
@@ -114,6 +139,7 @@ class SearchRepository @Inject constructor(
                 isChinese = latestIsZh,
                 entries = entries,
                 entriesByName = byName,
+                canonicalByNormalizedAlias = canonicalByAlias,
             ).also {
                 cachedIndex = it
             }
@@ -131,7 +157,8 @@ class SearchRepository @Inject constructor(
         return getSubstancesSorted(
             prefilteredSubstances = textFiltered,
             recentlyUsedSubstanceNamesSorted = recentlyUsedSubstanceNamesSorted,
-            entriesByName = index.entriesByName
+            entriesByName = index.entriesByName,
+            canonicalByNormalizedAlias = index.canonicalByNormalizedAlias
         )
     }
 
@@ -186,6 +213,7 @@ class SearchRepository @Inject constructor(
         prefilteredSubstances: List<IndexedSubstance>,
         recentlyUsedSubstanceNamesSorted: List<String>,
         entriesByName: Map<String, IndexedSubstance>,
+        canonicalByNormalizedAlias: Map<String, String>,
     ): List<SubstanceWithCategories> {
         if (prefilteredSubstances.isEmpty()) return emptyList()
         val prefilteredNames = HashSet<String>(prefilteredSubstances.size * 2)
@@ -197,8 +225,22 @@ class SearchRepository @Inject constructor(
         val emitted = HashSet<String>(prefilteredSubstances.size * 2)
 
         for (recent in recentlyUsedSubstanceNamesSorted) {
-            if (recent in prefilteredNames && emitted.add(recent)) {
-                entriesByName[recent]?.let { result.add(it.item) }
+            val trimmed = recent.trim()
+            if (trimmed.isEmpty()) continue
+            val canonicalName = when {
+                trimmed in entriesByName -> trimmed
+                else -> {
+                    val lower = trimmed.lowercase(Locale.ROOT)
+                    val fromHelper = SubstanceLocalizationHelper.getCanonicalEnglishName(trimmed)
+                    when {
+                        fromHelper != null && fromHelper in entriesByName -> fromHelper
+                        lower in canonicalByNormalizedAlias -> canonicalByNormalizedAlias[lower]
+                        else -> canonicalByNormalizedAlias[stripAndLower(trimmed)]
+                    }
+                }
+            }
+            if (canonicalName != null && canonicalName in prefilteredNames && emitted.add(canonicalName)) {
+                entriesByName[canonicalName]?.let { result.add(it.item) }
             }
         }
         for (indexed in prefilteredSubstances) {

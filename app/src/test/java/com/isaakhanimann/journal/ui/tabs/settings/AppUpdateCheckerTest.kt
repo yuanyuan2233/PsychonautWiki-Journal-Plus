@@ -32,6 +32,19 @@ class AppUpdateCheckerTest {
     }
 
     @Test
+    fun `isRemoteVersionNewer handles prerelease to stable and prerelease progression`() {
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.1-zh-plus", "v14.3.0"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.1-zh-plus-debug", "v14.3.0"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.1-zh-plus", "v14.3.0-beta.2"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.9-zh-plus", "v14.3.0-rc.1"))
+        assertTrue(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.2", "v14.3.0-beta.10"))
+
+        assertFalse(AppUpdateChecker.isRemoteVersionNewer("14.3.0-zh-plus", "v14.3.0-beta.1"))
+        assertFalse(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.2-zh-plus", "v14.3.0-beta.1"))
+        assertFalse(AppUpdateChecker.isRemoteVersionNewer("14.3.0-beta.1-zh-plus", "v14.3.0-beta.1"))
+    }
+
+    @Test
     fun `parseLatestReleaseJson selects apk asset and release notes`() {
         val sampleJson = """
             {

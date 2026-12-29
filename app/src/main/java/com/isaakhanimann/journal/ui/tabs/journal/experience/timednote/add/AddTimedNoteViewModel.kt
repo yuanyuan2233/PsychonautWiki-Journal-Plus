@@ -99,21 +99,29 @@ class AddTimedNoteViewModel @Inject constructor(
         color = AppColor(newColor)
     }
 
+    private var isSubmitting = false
+
     fun onDoneTap(onDone: () -> Unit = {}) {
+        if (isSubmitting) return
+        isSubmitting = true
         viewModelScope.launch {
-            if (note.isNotBlank()) {
-                val newTimedNote = TimedNote(
-                    time = localDateTimeFlow.firstOrNull()?.getInstant() ?: Instant.now(),
-                    creationDate = Instant.now(),
-                    note = note.trim(),
-                    color = color,
-                    experienceId = experienceId,
-                    isPartOfTimeline = isPartOfTimeline
-                )
-                experienceRepo.insert(newTimedNote)
-            }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onDone()
+            try {
+                if (note.isNotBlank()) {
+                    val newTimedNote = TimedNote(
+                        time = localDateTimeFlow.firstOrNull()?.getInstant() ?: Instant.now(),
+                        creationDate = Instant.now(),
+                        note = note.trim(),
+                        color = color,
+                        experienceId = experienceId,
+                        isPartOfTimeline = isPartOfTimeline
+                    )
+                    experienceRepo.insert(newTimedNote)
+                }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onDone()
+                }
+            } finally {
+                isSubmitting = false
             }
         }
     }

@@ -46,6 +46,12 @@ sealed interface UpdateCheckUiState {
 
 internal object AppUpdateChecker {
     private val jsonParser = Json { ignoreUnknownKeys = true }
+    private val CHANNEL_SUFFIXES = listOf("-zh-plus-debug", "-zh-plus", "-debug")
+
+    internal data class ParsedSemVer(
+        val core: List<Int>,
+        val preRelease: List<String>
+    )
 
     /**
      * Parses semantic version tags/names such as "v13.5.0" or "13.5.0-zh-plus"
@@ -66,22 +72,84 @@ internal object AppUpdateChecker {
     }
 
     /**
-     * Returns true strictly when [remoteTagName] represents a newer numeric version
-     * than [currentVersionName].
+     * Strips build/channel suffixes (e.g. "-zh-plus-debug", "-zh-plus") and parses
+     * SemVer 2.0 core numeric tuple plus optional pre-release identifiers (e.g. ["beta", "1"]).
+     */
+    internal fun parseSemVer(raw: String): ParsedSemVer? {
+        var cleaned = raw.trim()
+            .removePrefix("v")
+            .removePrefix("V")
+            .substringBefore('+')
+            .trim()
+        if (cleaned.isEmpty()) return null
+
+        var stripped = true
+        while (stripped) {
+            stripped = false
+            for (suffix in CHANNEL_SUFFIXES) {
+                if (cleaned.endsWith(suffix, ignoreCase = true)) {
+                    cleaned = cleaned.dropLast(suffix.length)
+                    stripped = true
+                    break
+                }
+            }
+        }
+
+        val dashIndex = cleaned.indexOf('-')
+        val corePart = if (dashIndex >= 0) cleaned.substring(0, dashIndex) else cleaned
+        val prePart = if (dashIndex >= 0) cleaned.substring(dashIndex + 1).trim() else ""
+
+        val core = parseVersionTuple(corePart)
+        if (core.isEmpty()) return null
+
+        val preTokens = if (prePart.isEmpty()) {
+            emptyList()
+        } else {
+            prePart.split('.').map { it.trim() }.filter { it.isNotEmpty() }
+        }
+        return ParsedSemVer(core = core, preRelease = preTokens)
+    }
+
+    /**
+     * Returns true strictly when [remoteTagName] represents a newer SemVer 2.0 version
+     * than [currentVersionName] (including pre-release -> stable upgrades such as
+     * 14.3.0-beta.1-zh-plus -> v14.3.0 and pre-release progression beta.1 -> beta.2 -> rc.1).
      */
     fun isRemoteVersionNewer(currentVersionName: String, remoteTagName: String): Boolean {
-        val currentTuple = parseVersionTuple(currentVersionName)
-        val remoteTuple = parseVersionTuple(remoteTagName)
-        if (currentTuple.isEmpty() || remoteTuple.isEmpty()) return false
+        val current = parseSemVer(currentVersionName) ?: return false
+        val remote = parseSemVer(remoteTagName) ?: return false
 
-        val maxLen = maxOf(currentTuple.size, remoteTuple.size)
+        val maxLen = maxOf(current.core.size, remote.core.size)
         for (i in 0 until maxLen) {
-            val remotePart = remoteTuple.getOrElse(i) { 0 }
-            val currentPart = currentTuple.getOrElse(i) { 0 }
+            val remotePart = remote.core.getOrElse(i) { 0 }
+            val currentPart = current.core.getOrElse(i) { 0 }
             if (remotePart > currentPart) return true
             if (remotePart < currentPart) return false
         }
-        return false
+
+        // Core tuples equal: stable (empty preRelease) > pre-release (non-empty preRelease)
+        val currentPre = current.preRelease
+        val remotePre = remote.preRelease
+        if (currentPre.isEmpty() && remotePre.isEmpty()) return false
+        if (currentPre.isNotEmpty() && remotePre.isEmpty()) return true
+        if (currentPre.isEmpty() && remotePre.isNotEmpty()) return false
+
+        val preLen = minOf(currentPre.size, remotePre.size)
+        for (i in 0 until preLen) {
+            val curToken = currentPre[i]
+            val remToken = remotePre[i]
+            if (curToken.equals(remToken, ignoreCase = true)) continue
+            val curNum = curToken.toLongOrNull()
+            val remNum = remToken.toLongOrNull()
+            val cmp = when {
+                curNum != null && remNum != null -> remNum.compareTo(curNum)
+                curNum != null -> 1 // SemVer 2.0: numeric identifiers have lower precedence than non-numeric
+                remNum != null -> -1
+                else -> remToken.lowercase().compareTo(curToken.lowercase())
+            }
+            if (cmp != 0) return cmp > 0
+        }
+        return remotePre.size > currentPre.size
     }
 
     fun parseLatestReleaseJson(jsonText: String): ReleaseUpdateInfo {
