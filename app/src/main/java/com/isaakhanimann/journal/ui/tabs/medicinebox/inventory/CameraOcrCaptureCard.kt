@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,13 +68,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.ocr.DrugBoxFaceRole
 import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 16:10 拍药盒离线 OCR 取景卡片（高画质 + 点击对焦 + 变焦 + 原文行一键点选 + 清空重拍）：
@@ -112,29 +119,39 @@ fun CameraOcrCaptureCard(
         hasCameraPermission = granted
     }
 
+    val coroutineScope = rememberCoroutineScope()
     var pendingGalleryFaceRole by remember { mutableStateOf(activeFaceRole) }
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                onFrameCaptured(
-                    pendingGalleryFaceRole,
-                    OfflineOcrFrameInput(
-                        imageBytes = bytes,
-                        mimeType = mime,
-                        rotationDegrees = 0
-                    )
-                )
+            val targetRole = pendingGalleryFaceRole
+            coroutineScope.launch(Dispatchers.IO) {
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        readStreamBytesWithLimit(stream, MAX_GALLERY_IMAGE_BYTES)
+                    }
+                }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                    withContext(Dispatchers.Main) {
+                        onFrameCaptured(
+                            targetRole,
+                            OfflineOcrFrameInput(
+                                imageBytes = bytes,
+                                mimeType = mime,
+                                rotationDegrees = 0
+                            )
+                        )
+                    }
+                }
             }
         }
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val isDisposed = remember { AtomicBoolean(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isTorchEnabled by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableFloatStateOf(1.0f) }
@@ -149,7 +166,12 @@ fun CameraOcrCaptureCard(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             runCatching { camera?.cameraControl?.enableTorch(false) }
+            runCatching { cameraProvider?.unbindAll() }
+            camera = null
+            imageCapture = null
+            cameraProvider = null
             captureExecutor.shutdown()
         }
     }
@@ -266,8 +288,18 @@ fun CameraOcrCaptureCard(
                                 val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
                                 providerFuture.addListener(
                                     {
+                                        if (isDisposed.get() ||
+                                            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                        ) {
+                                            return@addListener
+                                        }
                                         runCatching {
                                             val provider = providerFuture.get()
+                                            if (isDisposed.get()) {
+                                                provider.unbindAll()
+                                                return@addListener
+                                            }
+                                            cameraProvider = provider
                                             val preview = Preview.Builder().build().also {
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }
@@ -495,6 +527,22 @@ fun CameraOcrCaptureCard(
             }
         }
     }
+}
+
+private const val MAX_GALLERY_IMAGE_BYTES = 20 * 1024 * 1024
+
+private fun readStreamBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
+    val buffer = ByteArray(16 * 1024)
+    val out = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        total += read
+        if (total > maxBytes) return null
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
 }
 
 private fun extractOcrFrame(image: ImageProxy): OfflineOcrFrameInput? {

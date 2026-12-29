@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,14 +96,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.isaakhanimann.journal.R
 import com.isaakhanimann.journal.data.ocr.OfflineOcrFrameInput
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.localizedFormulationName
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.releaseMechanismLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -426,27 +433,38 @@ private fun PrescriptionCameraCaptureCard(
     ) { granted ->
         hasCameraPermission = granted
     }
+    val coroutineScope = rememberCoroutineScope()
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
-        uris.forEach { uri ->
-            val bytes = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) {
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                onPageCaptured(
-                    OfflineOcrFrameInput(
-                        imageBytes = bytes,
-                        mimeType = mime,
-                        rotationDegrees = 0
-                    )
-                )
+        if (uris.isNotEmpty()) {
+            coroutineScope.launch(Dispatchers.IO) {
+                for (uri in uris) {
+                    val bytes = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            readRxStreamBytesWithLimit(stream, MAX_RX_GALLERY_IMAGE_BYTES)
+                        }
+                    }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                        withContext(Dispatchers.Main) {
+                            onPageCaptured(
+                                OfflineOcrFrameInput(
+                                    imageBytes = bytes,
+                                    mimeType = mime,
+                                    rotationDegrees = 0
+                                )
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val isDisposed = remember { AtomicBoolean(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isTorchEnabled by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableFloatStateOf(1.0f) }
@@ -461,7 +479,12 @@ private fun PrescriptionCameraCaptureCard(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             runCatching { camera?.cameraControl?.enableTorch(false) }
+            runCatching { cameraProvider?.unbindAll() }
+            camera = null
+            imageCapture = null
+            cameraProvider = null
             captureExecutor.shutdown()
         }
     }
@@ -574,8 +597,18 @@ private fun PrescriptionCameraCaptureCard(
                                 val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
                                 providerFuture.addListener(
                                     {
+                                        if (isDisposed.get() ||
+                                            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                        ) {
+                                            return@addListener
+                                        }
                                         runCatching {
                                             val provider = providerFuture.get()
+                                            if (isDisposed.get()) {
+                                                provider.unbindAll()
+                                                return@addListener
+                                            }
+                                            cameraProvider = provider
                                             val preview = Preview.Builder().build().also {
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }
@@ -1023,6 +1056,22 @@ private fun PrescriptionDraftItemCard(
             }
         }
     }
+}
+
+private const val MAX_RX_GALLERY_IMAGE_BYTES = 20 * 1024 * 1024
+
+private fun readRxStreamBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
+    val buffer = ByteArray(16 * 1024)
+    val out = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        total += read
+        if (total > maxBytes) return null
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray()
 }
 
 private fun decodeThumbnailBitmap(bytes: ByteArray, maxSidePx: Int): Bitmap? {

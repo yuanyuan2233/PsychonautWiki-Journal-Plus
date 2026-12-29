@@ -125,4 +125,17 @@ class DrugBoxTextParserTest {
         assertEquals(2.0, DrugBoxTextParser.toMgEquivalent(0.002, "g")!!, 1e-6)
         assertEquals(0.5, DrugBoxTextParser.toMgEquivalent(500.0, "mcg")!!, 1e-6)
     }
+
+    @Test
+    fun expiryYmdDoesNotConsumeNextLineNumberAsDay() {
+        val draft = DrugBoxTextParser.parse(
+            listOf(
+                DrugBoxTextBlock("盐酸舍曲林片"),
+                DrugBoxTextBlock("有效期至 2027.06"),
+                DrugBoxTextBlock("12片/盒")
+            )
+        )
+        // 必须解析为 2027-06 月末（2027-06-30），严禁跨行把下一行“12片/盒”的 12 误吞为 2027-06-12
+        assertEquals(LocalDate.of(2027, 6, 30).toEpochDay(), draft.expiryEpochDay)
+    }
 }

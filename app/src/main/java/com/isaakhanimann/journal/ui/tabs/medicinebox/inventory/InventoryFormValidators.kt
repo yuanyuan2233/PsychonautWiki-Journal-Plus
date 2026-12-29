@@ -217,6 +217,7 @@ object InventoryFormValidators {
         expiryWarnDaysText: String,
         notifyEnabled: Boolean,
         mutedUntil: Long?,
+        existingMetaJson: String? = null,
         now: Instant = Instant.now()
     ): PolicyValidationResult {
         val trimmedKey = targetKey.trim()
@@ -289,7 +290,8 @@ object InventoryFormValidators {
             expiryWarnDays = parsedExpiryWarnDays,
             notifyEnabled = notifyEnabled,
             mutedUntil = mutedUntil,
-            updatedAt = now.toEpochMilli()
+            updatedAt = now.toEpochMilli(),
+            metaJson = existingMetaJson
         )
         return PolicyValidationResult(policy = policy, error = null)
     }

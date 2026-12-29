@@ -40,6 +40,7 @@ data class MedicineBoxPolicyUiState(
     val availableGroups: List<PolicyGroupOption> = emptyList(),
     val existingPolicyId: Long = 0L,
     val existingPolicyUid: String? = null,
+    val existingMetaJson: String? = null,
     val targetKey: String = "",
     val displayName: String = "",
     val unit: String = "",
@@ -173,7 +174,8 @@ class MedicineBoxPolicyViewModel @Inject constructor(
             lowAbsQtyText = state.lowAbsQtyText,
             expiryWarnDaysText = state.expiryWarnDaysText,
             notifyEnabled = state.notifyEnabled,
-            mutedUntil = state.mutedUntil
+            mutedUntil = state.mutedUntil,
+            existingMetaJson = state.existingMetaJson
         )
         if (result.error != null || result.policy == null) {
             _uiState.update { it.copy(validationError = result.error) }
@@ -208,6 +210,7 @@ class MedicineBoxPolicyViewModel @Inject constructor(
                 isLoading = false,
                 existingPolicyId = existing?.id ?: 0L,
                 existingPolicyUid = existing?.uid,
+                existingMetaJson = existing?.metaJson,
                 targetKey = targetKey,
                 displayName = groupOption?.displayName ?: targetKey,
                 unit = groupOption?.unit.orEmpty(),

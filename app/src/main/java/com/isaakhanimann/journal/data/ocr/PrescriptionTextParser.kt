@@ -33,13 +33,16 @@ object PrescriptionTextParser {
     )
     private val BIRTH_DATE_LINE_REGEX = Regex("""(?:出生|生日|DOB|Birth)""", RegexOption.IGNORE_CASE)
 
-    private val RP_ANCHOR_REGEX = Regex("""^\s*(?:Rp|R:|Rx|处方内容|药品名称|Medicines?)\b""", RegexOption.IGNORE_CASE)
+    private val RP_ANCHOR_REGEX = Regex(
+        """^\s*(?:R\s*[:：]|(?:Rp|Rx|Medicines?)(?![A-Za-z])|(?:处方内容|药品名称))""",
+        RegexOption.IGNORE_CASE
+    )
     private val FOOTER_STOP_REGEX = Regex(
         """(?:审核药师|调配药师|发药药师|核对药师|医师签名|处方医师|药费合计|总金额|合计金额|Total\s*(?:Amount|Fee)|Pharmacist|Prescriber\s*Signature)""",
         RegexOption.IGNORE_CASE
     )
     private val HEADER_NOISE_REGEX = Regex(
-        """^(?:门诊处方|普通处方|电子处方|急诊处方|互联网医院处方|发药单|姓名|性别|年龄|科别|科室|临床诊断|诊断|费别|医保|卡号|病历号|地址|电话|Patient|Age|Gender|DOB|Diagnosis|Address|Phone|Clinic\s*No)\b""",
+        """^(?:(?:门诊处方|普通处方|电子处方|急诊处方|互联网医院处方|发药单|姓名|性别|年龄|科别|科室|临床诊断|诊断|费别|医保|卡号|病历号|地址|电话)|(?:Patient|Age|Gender|DOB|Diagnosis|Address|Phone|Clinic\s*No)(?![A-Za-z]))""",
         RegexOption.IGNORE_CASE
     )
 
@@ -54,7 +57,7 @@ object PrescriptionTextParser {
     )
 
     private val STRENGTH_REGEX = Regex(
-        """(\d+(?:\.\d+)?)\s*(mg|g|mcg|μg|ug|ml|mL|IU|毫克|微克|克|毫升)\b""",
+        """(\d+(?:\.\d+)?)\s*((?:mg|g|mcg|μg|ug|ml|mL|IU)(?!(?![xX]\s*\d)[A-Za-z])|毫克|微克|克|毫升)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -68,11 +71,11 @@ object PrescriptionTextParser {
         RegexOption.IGNORE_CASE
     )
     private val BOX_COUNT_REGEX = Regex(
-        """(?:[×xX*共]\s*)?(\d+(?:\.\d+)?)\s*(盒|瓶|板|boxes?|bottles?|packs?)\b""",
+        """(?:[×xX*共]\s*)?(\d+(?:\.\d+)?)\s*((?:boxes?|bottles?|packs?)(?![A-Za-z])|盒|瓶|板)""",
         RegexOption.IGNORE_CASE
     )
     private val DIRECT_BASE_QTY_REGEX = Regex(
-        """(?:(?:QTY|Disp(?:ense)?|共|总量|数量)\s*[:：#×xX*]?\s*|[×xX*]\s*)(\d+(?:\.\d+)?)\s*(片|粒|丸|袋|支|贴|枚|颗|tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)\b""",
+        """(?:(?:QTY|Disp(?:ense)?|共|总量|数量)\s*[:：#×xX*]?\s*|[×xX*]\s*)(\d+(?:\.\d+)?)\s*((?:tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)(?![A-Za-z])|片|粒|丸|袋|支|贴|枚|颗)""",
         RegexOption.IGNORE_CASE
     )
     private val QTY_LABEL_OPTIONAL_UNIT_REGEX = Regex(
@@ -101,20 +104,20 @@ object PrescriptionTextParser {
         """(?:每日|一日|1日|每天)\s*(\d+|[一二三四五六])\s*次"""
     )
     private val EN_TIMES_PER_DAY_REGEX = Regex(
-        """\b(?:(\d+)\s*times?\s*(?:a|per)\s*day|(once|twice)\s*(?:a\s*)?daily|(qd|bid|tid|qid|qn|hs|qod|qw|prn))\b""",
+        """(?<![A-Za-z0-9])(?:(\d+)\s*times?\s*(?:a|per)\s*day|(once|twice)\s*(?:a\s*)?daily|(qd|bid|tid|qid|qn|hs|qod|qw|prn))(?![A-Za-z0-9])""",
         RegexOption.IGNORE_CASE
     )
-    private val Q_HOURS_REGEX = Regex("""\bq(\d{1,2})h\b""", RegexOption.IGNORE_CASE)
+    private val Q_HOURS_REGEX = Regex("""(?<![A-Za-z0-9])q(\d{1,2})h(?![A-Za-z0-9])""", RegexOption.IGNORE_CASE)
     private val SIG_DOSE_COUNT_REGEX = Regex(
-        """(?:每次|一次|单次|各|Take\s+)?(\d+(?:\.\d+)?)\s*(片|粒|丸|袋|支|滴|喷|枚|颗|tablets?|tabs?|capsules?|caps?|pills?)\b""",
+        """(?:每次|一次|单次|各|Take\s+)?(\d+(?:\.\d+)?)\s*((?:tablets?|tabs?|capsules?|caps?|pills?)(?![A-Za-z])|片|粒|丸|袋|支|滴|喷|枚|颗)""",
         RegexOption.IGNORE_CASE
     )
     private val SIG_DOSE_MASS_REGEX = Regex(
-        """(?:每次|一次|单次|Take\s+)(\d+(?:\.\d+)?)\s*(mg|g|mcg|μg|ug|毫克|微克|克)\b""",
+        """(?:每次|一次|单次|Take\s+)(\d+(?:\.\d+)?)\s*((?:mg|g|mcg|μg|ug)(?![A-Za-z])|毫克|微克|克)""",
         RegexOption.IGNORE_CASE
     )
     private val SIG_DOSE_MASS_FALLBACK_REGEX = Regex(
-        """(\d+(?:\.\d+)?)\s*(mg|g|mcg|μg|ug|毫克|微克|克)\b""",
+        """(\d+(?:\.\d+)?)\s*((?:mg|g|mcg|μg|ug)(?![A-Za-z])|毫克|微克|克)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -517,9 +520,9 @@ object PrescriptionTextParser {
     ): PrescriptionSig {
         val normalized = normalizeFullWidth(sigText).trim()
         val lower = normalized.lowercase(Locale.ROOT)
-        val isPrn = lower.contains("必要时") || Regex("""\bprn\b|\bas\s+needed\b""").containsMatchIn(lower)
+        val isPrn = lower.contains("必要时") || Regex("""(?<![A-Za-z0-9])prn(?![A-Za-z0-9])|(?<![A-Za-z0-9])as\s+needed(?![A-Za-z0-9])""").containsMatchIn(lower)
         val isNight = lower.contains("睡前") || lower.contains("每晚") ||
-            Regex("""\b(?:qn|hs)\b|\bat\s+bedtime\b""").containsMatchIn(lower)
+            Regex("""(?<![A-Za-z0-9])(?:qn|hs)(?![A-Za-z0-9])|(?<![A-Za-z0-9])at\s+bedtime(?![A-Za-z0-9])""").containsMatchIn(lower)
 
         var timesPerDay: Double? = null
         CN_TIMES_PER_DAY_REGEX.find(normalized)?.let { m ->
@@ -665,6 +668,7 @@ object PrescriptionTextParser {
             .replace(TRAILING_BASE_QTY_REGEX, " ")
             .replace(Regex("""\([^)]*\)|（[^）]*）"""), " ")
             .replace(Regex("""(?:[×*]|\s[xX](?=\s*\d)).*$"""), " ")
+            .replace(Regex("""\s+(?:口服|外用|含服|皮下注射|肌注|静滴|静推)\s*$"""), "")
             .replace(WHITESPACE_REGEX, " ")
             .trim('-', ',', '，', '、', ':', '：', '/', ' ')
 
