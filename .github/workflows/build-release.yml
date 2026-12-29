@@ -60,19 +60,20 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest :app:lintDebug --no-daemon
 
       - name: Setup Signing Keystore
-        if: ${{ secrets.KEYSTORE != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
         run: |
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
-          if [ ! -s release.keystore ]; then
-            echo "::error::Decoded release.keystore is empty."
-            exit 1
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release.keystore
+            if [ ! -s release.keystore ]; then
+              echo "::error::Decoded release.keystore is empty."
+              exit 1
+            fi
+            echo "KEYSTORE_FILE=release.keystore" >> "$GITHUB_ENV"
           fi
 
       - name: Build Release APK
         env:
-          KEYSTORE_FILE: ${{ secrets.KEYSTORE != '' && 'release.keystore' || '' }}
           KEYSTORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -108,7 +109,7 @@ jobs:
           RAW_REF_NAME="${GITHUB_REF_NAME:-manual-build}"
           RELEASE_NAME="${RAW_REF_NAME//\//-}"
 
-          RELEASE_APK="PsychonautWiki-Journal-${RELEASE_NAME}.apk"
+          RELEASE_APK="PsychonautWiki-Journal-Plus-${RELEASE_NAME}.apk"
           cp "$APK_FILE" "$RELEASE_APK"
           sha256sum "$RELEASE_APK" > SHA256SUMS.txt
           echo "Release APK verified and packaged successfully:"
@@ -127,7 +128,7 @@ jobs:
         with:
           name: "release-apk"
           path: |
-            PsychonautWiki-Journal-*.apk
+            PsychonautWiki-Journal-Plus-*.apk
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -136,7 +137,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         with:
           files: |
-            PsychonautWiki-Journal-*.apk
+            PsychonautWiki-Journal-Plus-*.apk
             SHA256SUMS.txt
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
