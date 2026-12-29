@@ -108,6 +108,50 @@ class InventoryBatchMatcherTest {
     }
 
     @Test
+    fun compoundQuery_neverCrossDeductsSingleIngredientBatch() {
+        val singleApap = batch(
+            id = 22,
+            groupKey = "moiety:acetaminophen",
+            legacyName = "对乙酰氨基酚片"
+        )
+        val singleOxy = batch(
+            id = 23,
+            groupKey = "moiety:oxycodone",
+            legacyName = "盐酸羟考酮缓释片"
+        )
+        val compoundBox = batch(
+            id = 24,
+            groupKey = "compound:acetaminophen+oxycodone",
+            legacyName = "氨酚羟考酮片"
+        )
+
+        // 即使查询中带入成分名，复方查询也严禁跨扣单方批次
+        val matchedWithoutCompoundBox = InventoryBatchMatcher.selectFefoCandidates(
+            allBatches = listOf(singleApap, singleOxy),
+            query = BatchMatchQuery(
+                profileId = "self",
+                groupKeys = setOf("compound:acetaminophen+oxycodone"),
+                normalizedNames = setOf("氨酚羟考酮片", "对乙酰氨基酚", "羟考酮"),
+                isCompoundQuery = true
+            ),
+            todayEpochDay = todayEpochDay
+        )
+        assertTrue(matchedWithoutCompoundBox.isEmpty())
+
+        val matchedWithCompoundBox = InventoryBatchMatcher.selectFefoCandidates(
+            allBatches = listOf(singleApap, singleOxy, compoundBox),
+            query = BatchMatchQuery(
+                profileId = "self",
+                groupKeys = setOf("compound:acetaminophen+oxycodone"),
+                normalizedNames = setOf("氨酚羟考酮片", "对乙酰氨基酚", "羟考酮"),
+                isCompoundQuery = true
+            ),
+            todayEpochDay = todayEpochDay
+        )
+        assertEquals(listOf(24L), matchedWithCompoundBox.map { it.id })
+    }
+
+    @Test
     fun filtersOutExpiredArchivedEmptyAndOtherProfilesAndOrdersByFefo() {
         val expired = batch(id = 1, legacyName = "Sertraline", expiryEpochDay = todayEpochDay - 1)
         val archived = batch(id = 2, legacyName = "Sertraline", isArchived = true)

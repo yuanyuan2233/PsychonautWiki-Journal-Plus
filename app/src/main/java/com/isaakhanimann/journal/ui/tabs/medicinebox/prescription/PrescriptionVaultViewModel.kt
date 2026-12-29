@@ -12,6 +12,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionRecord
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.InventoryFormValidators
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -61,7 +62,8 @@ data class PrescriptionDetailUiState(
 class PrescriptionVaultViewModel @Inject constructor(
     private val prescriptionDao: PrescriptionDao,
     private val inventoryDao: InventoryDao,
-    private val photoVault: PrescriptionPhotoVault
+    private val photoVault: PrescriptionPhotoVault,
+    private val routineSchedulerManager: RoutineSchedulerManager
 ) : ViewModel() {
 
     private val filterFlow = MutableStateFlow(PrescriptionVaultFilter.ALL)
@@ -163,29 +165,37 @@ class PrescriptionVaultViewModel @Inject constructor(
         hospitalName: String,
         dateText: String,
         note: String
-    ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val epochDay = dateText.trim().takeIf { it.isNotEmpty() }?.let {
-                InventoryFormValidators.parseIsoDateToEpochDay(it)
-            } ?: record.prescriptionDateEpochDay
-            prescriptionDao.updatePrescription(
-                record.copy(
-                    title = title.trim().ifEmpty { record.title },
-                    hospitalName = hospitalName.trim().takeIf { it.isNotEmpty() },
-                    prescriptionDateEpochDay = epochDay,
-                    note = note.trim().takeIf { it.isNotEmpty() },
-                    updatedAt = System.currentTimeMillis()
-                )
-            )
+    ): Boolean {
+        val trimmedDate = dateText.trim()
+        val parsedEpochDay: Long? = if (trimmedDate.isEmpty()) {
+            null
+        } else {
+            InventoryFormValidators.parseIsoDateToEpochDay(trimmedDate) ?: return false
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            routineSchedulerManager.runWithSyncLock(reconcileAfter = false) {
+                prescriptionDao.updatePrescription(
+                    record.copy(
+                        title = title.trim().ifEmpty { record.title },
+                        hospitalName = hospitalName.trim().takeIf { it.isNotEmpty() },
+                        prescriptionDateEpochDay = parsedEpochDay,
+                        note = note.trim().takeIf { it.isNotEmpty() },
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+        return true
     }
 
     fun deletePrescription(record: PrescriptionRecord, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val files = PrescriptionSnapshotCodec.decodeStringList(record.photoFilesJson)
-                prescriptionDao.deleteByUid(record.uid)
-                photoVault.deletePhotoFiles(files)
+                routineSchedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    val files = PrescriptionSnapshotCodec.decodeStringList(record.photoFilesJson)
+                    prescriptionDao.deleteByUid(record.uid)
+                    photoVault.deletePhotoFiles(files)
+                }
             }
             onDeleted()
         }

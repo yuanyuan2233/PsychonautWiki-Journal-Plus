@@ -88,6 +88,28 @@ data class RevertDoseRequest(
     val actionTime: Instant = Instant.now()
 )
 
+data class SnoozeOccurrenceRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val scheduleId: Int,
+    val snoozeMinutes: Long,
+    val actionTime: Instant = Instant.now()
+)
+
+data class MarkOccurrenceUncertainRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val scheduleId: Int,
+    val actionTime: Instant = Instant.now()
+)
+
+data class SkipOccurrenceRequest(
+    val profileId: String = UserProfile.DEFAULT_ID,
+    val occurrenceId: Int,
+    val scheduleId: Int,
+    val actionTime: Instant = Instant.now()
+)
+
 data class AdjustBatchRequest(
     val profileId: String = UserProfile.DEFAULT_ID,
     val batchId: Long,
@@ -140,6 +162,9 @@ interface MedicationActionCoordinator {
     suspend fun confirmDoseOnTime(request: ConfirmDoseRequest): CoordinatorActionResult
     suspend fun confirmLateTakeDose(request: LateTakeDoseRequest): CoordinatorActionResult
     suspend fun revertConfirmedDose(request: RevertDoseRequest): CoordinatorActionResult
+    suspend fun snoozeOccurrence(request: SnoozeOccurrenceRequest): CoordinatorActionResult
+    suspend fun markOccurrenceUncertain(request: MarkOccurrenceUncertainRequest): CoordinatorActionResult
+    suspend fun skipPendingOccurrence(request: SkipOccurrenceRequest): CoordinatorActionResult
     suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult
     suspend fun discardExpiredBatch(request: DiscardBatchRequest): CoordinatorActionResult
     suspend fun recordManualIngestion(request: RecordManualIngestionRequest): CoordinatorActionResult

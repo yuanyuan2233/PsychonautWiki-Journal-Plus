@@ -81,22 +81,48 @@ class AddRatingViewModel @Inject constructor(
         selectedRating = newRating
     }
 
+    private var isSubmitting = false
+
     fun onDoneTap(onDone: () -> Unit = {}) {
+        if (isSubmitting) return
+        isSubmitting = true
         viewModelScope.launch {
-            val selectedInstant = if (isThisOverallRating) {
-                null
-            } else {
-                localDateTimeFlow.firstOrNull()?.getInstant()
-            }
-            val newRating = ShulginRating(
-                time = selectedInstant,
-                creationDate = Instant.now(),
-                option = selectedRating,
-                experienceId = experienceId
-            )
-            experienceRepo.insert(newRating)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                onDone()
+            try {
+                val selectedInstant = if (isThisOverallRating) {
+                    null
+                } else {
+                    localDateTimeFlow.firstOrNull()?.getInstant()
+                }
+                if (selectedInstant == null) {
+                    val existingOverall = experienceRepo.getRatingsFlow(experienceId)
+                        .firstOrNull()
+                        ?.firstOrNull { it.time == null }
+                    if (existingOverall != null) {
+                        experienceRepo.update(existingOverall.copy(option = selectedRating))
+                    } else {
+                        experienceRepo.insert(
+                            ShulginRating(
+                                time = null,
+                                creationDate = Instant.now(),
+                                option = selectedRating,
+                                experienceId = experienceId
+                            )
+                        )
+                    }
+                } else {
+                    val newRating = ShulginRating(
+                        time = selectedInstant,
+                        creationDate = Instant.now(),
+                        option = selectedRating,
+                        experienceId = experienceId
+                    )
+                    experienceRepo.insert(newRating)
+                }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onDone()
+                }
+            } finally {
+                isSubmitting = false
             }
         }
     }

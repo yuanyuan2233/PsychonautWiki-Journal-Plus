@@ -1107,7 +1107,7 @@ object SubstanceLocalizationHelper {
         return list.joinToString(", ")
     }
 
-    private fun isPinyinToken(str: String): Boolean {
+    internal fun isPinyinToken(str: String): Boolean {
         // 如果包含中文，是合法汉字别名，不过滤
         if (containsChinese(str)) return false
         // 带单引号的隔音符拼音（如 pu'rui'ba'lin），过滤

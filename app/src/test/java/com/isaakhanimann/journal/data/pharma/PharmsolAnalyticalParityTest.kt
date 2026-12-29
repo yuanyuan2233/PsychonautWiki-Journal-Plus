@@ -5,6 +5,10 @@
 
 package com.isaakhanimann.journal.data.pharma
 
+import com.isaakhanimann.journal.data.catalog.ClinicalFormulationDto
+import com.isaakhanimann.journal.data.pharma.engine.ClinicalDoseEvent
+import com.isaakhanimann.journal.data.pharma.engine.ClinicalPkSimulator
+import com.isaakhanimann.journal.data.pharma.pharmsol.AnalyticalDegenerateEigenException
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolAnalyticalKernels
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolAnalyticalSolver
 import com.isaakhanimann.journal.data.pharma.pharmsol.PharmsolEvent
@@ -450,5 +454,69 @@ class PharmsolAnalyticalParityTest {
         assertEquals(0.0, result[0].prediction, 1e-12)
         assertEquals(0.0, result[1].prediction, 1e-12)
         assertTrue("t=2.0 时滞后吸收应已生效且按 F=0.5 缩放", result[2].prediction > 40.0 && result[2].prediction < 80.0)
+    }
+
+    @Test
+    fun threeCompartmentDegenerateCoincidentEigenvalues_fallsBackToOdeSeamlessly() {
+        // k10 == k21 == k31 == 0.5 且 k12 = k13 = 1e-13 产生近三重根奇点：解析核应抛出受控退化信号，ClinicalPkSimulator 自动无缝回退至 ODE
+        var caughtDegenerate = false
+        try {
+            PharmsolAnalyticalKernels.threeCompartments(
+                x = doubleArrayOf(100.0, 0.0, 0.0),
+                p = doubleArrayOf(0.5, 1e-13, 1e-13, 0.5, 0.5),
+                t = 1.0,
+                rateiv = doubleArrayOf(0.0)
+            )
+        } catch (_: AnalyticalDegenerateEigenException) {
+            caughtDegenerate = true
+        }
+        assertTrue("Expected AnalyticalDegenerateEigenException on degenerate 3-cmt roots", caughtDegenerate)
+
+        val degenerateForm = ClinicalFormulationDto(
+            formulationId = "form_3cmt_degenerate",
+            genericNameZh = "对称三室测试药",
+            dosageForm = "注射液",
+            route = "INTRAVENOUS",
+            compartmentCount = 3,
+            keHoursInv = 0.5,
+            kcpHoursInv = 1e-13,
+            kpcHoursInv = 0.5,
+            k13HoursInv = 1e-13,
+            k31HoursInv = 0.5,
+            vdCentralL = 1.0
+        )
+        val sim = ClinicalPkSimulator.simulate(
+            formulation = degenerateForm,
+            doses = listOf(ClinicalDoseEvent(timeHours = 0.0, doseMg = 100.0)),
+            sampleTimesHours = listOf(0.0, 0.5, 1.0, 2.0, 6.0)
+        )
+        assertEquals(5, sim.points.size)
+        assertTrue(sim.points.all { it.parentConcentration.isFinite() })
+        assertTrue("Fallback ODE must preserve non-zero positive curve", sim.points[2].parentConcentration > 20.0)
+    }
+
+    @Test
+    fun odeSolver_breaksImmediatelyOnNanRhsWithoutSpinning200kSteps() {
+        var evalCount = 0
+        val solver = PharmsolOdeSolver(
+            nStates = 1,
+            nInputs = 1,
+            nOutputs = 1,
+            rhs = { _, _, _, _, dx ->
+                evalCount++
+                dx[0] = Double.NaN
+            },
+            outputs = { x, _, _, _, y -> y[0] = x[0] }
+        )
+        val events = listOf(
+            PharmsolEvent.Bolus(time = 0.0, amount = 10.0),
+            PharmsolEvent.Observation(time = 24.0)
+        )
+        val startNs = System.nanoTime()
+        solver.simulate(events, doubleArrayOf())
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertTrue("Expected immediate NaN short-circuit (< 20 RHS evals), got $evalCount", evalCount < 20)
+        assertTrue("Expected fast exit (< 500ms), took ${elapsedMs}ms", elapsedMs < 500L)
     }
 }

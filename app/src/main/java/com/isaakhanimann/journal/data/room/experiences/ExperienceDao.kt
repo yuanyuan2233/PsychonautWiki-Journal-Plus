@@ -72,15 +72,24 @@ interface ExperienceDao {
 
     @Query(
         "SELECT * FROM ingestion as i" +
-                " WHERE i.time >= :instant" +
+                " WHERE i.time >= :fromInstant" +
+                " AND i.time <= :nowInstant" +
+                " AND i.isConfirmed = 1" +
+                " AND (i.consumerName IS NULL OR TRIM(i.consumerName) = '')" +
                 " AND NOT EXISTS (" +
                 "   SELECT 1 FROM ingestion as i2" +
                 "   WHERE i2.substanceName = i.substanceName" +
+                "   AND i2.time <= :nowInstant" +
+                "   AND i2.isConfirmed = 1" +
+                "   AND (i2.consumerName IS NULL OR TRIM(i2.consumerName) = '')" +
                 "   AND (i2.time > i.time OR (i2.time = i.time AND i2.id > i.id))" +
                 " )" +
                 " ORDER BY i.time DESC"
     )
-    suspend fun getLatestIngestionOfEverySubstanceSinceDate(instant: Instant): List<Ingestion>
+    suspend fun getLatestIngestionOfEverySubstanceSinceDate(
+        fromInstant: Instant,
+        nowInstant: Instant = Instant.now()
+    ): List<Ingestion>
 
     @Transaction
     @Query("SELECT * FROM experience ORDER BY sortDate")
@@ -235,6 +244,9 @@ interface ExperienceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(experience: Experience): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertNewExperience(experience: Experience): Long
 
     @Update(onConflict = OnConflictStrategy.REPLACE)
     suspend fun update(experience: Experience)

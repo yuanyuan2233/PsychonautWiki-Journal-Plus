@@ -185,8 +185,14 @@ class ExperienceRepository @Inject constructor(private val experienceDao: Experi
             .flowOn(Dispatchers.IO)
             .conflate()
 
-    suspend fun getLatestIngestionOfEverySubstanceSinceDate(instant: Instant): List<Ingestion> =
-        experienceDao.getLatestIngestionOfEverySubstanceSinceDate(instant)
+    suspend fun getLatestIngestionOfEverySubstanceSinceDate(
+        fromInstant: Instant,
+        nowInstant: Instant = Instant.now()
+    ): List<Ingestion> =
+        experienceDao.getLatestIngestionOfEverySubstanceSinceDate(
+            fromInstant = fromInstant,
+            nowInstant = nowInstant
+        )
 
     suspend fun getAllExperiencesWithIngestionsTimedNotesAndRatingsSorted(): List<ExperienceWithIngestionsTimedNotesAndRatings> =
         experienceDao.getAllExperiencesWithIngestionsTimedNotesAndRatingsSorted()

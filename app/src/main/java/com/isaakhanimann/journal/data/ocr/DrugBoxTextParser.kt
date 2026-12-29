@@ -66,9 +66,9 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
 
-    // 1) 带关键字的 YYYY-MM-DD / YYYY.MM / YYYY年MM月 / YYYY MM / YYYY,MM
+    // 1) 带关键字的 YYYY-MM-DD / YYYY.MM / YYYY年MM月 / YYYY MM / YYYY,MM（仅允许单行水平空白，禁止跨行吞数字）
     private val EXPIRY_YMD_REGEX = Regex(
-        """(?:有效期\s*至?|有\s*效\s*期|失效期|效\s*期|EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{4})\s*[./\-年,，。:\s]\s*(\d{1,2})(?:\s*[./\-月,，。:\s]\s*(\d{1,2})\s*日?)?""",
+        """(?:有效期[ \t]*至?|有[ \t]*效[ \t]*期|失效期|效[ \t]*期|EXP(?:IRES|IRY|\.)?|DISCARD[ \t]+AFTER|USE[ \t]+BY)[ \t]*[:：]?[ \t]*(\d{4})[ \t]*[./\-年,，。: \t][ \t]*(0?[1-9]|1[0-2])(?:[ \t]*[./\-月,，。: \t][ \t]*(0?[1-9]|[12]\d|3[01])[ \t]*日?)?(?!\d)""",
         RegexOption.IGNORE_CASE
     )
     // 2) 带关键字的无分隔符 6 位或 8 位数字（如 有效期至202705 / 有效期至20270531）

@@ -93,7 +93,9 @@ class MemoryUiViewModelsTest {
             clock = clock
         )
         val coordinator = FakeMedicationActionCoordinator(
-            nextResult = CoordinatorActionResult.Rejected("Stage 0 Stub")
+            nextResult = CoordinatorActionResult.Rejected("Stage 0 Stub"),
+            routineDao = routineDao,
+            transitionDao = transitionDao
         )
 
         val slotJson = ScheduleSlotCodec.encodeSlots(
@@ -228,10 +230,11 @@ class MemoryUiViewModelsTest {
         )
         assertEquals(1, coordinator.confirmOnTimeRequests.size)
 
-        // 3. 推迟 +30m -> CAS 更新 SNOOZED + snoozeUntil + 写入 MemoryStateTransition
+        // 3. 推迟 +30m -> 经协调器 CAS 更新 SNOOZED + snoozeUntil + 写入 MemoryStateTransition
         var snoozeResolved = false
         viewModel.executeSnooze(pendingItem, MemoryCheckDialogViewModel.SNOOZE_30_MIN) { snoozeResolved = true }
         assertTrue(snoozeResolved)
+        assertEquals(1, coordinator.snoozeRequests.size)
         val afterSnooze = routineDao.getOccurrencesForSchedule(10).first { it.id == 100 }
         assertEquals(MedicationMemoryState.SNOOZED, afterSnooze.memoryState)
         assertEquals(now.plusSeconds(30L * 60L).toEpochMilli(), afterSnooze.snoozeUntil)
@@ -241,6 +244,7 @@ class MemoryUiViewModelsTest {
 
         // 4. 记不清吃没吃（SNOOZED -> UNCERTAIN_MEMORY）
         viewModel.executeMarkUncertain(pendingItem)
+        assertEquals(1, coordinator.markUncertainRequests.size)
         val afterUncertain = routineDao.getOccurrencesForSchedule(10).first { it.id == 100 }
         assertEquals(MedicationMemoryState.UNCERTAIN_MEMORY, afterUncertain.memoryState)
         assertEquals(2, afterUncertain.stateVersion)
@@ -250,6 +254,7 @@ class MemoryUiViewModelsTest {
         var skipResolved = false
         viewModel.executeSkipDose(pendingItem) { skipResolved = true }
         assertTrue(skipResolved)
+        assertEquals(1, coordinator.skipRequests.size)
         val afterSkip = routineDao.getOccurrencesForSchedule(10).first { it.id == 100 }
         assertEquals(MedicationMemoryState.SKIPPED, afterSkip.memoryState)
         assertEquals(RoutineOccurrenceStatus.SKIPPED, afterSkip.status)

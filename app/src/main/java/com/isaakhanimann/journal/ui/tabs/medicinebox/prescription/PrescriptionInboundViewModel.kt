@@ -946,19 +946,8 @@ class PrescriptionInboundViewModel @Inject constructor(
         }
     }
 
-    private fun resolveAdministrationRoute(routeRaw: String?): AdministrationRoute {
-        val norm = routeRaw?.trim()?.lowercase(Locale.ROOT) ?: return AdministrationRoute.ORAL
-        return when {
-            norm.contains("sublingual") -> AdministrationRoute.SUBLINGUAL
-            norm.contains("transdermal") || norm.contains("patch") -> AdministrationRoute.TRANSDERMAL
-            norm.contains("intramuscular") || norm.contains("im") -> AdministrationRoute.INTRAMUSCULAR
-            norm.contains("intravenous") || norm.contains("iv") -> AdministrationRoute.INTRAVENOUS
-            norm.contains("subcutaneous") || norm.contains("sc") -> AdministrationRoute.SUBCUTANEOUS
-            norm.contains("inhaled") || norm.contains("inhalation") -> AdministrationRoute.INHALED
-            norm.contains("rectal") -> AdministrationRoute.RECTAL
-            else -> AdministrationRoute.ORAL
-        }
-    }
+    internal fun resolveAdministrationRoute(routeRaw: String?): AdministrationRoute =
+        UnitAndProfileLocalization.resolveAdministrationRoute(routeRaw)
 
     private companion object {
         val BOX_UNIT_CODES = setOf("box", "bottle", "blister", "pack")

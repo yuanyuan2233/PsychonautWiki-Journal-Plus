@@ -35,6 +35,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import javax.inject.Inject
 
 @HiltViewModel
@@ -63,10 +64,13 @@ class FinishAddCustomUnitViewModel @Inject constructor(
 
     fun onChangeOfUnit(newUnit: String) {
         unit = newUnit
-        unitPlural = if (newUnit != "mg" && newUnit != "g" && newUnit.lowercase() != "ml" && newUnit.lastOrNull() != 's') {
-            newUnit + "s"
+        val trimmed = newUnit.trim()
+        val isPureAsciiWord = trimmed.isNotEmpty() && trimmed.all { it in 'A'..'Z' || it in 'a'..'z' }
+        val lower = trimmed.lowercase(Locale.ROOT)
+        unitPlural = if (isPureAsciiWord && lower !in NON_PLURALIZED_UNITS && !lower.endsWith("s")) {
+            "${trimmed}s"
         } else {
-            newUnit
+            trimmed
         }
     }
 
@@ -87,14 +91,16 @@ class FinishAddCustomUnitViewModel @Inject constructor(
         doseText = newDose
     }
 
-    val dose: Double? get() = doseText.toDoubleOrNull()
+    val dose: Double?
+        get() = doseText.replace(',', '.').trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
 
     var estimatedDoseDeviationText by mutableStateOf("")
     fun onChangeOfEstimatedDoseDeviation(newEstimatedDoseDeviation: String) {
         estimatedDoseDeviationText = newEstimatedDoseDeviation
     }
 
-    private val estimatedDoseDeviation: Double? get() = estimatedDoseDeviationText.toDoubleOrNull()
+    private val estimatedDoseDeviation: Double?
+        get() = estimatedDoseDeviationText.replace(',', '.').trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
 
     var isEstimate by mutableStateOf(false)
     fun onChangeOfIsEstimate(newIsEstimate: Boolean) {
@@ -111,6 +117,22 @@ class FinishAddCustomUnitViewModel @Inject constructor(
     fun onChangeOfNote(newNote: String) {
         note = newNote
     }
+
+    var isSaving by mutableStateOf(false)
+        private set
+
+    val isDoseValid: Boolean
+        get() = doseText.isBlank() || dose != null
+
+    val isDeviationValid: Boolean
+        get() = !isEstimate || estimatedDoseDeviationText.isBlank() || estimatedDoseDeviation != null
+
+    val canSave: Boolean
+        get() = !isSaving &&
+            name.trim().isNotEmpty() &&
+            unit.trim().isNotEmpty() &&
+            isDoseValid &&
+            isDeviationValid
 
     init {
         originalUnit = roaDose?.units ?: ""
@@ -131,24 +153,36 @@ class FinishAddCustomUnitViewModel @Inject constructor(
     }
 
     fun createSaveAndDismissAfter(dismiss: (customUnitId: Int) -> Unit) {
+        if (!canSave) return
+        isSaving = true
         viewModelScope.launch {
-            val customUnit = CustomUnit(
-                substanceName = substanceName,
-                name = name,
-                administrationRoute = administrationRoute,
-                dose = dose,
-                isEstimate = isEstimate,
-                estimatedDoseStandardDeviation = if (isEstimate) estimatedDoseDeviation else null,
-                isArchived = isArchived,
-                unit = unit,
-                unitPlural = unitPlural,
-                originalUnit = originalUnit,
-                note = note
-            )
-            val customUnitId = experienceRepo.insert(customUnit)
-            withContext(Dispatchers.Main) {
-                dismiss(customUnitId)
+            try {
+                val trimmedUnit = unit.trim()
+                val trimmedPlural = unitPlural.trim().ifEmpty { trimmedUnit }
+                val customUnit = CustomUnit(
+                    substanceName = substanceName,
+                    name = name.trim(),
+                    administrationRoute = administrationRoute,
+                    dose = dose,
+                    isEstimate = isEstimate,
+                    estimatedDoseStandardDeviation = if (isEstimate) estimatedDoseDeviation else null,
+                    isArchived = isArchived,
+                    unit = trimmedUnit,
+                    unitPlural = trimmedPlural,
+                    originalUnit = originalUnit.trim(),
+                    note = note.trim()
+                )
+                val customUnitId = experienceRepo.insert(customUnit)
+                withContext(Dispatchers.Main) {
+                    dismiss(customUnitId)
+                }
+            } finally {
+                isSaving = false
             }
         }
+    }
+
+    companion object {
+        private val NON_PLURALIZED_UNITS = setOf("mg", "g", "mcg", "ug", "ml", "l", "iu")
     }
 }

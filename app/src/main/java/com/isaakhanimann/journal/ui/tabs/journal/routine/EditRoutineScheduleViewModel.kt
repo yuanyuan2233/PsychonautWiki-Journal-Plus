@@ -19,6 +19,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedu
 import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleSlotCodec
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.room.v2.UserProfile
 import com.isaakhanimann.journal.data.routine.RecurrenceCalculator
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
@@ -126,6 +127,7 @@ class EditRoutineScheduleViewModel @Inject constructor(
     private var existingProfileId: String = UserProfile.DEFAULT_ID
     private var existingFormulationId: String? = null
     private var existingVariantId: String? = null
+    private var existingTimeAnchorMode: TimeAnchorMode = TimeAnchorMode.LOCAL_WALL_CLOCK
     private var existingSubstanceName: String? = null
     private var existingRoute: AdministrationRoute? = null
     private var existingFirstSlotDose: Double? = null
@@ -154,6 +156,7 @@ class EditRoutineScheduleViewModel @Inject constructor(
         existingProfileId = schedule.profileId
         existingFormulationId = schedule.formulationId
         existingVariantId = schedule.variantId
+        existingTimeAnchorMode = schedule.timeAnchorMode
         existingSubstanceName = schedule.substanceName
         existingRoute = schedule.administrationRoute
         val firstExistingSlot = schedule.decodedSlots().firstOrNull()
@@ -385,20 +388,40 @@ class EditRoutineScheduleViewModel @Inject constructor(
             if (!previewOnly) validationErrorRes = R.string.routine_validation_need_weekdays
             return null
         }
-        val intervalDays = intervalDaysText.toIntOrNull() ?: 1
-        val intervalHours = intervalHoursText.toIntOrNull() ?: 0
-        val intervalExtraMins = intervalExtraMinutesText.toIntOrNull() ?: 0
-        val totalIntervalMinutes = intervalHours * 60 + intervalExtraMins
-        val cycleOn = cycleOnDaysText.toIntOrNull() ?: 1
-        val cycleOff = cycleOffDaysText.toIntOrNull() ?: 0
+        val parsedIntervalDays = intervalDaysText.trim().toIntOrNull()
+        val parsedIntervalHours = if (intervalHoursText.isBlank()) 0 else intervalHoursText.trim().toIntOrNull()
+        val parsedIntervalExtraMins = if (intervalExtraMinutesText.isBlank()) 0 else intervalExtraMinutesText.trim().toIntOrNull()
+        val totalIntervalMinutes = if (parsedIntervalHours != null && parsedIntervalExtraMins != null &&
+            parsedIntervalHours >= 0 && parsedIntervalExtraMins >= 0
+        ) {
+            parsedIntervalHours * 60 + parsedIntervalExtraMins
+        } else {
+            -1
+        }
+        val parsedCycleOn = cycleOnDaysText.trim().toIntOrNull()
+        val parsedCycleOff = cycleOffDaysText.trim().toIntOrNull()
 
-        if ((recurrenceType == RecurrenceType.EVERY_N_DAYS && intervalDays <= 0) ||
-            (recurrenceType == RecurrenceType.EVERY_N_MINUTES && totalIntervalMinutes <= 0) ||
-            (recurrenceType == RecurrenceType.CYCLE_ON_OFF && cycleOn <= 0)
+        if ((recurrenceType == RecurrenceType.EVERY_N_DAYS && (parsedIntervalDays == null || parsedIntervalDays <= 0)) ||
+            (recurrenceType == RecurrenceType.EVERY_N_MINUTES && (totalIntervalMinutes <= 0 || (intervalHoursText.isBlank() && intervalExtraMinutesText.isBlank()))) ||
+            (recurrenceType == RecurrenceType.CYCLE_ON_OFF && (parsedCycleOn == null || parsedCycleOn <= 0 || parsedCycleOff == null || parsedCycleOff < 0))
         ) {
             if (!previewOnly) validationErrorRes = R.string.routine_validation_bad_interval
             return null
         }
+
+        val parsedMaxOccurrences = if (maxOccurrencesText.isBlank()) {
+            null
+        } else {
+            val m = maxOccurrencesText.trim().toIntOrNull()
+            if (m == null || m <= 0) {
+                if (!previewOnly) validationErrorRes = R.string.routine_validation_bad_number
+                return null
+            }
+            m
+        }
+        val intervalDays = parsedIntervalDays?.coerceAtLeast(1) ?: 1
+        val cycleOn = parsedCycleOn?.coerceAtLeast(1) ?: 1
+        val cycleOff = parsedCycleOff?.coerceAtLeast(0) ?: 0
 
         val startDay = startEpochDay
         val endDay = endEpochDay
@@ -483,11 +506,12 @@ class EditRoutineScheduleViewModel @Inject constructor(
             anchorEpochMillis = anchorEpochMillis,
             startEpochDay = startEpochDay,
             endEpochDay = endEpochDay,
-            maxOccurrences = maxOccurrencesText.toIntOrNull()?.takeIf { it > 0 },
+            maxOccurrences = parsedMaxOccurrences,
             customHalfLifeHours = parsedHalfLife,
             note = scheduleNoteText.trim().takeIf { it.isNotBlank() },
             createdAt = existingCreatedAt ?: now,
-            updatedAt = now
+            updatedAt = now,
+            timeAnchorMode = existingTimeAnchorMode
         )
     }
 

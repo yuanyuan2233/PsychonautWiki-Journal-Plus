@@ -18,6 +18,7 @@ class TestRegex {
 
     private fun testSubstance(
         name: String,
+        commonNames: List<String> = emptyList(),
         categories: List<String> = emptyList(),
         dangerous: List<String> = emptyList(),
         unsafe: List<String> = emptyList(),
@@ -25,7 +26,7 @@ class TestRegex {
     ): Substance {
         return Substance(
             name = name,
-            commonNames = emptyList(),
+            commonNames = commonNames,
             url = "",
             isApproved = true,
             tolerance = null,
@@ -274,5 +275,32 @@ class TestRegex {
             )
         )
         assertFalse(checker.matchesExtraInteraction(null, "MAOI"))
+    }
+
+    @Test
+    fun directMatchResolvesSubstanceBCommonNamesAndFiltersPinyinTokens() {
+        val checker = createChecker(
+            testSubstance(
+                name = "Warfarin",
+                dangerous = listOf("Aspirin"),
+                unsafe = listOf("prbl")
+            ),
+            testSubstance(
+                name = "Acetylsalicylic acid",
+                commonNames = listOf("Aspirin", "阿司匹林", "aspl")
+            ),
+            testSubstance(
+                name = "Pregabalin",
+                commonNames = listOf("Lyrica", "prbl")
+            )
+        )
+
+        // 通过 substanceB.commonNames 命中 direct interaction
+        assertEquals(
+            InteractionType.DANGEROUS,
+            checker.getInteractionBetween("Warfarin", "Acetylsalicylic acid")?.interactionType
+        )
+        // 短拼音检索码 "prbl" 应被过滤，不产生误报
+        assertNull(checker.getInteractionBetween("Warfarin", "Pregabalin"))
     }
 }

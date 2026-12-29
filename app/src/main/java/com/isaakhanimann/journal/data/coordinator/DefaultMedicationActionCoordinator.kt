@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.MedicationMemoryEngine
+import com.isaakhanimann.journal.data.memory.impl.DefaultMedicationMemoryEngine
 import com.isaakhanimann.journal.data.prescription.PrescriptionSnapshotCodec
 import com.isaakhanimann.journal.data.room.AppDatabase
 import com.isaakhanimann.journal.data.room.experiences.ExperienceDao
@@ -13,6 +14,7 @@ import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
 import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
+import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleSlotCodec
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
@@ -33,6 +35,7 @@ import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.room.v2.TraceSyncState
+import com.isaakhanimann.journal.data.routine.RecurrenceCalculator
 import com.isaakhanimann.journal.data.routine.RoutineNotificationHelper
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxGroupKeyResolver
@@ -714,6 +717,357 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             }
         }
 
+    override suspend fun snoozeOccurrence(request: SnoozeOccurrenceRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            if (request.snoozeMinutes <= 0L) {
+                return@withContext CoordinatorActionResult.Rejected(
+                    reason = "Invalid snooze duration",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+            try {
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    var cancelTarget: Triple<Int, Long, String>? = null
+                    var scheduleIdToRefresh: Int? = null
+                    val result = appDatabase.withTransaction {
+                        val occurrence = routineDao.getOccurrenceByIdAndSchedule(
+                            id = request.occurrenceId,
+                            scheduleId = request.scheduleId
+                        ) ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication occurrence not found (#${request.occurrenceId})",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
+                        val schedule = routineDao.getSchedule(occurrence.scheduleId)
+                        val effectiveState = resolveEffectiveMemoryStateLocked(
+                            occurrence = occurrence,
+                            schedule = schedule,
+                            now = request.actionTime
+                        )
+                        val isResnooze = effectiveState == MedicationMemoryState.SNOOZED
+                        if (!isResnooze) {
+                            val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
+                            val decision = memoryEngine.evaluateTransition(
+                                fromState = effectiveState,
+                                targetState = MedicationMemoryState.SNOOZED,
+                                scheduledEpochMillis = occurrence.scheduledEpochMillis,
+                                nextScheduledEpochMillis = nextScheduled,
+                                actionTime = request.actionTime
+                            )
+                            if (!decision.allowed) {
+                                return@withTransaction CoordinatorActionResult.Rejected(
+                                    reason = decision.rejectionReason ?: "Transition not allowed ($effectiveState -> SNOOZED)",
+                                    code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
+                                )
+                            }
+                        }
+
+                        val snoozeUntilMillis = request.actionTime
+                            .plusSeconds(request.snoozeMinutes * 60L)
+                            .toEpochMilli()
+                        val updatedRows = routineDao.updateOccurrenceMemoryState(
+                            id = occurrence.id,
+                            expectedVersion = occurrence.stateVersion,
+                            memoryState = MedicationMemoryState.SNOOZED,
+                            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                            snoozeUntil = snoozeUntilMillis,
+                            alarmDeliveredAt = occurrence.alarmDeliveredAt,
+                            graceWindowEnd = occurrence.graceWindowEnd,
+                            handledAt = request.actionTime
+                        )
+                        if (updatedRows == 0) {
+                            throw OptimisticLockConflictException("Concurrent state update conflict")
+                        }
+
+                        val profileId = schedule?.profileId ?: request.profileId
+                        val nowMillis = request.actionTime.toEpochMilli()
+                        if (isResnooze) {
+                            // 保持审计链符合无自环矩阵：SNOOZED -> DUE -> SNOOZED
+                            memoryTransitionDao.insert(
+                                MemoryStateTransition(
+                                    profileId = profileId,
+                                    scheduleId = occurrence.scheduleId,
+                                    occurrenceId = occurrence.id,
+                                    fromState = MedicationMemoryState.SNOOZED,
+                                    toState = MedicationMemoryState.DUE,
+                                    eventType = "USER_RESNOOZE_RESET",
+                                    triggerSource = MemoryTriggerSource.USER,
+                                    createdAt = nowMillis
+                                )
+                            )
+                        }
+                        memoryTransitionDao.insert(
+                            MemoryStateTransition(
+                                profileId = profileId,
+                                scheduleId = occurrence.scheduleId,
+                                occurrenceId = occurrence.id,
+                                fromState = if (isResnooze) MedicationMemoryState.DUE else effectiveState,
+                                toState = MedicationMemoryState.SNOOZED,
+                                eventType = "USER_SNOOZE_${request.snoozeMinutes}M",
+                                triggerSource = MemoryTriggerSource.USER,
+                                createdAt = nowMillis
+                            )
+                        )
+                        cancelTarget = Triple(occurrence.scheduleId, occurrence.scheduledEpochMillis, occurrence.slotId)
+                        scheduleIdToRefresh = occurrence.scheduleId
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = occurrence.id.toLong(),
+                            summary = "Snoozed reminder by ${request.snoozeMinutes} minutes",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
+                    if (result is CoordinatorActionResult.Success) {
+                        cancelTarget?.let { target ->
+                            notificationHelper.cancelNotification(target.first, target.second, target.third)
+                        }
+                        scheduleIdToRefresh?.let { schedId ->
+                            schedulerManager.refreshAlarmsForSchedule(schedId, now = request.actionTime)
+                        }
+                    }
+                    result
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OptimisticLockConflictException) {
+                CoordinatorActionResult.Rejected(
+                    reason = e.reason,
+                    code = DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT
+                )
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected(
+                    reason = "Snooze failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+        }
+
+    override suspend fun markOccurrenceUncertain(request: MarkOccurrenceUncertainRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            try {
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    appDatabase.withTransaction {
+                        val occurrence = routineDao.getOccurrenceByIdAndSchedule(
+                            id = request.occurrenceId,
+                            scheduleId = request.scheduleId
+                        ) ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication occurrence not found (#${request.occurrenceId})",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
+                        val schedule = routineDao.getSchedule(occurrence.scheduleId)
+                        val effectiveState = resolveEffectiveMemoryStateLocked(
+                            occurrence = occurrence,
+                            schedule = schedule,
+                            now = request.actionTime
+                        )
+                        val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
+                        val decision = memoryEngine.evaluateTransition(
+                            fromState = effectiveState,
+                            targetState = MedicationMemoryState.UNCERTAIN_MEMORY,
+                            scheduledEpochMillis = occurrence.scheduledEpochMillis,
+                            nextScheduledEpochMillis = nextScheduled,
+                            actionTime = request.actionTime
+                        )
+                        if (!decision.allowed) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = decision.rejectionReason ?: "Transition not allowed ($effectiveState -> UNCERTAIN_MEMORY)",
+                                code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
+                            )
+                        }
+
+                        val updatedRows = routineDao.updateOccurrenceMemoryState(
+                            id = occurrence.id,
+                            expectedVersion = occurrence.stateVersion,
+                            memoryState = MedicationMemoryState.UNCERTAIN_MEMORY,
+                            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                            snoozeUntil = null,
+                            alarmDeliveredAt = occurrence.alarmDeliveredAt,
+                            graceWindowEnd = occurrence.graceWindowEnd,
+                            handledAt = request.actionTime
+                        )
+                        if (updatedRows == 0) {
+                            throw OptimisticLockConflictException("Concurrent state update conflict")
+                        }
+
+                        memoryTransitionDao.insert(
+                            MemoryStateTransition(
+                                profileId = schedule?.profileId ?: request.profileId,
+                                scheduleId = occurrence.scheduleId,
+                                occurrenceId = occurrence.id,
+                                fromState = effectiveState,
+                                toState = MedicationMemoryState.UNCERTAIN_MEMORY,
+                                eventType = "USER_MARK_UNCERTAIN",
+                                triggerSource = MemoryTriggerSource.USER,
+                                createdAt = request.actionTime.toEpochMilli()
+                            )
+                        )
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = occurrence.id.toLong(),
+                            summary = "Marked dose memory as uncertain",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OptimisticLockConflictException) {
+                CoordinatorActionResult.Rejected(
+                    reason = e.reason,
+                    code = DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT
+                )
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected(
+                    reason = "Mark uncertain failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+        }
+
+    override suspend fun skipPendingOccurrence(request: SkipOccurrenceRequest): CoordinatorActionResult =
+        withContext(Dispatchers.IO) {
+            try {
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    var cancelTarget: Triple<Int, Long, String>? = null
+                    val result = appDatabase.withTransaction {
+                        val occurrence = routineDao.getOccurrenceByIdAndSchedule(
+                            id = request.occurrenceId,
+                            scheduleId = request.scheduleId
+                        ) ?: return@withTransaction CoordinatorActionResult.Rejected(
+                            reason = "Medication occurrence not found (#${request.occurrenceId})",
+                            code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
+                        )
+                        val schedule = routineDao.getSchedule(occurrence.scheduleId)
+                        val effectiveState = resolveEffectiveMemoryStateLocked(
+                            occurrence = occurrence,
+                            schedule = schedule,
+                            now = request.actionTime
+                        )
+                        val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
+                        val decision = memoryEngine.evaluateTransition(
+                            fromState = effectiveState,
+                            targetState = MedicationMemoryState.SKIPPED,
+                            scheduledEpochMillis = occurrence.scheduledEpochMillis,
+                            nextScheduledEpochMillis = nextScheduled,
+                            actionTime = request.actionTime
+                        )
+                        if (!decision.allowed) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = decision.rejectionReason ?: "Transition not allowed ($effectiveState -> SKIPPED)",
+                                code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
+                            )
+                        }
+
+                        val updatedRows = routineDao.updateOccurrenceMemoryState(
+                            id = occurrence.id,
+                            expectedVersion = occurrence.stateVersion,
+                            memoryState = MedicationMemoryState.SKIPPED,
+                            status = RoutineOccurrenceStatus.SKIPPED,
+                            snoozeUntil = null,
+                            alarmDeliveredAt = occurrence.alarmDeliveredAt,
+                            graceWindowEnd = occurrence.graceWindowEnd,
+                            handledAt = request.actionTime
+                        )
+                        if (updatedRows == 0) {
+                            throw OptimisticLockConflictException("Concurrent state update conflict")
+                        }
+
+                        val linkedIngestion = occurrence.ingestionId?.let { routineDao.getIngestionById(it) }
+                        if (linkedIngestion != null && !linkedIngestion.isConfirmed) {
+                            routineDao.updateOccurrenceStatus(
+                                id = occurrence.id,
+                                status = RoutineOccurrenceStatus.SKIPPED,
+                                ingestionId = null,
+                                handledAt = request.actionTime
+                            )
+                            routineDao.deleteIngestionById(linkedIngestion.id)
+                            cleanupEmptyRoutineExperienceLocked(linkedIngestion.experienceId)
+                        }
+
+                        memoryTransitionDao.insert(
+                            MemoryStateTransition(
+                                profileId = schedule?.profileId ?: request.profileId,
+                                scheduleId = occurrence.scheduleId,
+                                occurrenceId = occurrence.id,
+                                ingestionId = null,
+                                fromState = effectiveState,
+                                toState = MedicationMemoryState.SKIPPED,
+                                eventType = "USER_SKIP_NO_DEDUCT",
+                                triggerSource = MemoryTriggerSource.USER,
+                                createdAt = request.actionTime.toEpochMilli()
+                            )
+                        )
+                        cancelTarget = Triple(occurrence.scheduleId, occurrence.scheduledEpochMillis, occurrence.slotId)
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = occurrence.id.toLong(),
+                            summary = "Skipped scheduled dose",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
+                    if (result is CoordinatorActionResult.Success) {
+                        cancelTarget?.let { target ->
+                            notificationHelper.cancelNotification(target.first, target.second, target.third)
+                        }
+                    }
+                    result
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: OptimisticLockConflictException) {
+                CoordinatorActionResult.Rejected(
+                    reason = e.reason,
+                    code = DomainMessageCode.COORDINATOR_CONCURRENT_CONFLICT
+                )
+            } catch (e: Exception) {
+                CoordinatorActionResult.Rejected(
+                    reason = "Skip dose failed: ${e.message ?: e::class.java.simpleName}",
+                    code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                )
+            }
+        }
+
+    private fun resolveNextScheduledMillis(
+        schedule: MedicationSchedule?,
+        scheduledEpochMillis: Long
+    ): Long? {
+        if (schedule == null) return null
+        return if (memoryEngine is DefaultMedicationMemoryEngine) {
+            memoryEngine.resolveNextScheduledEpochMillis(
+                schedule = schedule,
+                scheduledEpochMillis = scheduledEpochMillis,
+                zoneId = ZoneId.systemDefault()
+            )
+        } else {
+            RecurrenceCalculator.getNextOccurrenceAfter(
+                schedule = schedule,
+                afterExclusive = Instant.ofEpochMilli(scheduledEpochMillis),
+                zoneId = ZoneId.systemDefault()
+            )?.scheduledEpochMillis
+        }
+    }
+
+    private fun resolveEffectiveMemoryStateLocked(
+        occurrence: RoutineOccurrence,
+        schedule: MedicationSchedule?,
+        now: Instant
+    ): MedicationMemoryState {
+        val nextScheduledMillis = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
+        return if (memoryEngine is DefaultMedicationMemoryEngine) {
+            memoryEngine.resolveEffectiveState(
+                currentState = occurrence.memoryState,
+                scheduledEpochMillis = occurrence.scheduledEpochMillis,
+                nextScheduledEpochMillis = nextScheduledMillis,
+                snoozeUntilEpochMillis = occurrence.snoozeUntil,
+                graceWindowEndEpochMillis = occurrence.graceWindowEnd,
+                now = now
+            )
+        } else {
+            memoryEngine.evaluateTimeWindowState(
+                currentState = occurrence.memoryState,
+                scheduledEpochMillis = occurrence.scheduledEpochMillis,
+                nextScheduledEpochMillis = nextScheduledMillis,
+                now = now
+            )
+        }
+    }
+
     override suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
             if (!request.targetCurrentQty.isFinite() || request.targetCurrentQty < 0.0) {
@@ -723,39 +1077,47 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 )
             }
             try {
-                appDatabase.withTransaction {
-                    val batch = inventoryDao.getBatchById(request.batchId)
-                        ?: return@withTransaction CoordinatorActionResult.Rejected(
-                            reason = "Medication batch not found (#${request.batchId})",
-                            code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
-                        )
-                    val delta = request.targetCurrentQty - batch.currentQty
-                    val nowMillis = request.actionTime.toEpochMilli()
-                    val shouldArchive = request.targetCurrentQty <= EPSILON
-                    inventoryDao.updateBatchQty(
-                        batchId = batch.id,
-                        currentQty = request.targetCurrentQty,
-                        isArchived = shouldArchive,
-                        updatedAt = nowMillis
-                    )
-                    val txId = inventoryDao.insertTransaction(
-                        InventoryTransaction(
-                            profileId = request.profileId,
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    appDatabase.withTransaction {
+                        val batch = inventoryDao.getBatchById(request.batchId)
+                            ?: return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Medication batch not found (#${request.batchId})",
+                                code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
+                            )
+                        if (batch.profileId != request.profileId) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Medication batch does not belong to profile (${request.profileId})",
+                                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                            )
+                        }
+                        val delta = request.targetCurrentQty - batch.currentQty
+                        val nowMillis = request.actionTime.toEpochMilli()
+                        val shouldArchive = request.targetCurrentQty <= EPSILON
+                        inventoryDao.updateBatchQty(
                             batchId = batch.id,
-                            ingestionId = null,
-                            txType = InventoryTxType.ADJUST,
-                            deltaQty = delta,
-                            balanceAfter = request.targetCurrentQty,
-                            reasonCode = "MANUAL_ADJUST",
-                            note = request.reason?.takeIf { it.isNotBlank() },
-                            createdAt = nowMillis
+                            currentQty = request.targetCurrentQty,
+                            isArchived = shouldArchive,
+                            updatedAt = nowMillis
                         )
-                    )
-                    CoordinatorActionResult.Success(
-                        affectedRecordId = txId,
-                        summary = "Adjusted remaining quantity to ${formatQty(request.targetCurrentQty)} ${batch.qtyUnit}",
-                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
-                    )
+                        val txId = inventoryDao.insertTransaction(
+                            InventoryTransaction(
+                                profileId = request.profileId,
+                                batchId = batch.id,
+                                ingestionId = null,
+                                txType = InventoryTxType.ADJUST,
+                                deltaQty = delta,
+                                balanceAfter = request.targetCurrentQty,
+                                reasonCode = "MANUAL_ADJUST",
+                                note = request.reason?.takeIf { it.isNotBlank() },
+                                createdAt = nowMillis
+                            )
+                        )
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = txId,
+                            summary = "Adjusted remaining quantity to ${formatQty(request.targetCurrentQty)} ${batch.qtyUnit}",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -770,38 +1132,46 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     override suspend fun discardExpiredBatch(request: DiscardBatchRequest): CoordinatorActionResult =
         withContext(Dispatchers.IO) {
             try {
-                appDatabase.withTransaction {
-                    val batch = inventoryDao.getBatchById(request.batchId)
-                        ?: return@withTransaction CoordinatorActionResult.Rejected(
-                            reason = "Medication batch not found (#${request.batchId})",
-                            code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
-                        )
-                    val nowMillis = request.actionTime.toEpochMilli()
-                    val discardedQty = batch.currentQty.coerceAtLeast(0.0)
-                    inventoryDao.updateBatchQty(
-                        batchId = batch.id,
-                        currentQty = 0.0,
-                        isArchived = true,
-                        updatedAt = nowMillis
-                    )
-                    val txId = inventoryDao.insertTransaction(
-                        InventoryTransaction(
-                            profileId = request.profileId,
+                schedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    appDatabase.withTransaction {
+                        val batch = inventoryDao.getBatchById(request.batchId)
+                            ?: return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Medication batch not found (#${request.batchId})",
+                                code = DomainMessageCode.COORDINATOR_BATCH_NOT_FOUND
+                            )
+                        if (batch.profileId != request.profileId) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Medication batch does not belong to profile (${request.profileId})",
+                                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                            )
+                        }
+                        val nowMillis = request.actionTime.toEpochMilli()
+                        val discardedQty = batch.currentQty.coerceAtLeast(0.0)
+                        inventoryDao.updateBatchQty(
                             batchId = batch.id,
-                            ingestionId = null,
-                            txType = InventoryTxType.DISCARD,
-                            deltaQty = -discardedQty,
-                            balanceAfter = 0.0,
-                            reasonCode = "DISCARD_BATCH",
-                            note = request.reason?.takeIf { it.isNotBlank() },
-                            createdAt = nowMillis
+                            currentQty = 0.0,
+                            isArchived = true,
+                            updatedAt = nowMillis
                         )
-                    )
-                    CoordinatorActionResult.Success(
-                        affectedRecordId = txId,
-                        summary = "Discarded and archived batch (cleared ${formatQty(discardedQty)} ${batch.qtyUnit})",
-                        code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
-                    )
+                        val txId = inventoryDao.insertTransaction(
+                            InventoryTransaction(
+                                profileId = request.profileId,
+                                batchId = batch.id,
+                                ingestionId = null,
+                                txType = InventoryTxType.DISCARD,
+                                deltaQty = -discardedQty,
+                                balanceAfter = 0.0,
+                                reasonCode = "DISCARD_BATCH",
+                                note = request.reason?.takeIf { it.isNotBlank() },
+                                createdAt = nowMillis
+                            )
+                        )
+                        CoordinatorActionResult.Success(
+                            affectedRecordId = txId,
+                            summary = "Discarded and archived batch (cleared ${formatQty(discardedQty)} ${batch.qtyUnit})",
+                            code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -822,10 +1192,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
                 val result = schedulerManager.runWithSyncLock(reconcileAfter = false) {
                     appDatabase.withTransaction {
-                        // 严守外键顺序：若需新建 Experience，先插父表再插子表 Ingestion
+                        // 严守外键顺序：若需新建 Experience，强制 id=0 走 ABORT 拿数据库自增 ID，杜绝 INSERT OR REPLACE 撞 ID 级联删旧体验
                         val experienceId = if (request.newExperience != null) {
-                            val insertedExpId = experienceDao.insert(request.newExperience).toInt()
-                            if (request.newExperience.id > 0) request.newExperience.id else insertedExpId
+                            experienceDao.insertNewExperience(request.newExperience.copy(id = 0)).toInt()
                         } else {
                             request.ingestion.experienceId
                         }
@@ -895,10 +1264,20 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                 code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
                             )
 
+                        val substanceOrDoseChanged =
+                            previous.substanceName != updated.substanceName ||
+                                previous.dose != updated.dose ||
+                                !previous.units.orEmpty().equals(updated.units.orEmpty(), ignoreCase = true) ||
+                                previous.customUnitId != updated.customUnitId ||
+                                previous.administrationRoute != updated.administrationRoute
                         val resolvedFormulationId = updated.formulationId?.takeIf { it.isNotBlank() }
                             ?: previous.formulationId?.takeIf { it.isNotBlank() }
-                            ?: runCatching { catalogReader.resolveLegacySubstanceName(updated.substanceName)?.formulationId }
-                                .getOrNull()
+                            ?: if (substanceOrDoseChanged) {
+                                runCatching { catalogReader.resolveLegacySubstanceName(updated.substanceName)?.formulationId }
+                                    .getOrNull()
+                            } else {
+                                null
+                            }
                         val toPersist = updated.copy(formulationId = resolvedFormulationId)
                         experienceDao.update(toPersist)
 
@@ -958,7 +1337,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             } else {
                                 RoutineOccurrenceStatus.RECORDED_UNCONFIRMED
                             }
-                            routineDao.updateOccurrenceMemoryState(
+                            val updatedRows = routineDao.updateOccurrenceMemoryState(
                                 id = occ.id,
                                 expectedVersion = occ.stateVersion,
                                 memoryState = targetMemState,
@@ -968,20 +1347,22 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                 graceWindowEnd = occ.graceWindowEnd,
                                 handledAt = request.actionTime
                             )
-                            memoryTransitionDao.insert(
-                                MemoryStateTransition(
-                                    profileId = toPersist.profileId,
-                                    scheduleId = occ.scheduleId,
-                                    occurrenceId = occ.id,
-                                    ingestionId = toPersist.id,
-                                    inventoryTxId = firstInventoryTxId,
-                                    fromState = occ.memoryState,
-                                    toState = targetMemState,
-                                    eventType = if (toPersist.isConfirmed) "EDIT_CONFIRM_DOSE" else "EDIT_UNCONFIRM_DOSE",
-                                    triggerSource = MemoryTriggerSource.USER,
-                                    createdAt = nowMillis
+                            if (updatedRows > 0 && occ.memoryState != targetMemState) {
+                                memoryTransitionDao.insert(
+                                    MemoryStateTransition(
+                                        profileId = toPersist.profileId,
+                                        scheduleId = occ.scheduleId,
+                                        occurrenceId = occ.id,
+                                        ingestionId = toPersist.id,
+                                        inventoryTxId = firstInventoryTxId,
+                                        fromState = occ.memoryState,
+                                        toState = targetMemState,
+                                        eventType = if (toPersist.isConfirmed) "EDIT_CONFIRM_DOSE" else "EDIT_UNCONFIRM_DOSE",
+                                        triggerSource = MemoryTriggerSource.USER,
+                                        createdAt = nowMillis
+                                    )
                                 )
-                            )
+                            }
                             val schedMillis = toPersist.scheduledEpochMillis
                             if (toPersist.isConfirmed && schedMillis != null) {
                                 cancelTarget = Triple(toPersist.routineScheduleId!!, schedMillis, occ.slotId)
@@ -1145,7 +1526,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                 handledAt = actionTime
                             )
                             if (occ != null) {
-                                routineDao.updateOccurrenceMemoryState(
+                                val updatedRows = routineDao.updateOccurrenceMemoryState(
                                     id = occ.id,
                                     expectedVersion = occ.stateVersion,
                                     memoryState = MedicationMemoryState.SKIPPED,
@@ -1155,7 +1536,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                     graceWindowEnd = occ.graceWindowEnd,
                                     handledAt = actionTime
                                 )
-                                if (occ.memoryState != MedicationMemoryState.SKIPPED) {
+                                if (updatedRows > 0 && occ.memoryState != MedicationMemoryState.SKIPPED) {
                                     memoryTransitionDao.insert(
                                         MemoryStateTransition(
                                             profileId = ing.profileId,
@@ -1748,10 +2129,12 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             isCompound = MedicineBoxGroupKeyResolver.isCompoundGroup(resolvedKey, listOf(detail))
             detail.formulation.genericNameZh.takeIf { it.isNotBlank() }?.let { names += it }
             detail.formulation.genericNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
-            for (moiety in detail.moieties) {
-                moiety.canonicalNameZh.takeIf { it.isNotBlank() }?.let { names += it }
-                moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
-                moiety.innName?.takeIf { it.isNotBlank() }?.let { names += it }
+            if (!isCompound) {
+                for (moiety in detail.moieties) {
+                    moiety.canonicalNameZh.takeIf { it.isNotBlank() }?.let { names += it }
+                    moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
+                    moiety.innName?.takeIf { it.isNotBlank() }?.let { names += it }
+                }
             }
         }
 

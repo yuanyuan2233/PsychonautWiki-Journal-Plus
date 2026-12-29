@@ -2,12 +2,18 @@ package com.isaakhanimann.journal.ui.tabs.medicinebox.memory
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.isaakhanimann.journal.data.catalog.ClinicalDrugCatalogReader
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
+import com.isaakhanimann.journal.data.coordinator.BatchMatchQuery
 import com.isaakhanimann.journal.data.coordinator.ConfirmDoseRequest
 import com.isaakhanimann.journal.data.coordinator.CoordinatorActionResult
+import com.isaakhanimann.journal.data.coordinator.InventoryBatchMatcher
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
+import com.isaakhanimann.journal.data.coordinator.MarkOccurrenceUncertainRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.RevertDoseRequest
+import com.isaakhanimann.journal.data.coordinator.SkipOccurrenceRequest
+import com.isaakhanimann.journal.data.coordinator.SnoozeOccurrenceRequest
 import com.isaakhanimann.journal.data.i18n.DomainMessageCode
 import com.isaakhanimann.journal.data.memory.LateTakeReferenceHint
 import com.isaakhanimann.journal.data.memory.MEDICATION_MEMORY_TRANSITION_MATRIX
@@ -19,15 +25,14 @@ import com.isaakhanimann.journal.data.memory.impl.MemorySafetyGuardSummary
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence
-import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
 import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
-import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
-import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
+import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.MedicineBoxGroupKeyResolver
+import com.isaakhanimann.journal.ui.tabs.search.SubstanceLocalizationHelper
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -98,6 +103,7 @@ class MemoryCheckDialogViewModel private constructor(
     private val reminderController: DefaultMedicationReminderController,
     private val safetyGuardHelper: MemorySafetyGuardHelper,
     private val actionCoordinator: MedicationActionCoordinator,
+    private val catalogReader: ClinicalDrugCatalogReader?,
     private val clock: Clock
 ) : ViewModel() {
 
@@ -109,7 +115,8 @@ class MemoryCheckDialogViewModel private constructor(
         memoryEngine: DefaultMedicationMemoryEngine,
         reminderController: DefaultMedicationReminderController,
         safetyGuardHelper: MemorySafetyGuardHelper,
-        actionCoordinator: MedicationActionCoordinator
+        actionCoordinator: MedicationActionCoordinator,
+        catalogReader: ClinicalDrugCatalogReader
     ) : this(
         routineDao = routineDao,
         inventoryDao = inventoryDao,
@@ -118,6 +125,7 @@ class MemoryCheckDialogViewModel private constructor(
         reminderController = reminderController,
         safetyGuardHelper = safetyGuardHelper,
         actionCoordinator = actionCoordinator,
+        catalogReader = catalogReader,
         clock = Clock.systemDefaultZone()
     )
 
@@ -130,7 +138,8 @@ class MemoryCheckDialogViewModel private constructor(
         safetyGuardHelper: MemorySafetyGuardHelper,
         actionCoordinator: MedicationActionCoordinator,
         clock: Clock,
-        forTest: Boolean
+        forTest: Boolean,
+        catalogReader: ClinicalDrugCatalogReader? = null
     ) : this(
         routineDao = routineDao,
         inventoryDao = inventoryDao,
@@ -139,6 +148,7 @@ class MemoryCheckDialogViewModel private constructor(
         reminderController = reminderController,
         safetyGuardHelper = safetyGuardHelper,
         actionCoordinator = actionCoordinator,
+        catalogReader = catalogReader,
         clock = clock
     )
 
@@ -211,9 +221,11 @@ class MemoryCheckDialogViewModel private constructor(
             val formulationId = schedule?.formulationId ?: pendingItem.formulationId
             val substanceName = schedule?.substanceName ?: pendingItem.substanceName
             val matchedBatches = matchBatchesForPendingItem(
+                profileId = pendingItem.profileId,
                 activeBatches = activeBatches,
                 formulationId = formulationId,
-                substanceName = substanceName
+                substanceName = substanceName,
+                now = now
             )
             val matchedBatchIds = matchedBatches.map { it.id }.take(500)
             val recentConsumeTxs = if (matchedBatchIds.isNotEmpty()) {
@@ -450,8 +462,6 @@ class MemoryCheckDialogViewModel private constructor(
         }
         val context = loadContext(pendingItem) ?: return@runWithActionGuard
         val now = clock.instant()
-        val snoozeUntilMillis = now.plusSeconds(snoozeMinutes * 60L).toEpochMilli()
-
         val isResnooze = context.effectiveState == MedicationMemoryState.SNOOZED
         if (!isResnooze) {
             val decision = memoryEngine.evaluateTransition(
@@ -469,52 +479,16 @@ class MemoryCheckDialogViewModel private constructor(
             }
         }
 
-        val updated = routineDao.updateOccurrenceMemoryState(
-            id = context.occurrence.id,
-            expectedVersion = context.occurrence.stateVersion,
-            memoryState = MedicationMemoryState.SNOOZED,
-            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
-            snoozeUntil = snoozeUntilMillis,
-            alarmDeliveredAt = context.occurrence.alarmDeliveredAt,
-            graceWindowEnd = context.occurrence.graceWindowEnd,
-            handledAt = now
-        )
-        if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
-            return@runWithActionGuard
-        }
-
-        val profileId = context.schedule?.profileId ?: pendingItem.profileId
-        if (isResnooze) {
-            // 保持审计链符合无自环矩阵：SNOOZED -> DUE -> SNOOZED
-            memoryTransitionDao.insert(
-                MemoryStateTransition(
-                    profileId = profileId,
-                    scheduleId = context.occurrence.scheduleId,
-                    occurrenceId = context.occurrence.id,
-                    fromState = MedicationMemoryState.SNOOZED,
-                    toState = MedicationMemoryState.DUE,
-                    eventType = "USER_RESNOOZE_RESET",
-                    triggerSource = MemoryTriggerSource.USER,
-                    createdAt = now.toEpochMilli()
-                )
-            )
-        }
-        memoryTransitionDao.insert(
-            MemoryStateTransition(
-                profileId = profileId,
-                scheduleId = context.occurrence.scheduleId,
+        val result = actionCoordinator.snoozeOccurrence(
+            SnoozeOccurrenceRequest(
+                profileId = context.schedule?.profileId ?: pendingItem.profileId,
                 occurrenceId = context.occurrence.id,
-                fromState = if (isResnooze) MedicationMemoryState.DUE else context.effectiveState,
-                toState = MedicationMemoryState.SNOOZED,
-                eventType = "USER_SNOOZE_${snoozeMinutes}M",
-                triggerSource = MemoryTriggerSource.USER,
-                createdAt = now.toEpochMilli()
+                scheduleId = context.occurrence.scheduleId,
+                snoozeMinutes = snoozeMinutes,
+                actionTime = now
             )
         )
-        reminderController.notifyChanged()
-        _feedback.value = MemoryCheckActionFeedback.None
-        onResolved()
+        handleCoordinatorResult(result, onResolved)
     }
 
     internal suspend fun executeMarkUncertain(pendingItem: MedicationMemoryPendingItem) = runWithActionGuard {
@@ -534,35 +508,15 @@ class MemoryCheckDialogViewModel private constructor(
             return@runWithActionGuard
         }
 
-        val updated = routineDao.updateOccurrenceMemoryState(
-            id = context.occurrence.id,
-            expectedVersion = context.occurrence.stateVersion,
-            memoryState = MedicationMemoryState.UNCERTAIN_MEMORY,
-            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
-            snoozeUntil = null,
-            alarmDeliveredAt = context.occurrence.alarmDeliveredAt,
-            graceWindowEnd = context.occurrence.graceWindowEnd,
-            handledAt = now
-        )
-        if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
-            return@runWithActionGuard
-        }
-
-        memoryTransitionDao.insert(
-            MemoryStateTransition(
+        val result = actionCoordinator.markOccurrenceUncertain(
+            MarkOccurrenceUncertainRequest(
                 profileId = context.schedule?.profileId ?: pendingItem.profileId,
-                scheduleId = context.occurrence.scheduleId,
                 occurrenceId = context.occurrence.id,
-                fromState = context.effectiveState,
-                toState = MedicationMemoryState.UNCERTAIN_MEMORY,
-                eventType = "USER_MARK_UNCERTAIN",
-                triggerSource = MemoryTriggerSource.USER,
-                createdAt = now.toEpochMilli()
+                scheduleId = context.occurrence.scheduleId,
+                actionTime = now
             )
         )
-        reminderController.notifyChanged()
-        _feedback.value = MemoryCheckActionFeedback.None
+        handleCoordinatorResult(result, onResolved = {})
     }
 
     internal suspend fun executeSkipDose(
@@ -585,36 +539,15 @@ class MemoryCheckDialogViewModel private constructor(
             return@runWithActionGuard
         }
 
-        val updated = routineDao.updateOccurrenceMemoryState(
-            id = context.occurrence.id,
-            expectedVersion = context.occurrence.stateVersion,
-            memoryState = MedicationMemoryState.SKIPPED,
-            status = RoutineOccurrenceStatus.SKIPPED,
-            snoozeUntil = null,
-            alarmDeliveredAt = context.occurrence.alarmDeliveredAt,
-            graceWindowEnd = context.occurrence.graceWindowEnd,
-            handledAt = now
-        )
-        if (updated <= 0) {
-            _feedback.value = MemoryCheckActionFeedback.Rejected(FEEDBACK_CODE_CONFLICT)
-            return@runWithActionGuard
-        }
-
-        memoryTransitionDao.insert(
-            MemoryStateTransition(
+        val result = actionCoordinator.skipPendingOccurrence(
+            SkipOccurrenceRequest(
                 profileId = context.schedule?.profileId ?: pendingItem.profileId,
-                scheduleId = context.occurrence.scheduleId,
                 occurrenceId = context.occurrence.id,
-                fromState = context.effectiveState,
-                toState = MedicationMemoryState.SKIPPED,
-                eventType = "USER_SKIP_NO_DEDUCT",
-                triggerSource = MemoryTriggerSource.USER,
-                createdAt = now.toEpochMilli()
+                scheduleId = context.occurrence.scheduleId,
+                actionTime = now
             )
         )
-        reminderController.notifyChanged()
-        _feedback.value = MemoryCheckActionFeedback.None
-        onResolved()
+        handleCoordinatorResult(result, onResolved)
     }
 
     internal suspend fun executeToggleSingleMute(occurrenceId: Int, muted: Boolean) = runWithActionGuard {
@@ -690,28 +623,63 @@ class MemoryCheckDialogViewModel private constructor(
         )
     }
 
-    private fun matchBatchesForPendingItem(
+    private suspend fun matchBatchesForPendingItem(
+        profileId: String,
         activeBatches: List<InventoryBatch>,
         formulationId: String?,
-        substanceName: String
+        substanceName: String,
+        now: Instant
     ): List<InventoryBatch> {
-        val cleanFormId = formulationId?.takeIf(String::isNotBlank)
-        val normSubstance = substanceName.trim().lowercase(Locale.ROOT)
-        return activeBatches.filter { batch ->
+        val cleanFormId = formulationId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanLegacy = substanceName.trim()
+        val groupKeys = LinkedHashSet<String>()
+        val names = LinkedHashSet<String>()
+        if (cleanLegacy.isNotEmpty()) {
+            names += SubstanceLocalizationHelper.getEquivalentNames(cleanLegacy)
+            groupKeys += MedicineBoxGroupKeyResolver.buildLegacyGroupKey(cleanLegacy)
+        }
+        var isCompound = false
+        val detail = catalogReader?.let { reader ->
             when {
-                cleanFormId != null && !batch.formulationId.isNullOrBlank() ->
-                    batch.formulationId == cleanFormId
-                cleanFormId != null ->
-                    batch.groupKey.equals(cleanFormId, ignoreCase = true) ||
-                        batch.legacyName?.trim()?.lowercase(Locale.ROOT) == normSubstance
-                else ->
-                    batch.legacyName?.trim()?.lowercase(Locale.ROOT) == normSubstance ||
-                        batch.groupKey.trim().lowercase(Locale.ROOT) == normSubstance
+                cleanFormId != null -> runCatching { reader.getFormulationDetail(cleanFormId) }.getOrNull()
+                cleanLegacy.isNotEmpty() -> runCatching {
+                    reader.resolveLegacySubstanceName(cleanLegacy)?.let { form ->
+                        reader.getFormulationDetail(form.formulationId)
+                    }
+                }.getOrNull()
+                else -> null
             }
-        }.sortedWith(
-            compareBy<InventoryBatch> { it.expiryEpochDay == null }
-                .thenBy { it.expiryEpochDay ?: Long.MAX_VALUE }
-                .thenBy { it.id }
+        }
+        if (detail != null) {
+            val resolvedKey = MedicineBoxGroupKeyResolver.resolveGroupKey(
+                detail = detail,
+                fallbackFormulation = detail.formulation,
+                fallbackName = cleanLegacy
+            )
+            groupKeys += resolvedKey
+            isCompound = MedicineBoxGroupKeyResolver.isCompoundGroup(resolvedKey, listOf(detail))
+            detail.formulation.genericNameZh.takeIf { it.isNotBlank() }?.let { names += it }
+            detail.formulation.genericNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
+            if (!isCompound) {
+                for (moiety in detail.moieties) {
+                    moiety.canonicalNameZh.takeIf { it.isNotBlank() }?.let { names += it }
+                    moiety.canonicalNameEn?.takeIf { it.isNotBlank() }?.let { names += it }
+                    moiety.innName?.takeIf { it.isNotBlank() }?.let { names += it }
+                }
+            }
+        }
+        val todayEpochDay = now.atZone(clock.zone).toLocalDate().toEpochDay()
+        val query = BatchMatchQuery(
+            profileId = profileId,
+            formulationId = cleanFormId ?: detail?.formulation?.formulationId,
+            groupKeys = groupKeys,
+            normalizedNames = names,
+            isCompoundQuery = isCompound
+        )
+        return InventoryBatchMatcher.selectFefoCandidates(
+            allBatches = activeBatches,
+            query = query,
+            todayEpochDay = todayEpochDay
         )
     }
 

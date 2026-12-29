@@ -8,6 +8,7 @@ import com.isaakhanimann.journal.data.catalog.FormulationComponentDto
 import com.isaakhanimann.journal.data.catalog.InteractionMechanismType
 import com.isaakhanimann.journal.data.catalog.InteractionSeverityLevel
 import com.isaakhanimann.journal.data.catalog.InteractionTargetType
+import com.isaakhanimann.journal.data.catalog.ManufacturedProductVariantDto
 import com.isaakhanimann.journal.data.memory.impl.MemorySafetyGuardHelper
 import com.isaakhanimann.journal.data.pharma.engine.SafetyGuardFlagType
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
@@ -217,5 +218,109 @@ class MemorySafetyGuardHelperTest {
             substanceName = "Unknown Herbal Tea"
         )
         assertNull(summary)
+    }
+
+    @Test
+    fun liquidVolumeUnit_convertsUsingSpecConcentrationAndSafelyZerosWhenUnknown() = runBlocking {
+        val now = Instant.parse("2026-06-01T14:00:00Z")
+        val ibuMoiety = ActiveMoietyDto(moietyId = "moiety_ibu", canonicalNameZh = "布洛芬", canonicalNameEn = "Ibuprofen")
+
+        val syrupWithSpec = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "form_ibu_syrup_spec",
+                genericNameZh = "布洛芬混悬液",
+                dosageForm = "口服混悬液",
+                route = "ORAL",
+                maxDailyDoseMg = 1200.0
+            ),
+            components = listOf(
+                FormulationComponentDto(
+                    formulationId = "form_ibu_syrup_spec",
+                    moietyId = "moiety_ibu",
+                    strengthValue = 2000.0,
+                    strengthUnit = "mg",
+                    strengthMgEquivalent = 2000.0,
+                    sortOrder = 0
+                )
+            ),
+            moieties = listOf(ibuMoiety),
+            variants = listOf(
+                ManufacturedProductVariantDto(
+                    variantId = "v1",
+                    formulationId = "form_ibu_syrup_spec",
+                    specLabelZh = "100ml:2g",
+                    quantityUnitZh = "ml"
+                )
+            )
+        )
+
+        val syrupNoSpec = syrupWithSpec.copy(
+            formulation = syrupWithSpec.formulation.copy(formulationId = "form_ibu_syrup_nospec"),
+            components = listOf(
+                syrupWithSpec.components.first().copy(formulationId = "form_ibu_syrup_nospec")
+            ),
+            variants = emptyList()
+        )
+
+        val catalog = FakeClinicalDrugCatalogReader(
+            detailsByFormulationId = mapOf(
+                "form_ibu_syrup_spec" to syrupWithSpec,
+                "form_ibu_syrup_nospec" to syrupNoSpec
+            )
+        )
+        val helper = MemorySafetyGuardHelper(
+            routineDao = FakeRoutineDao(),
+            catalogReader = catalog,
+            experienceDao = null,
+            clock = Clock.fixed(now, ZoneOffset.UTC)
+        )
+
+        // 100ml:2g => 20 mg/mL，服 5 mL 应换算为 100 mg（绝不是 5 * 2000 = 10000 mg！）
+        val withSpecSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_ibu_syrup_spec",
+            substanceName = "布洛芬混悬液",
+            candidateDoseValue = 5.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        val ibuWithSpec = withSpecSummary.moietySummaries.first { it.moietyId == "moiety_ibu" }
+        assertEquals(100.0, ibuWithSpec.cumulative24hMg, 1e-6)
+
+        // 无浓度元数据时，5 mL 应安全置 0.0 mg，避免误放大暴露
+        val noSpecSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_ibu_syrup_nospec",
+            substanceName = "布洛芬混悬液",
+            candidateDoseValue = 5.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        val ibuNoSpec = noSpecSummary.moietySummaries.firstOrNull { it.moietyId == "moiety_ibu" }
+        assertEquals(0.0, ibuNoSpec?.cumulative24hMg ?: 0.0, 1e-6)
+    }
+
+    @Test
+    fun compoundWithinSafeLimitStillDisplaysExternalMaxDailyDoseRef() = runBlocking {
+        val now = Instant.parse("2026-06-01T14:00:00Z")
+        val helper = MemorySafetyGuardHelper(
+            routineDao = FakeRoutineDao(),
+            catalogReader = buildApapCatalog(),
+            experienceDao = null,
+            clock = Clock.fixed(now, ZoneOffset.UTC)
+        )
+
+        // 仅服 1 片复方感冒药（325mg < 2000mg 未超限），卡片仍应展示对乙酰氨基酚参考日上限 2000mg
+        val summary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_cold_compound",
+            substanceName = "复方氨酚烷胺片",
+            candidateDoseValue = 1.0,
+            candidateUnits = "片",
+            actionTime = now
+        )!!
+        val apap = summary.moietySummaries.first { it.moietyId == "moiety_apap" }
+        assertEquals(325.0, apap.cumulative24hMg, 1e-6)
+        assertEquals(2000.0, apap.maxDailyDoseMgRef!!, 1e-6)
     }
 }

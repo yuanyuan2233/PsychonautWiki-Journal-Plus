@@ -10,14 +10,23 @@ import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.InventoryReplenishmentPolicy
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 
@@ -36,9 +45,11 @@ data class MedicineBoxUiState(
     val isLoading: Boolean = true
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class MedicineBoxViewModel @Inject constructor(
     private val inventoryDao: InventoryDao,
+    private val userProfileDao: UserProfileDao,
     private val catalogReader: ClinicalDrugCatalogReader,
     private val replenishmentMemoryEngine: ReplenishmentMemoryEngine,
     private val userPreferences: UserPreferences
@@ -49,8 +60,20 @@ class MedicineBoxViewModel @Inject constructor(
     private val isSearchExpandedFlow = MutableStateFlow(false)
     private val formulationDetailsCache = MutableStateFlow<Map<String, ClinicalFormulationDetailDto>>(emptyMap())
 
-    private val activeBatchesFlow = inventoryDao.getActiveBatchesFlow(UserProfile.DEFAULT_ID)
-    private val policiesFlow = inventoryDao.getPoliciesFlow(UserProfile.DEFAULT_ID)
+    private val activeProfileIdFlow: Flow<String> = userProfileDao.getActiveProfilesFlow()
+        .map { profiles ->
+            profiles.firstOrNull { it.isDefault }?.id
+                ?: profiles.firstOrNull()?.id
+                ?: UserProfile.DEFAULT_ID
+        }
+        .distinctUntilChanged()
+
+    private val activeBatchesFlow = activeProfileIdFlow.flatMapLatest { profileId ->
+        inventoryDao.getActiveBatchesFlow(profileId)
+    }
+    private val policiesFlow = activeProfileIdFlow.flatMapLatest { profileId ->
+        inventoryDao.getPoliciesFlow(profileId)
+    }
 
     init {
         viewModelScope.launch {
@@ -104,11 +127,12 @@ class MedicineBoxViewModel @Inject constructor(
             isCnRegion = isCn,
             isLoading = false
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = MedicineBoxUiState()
-    )
+    }.flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = MedicineBoxUiState()
+        )
 
     fun selectFilter(filter: MedicineBoxFilter) {
         selectedFilterFlow.value = filter
@@ -127,23 +151,24 @@ class MedicineBoxViewModel @Inject constructor(
     }
 
     private suspend fun preloadFormulationDetails(batches: List<InventoryBatch>) {
+        val currentCache = formulationDetailsCache.value
         val neededIds = batches
             .mapNotNull { it.formulationId?.takeIf(String::isNotBlank) }
             .distinct()
-            .filterNot { formulationDetailsCache.value.containsKey(it) }
+            .filterNot { currentCache.containsKey(it) }
         if (neededIds.isEmpty()) return
 
-        val fetched = LinkedHashMap(formulationDetailsCache.value)
-        var changed = false
-        for (id in neededIds) {
-            val detail = runCatching { catalogReader.getFormulationDetail(id) }.getOrNull()
-            if (detail != null) {
-                fetched[id] = detail
-                changed = true
+        val fetchedEntries = withContext(Dispatchers.IO) {
+            val map = LinkedHashMap<String, ClinicalFormulationDetailDto>(neededIds.size)
+            for (id in neededIds) {
+                runCatching { catalogReader.getFormulationDetail(id) }.getOrNull()?.let { detail ->
+                    map[id] = detail
+                }
             }
+            map
         }
-        if (changed) {
-            formulationDetailsCache.value = fetched
+        if (fetchedEntries.isNotEmpty()) {
+            formulationDetailsCache.value = formulationDetailsCache.value + fetchedEntries
         }
     }
 }

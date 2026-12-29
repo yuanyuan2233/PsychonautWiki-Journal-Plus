@@ -97,8 +97,8 @@ object InventoryBatchMatcher {
             }
         }
 
-        // Strict isolation: never cross-deduct between a single-ingredient query and a compound batch.
-        if (batchIsCompound != isCompoundQuery && batchIsCompound) {
+        // Strict bidirectional isolation: never cross-deduct between single-ingredient and compound batches.
+        if (batchIsCompound != isCompoundQuery) {
             return null
         }
 
@@ -119,8 +119,8 @@ object InventoryBatchMatcher {
             return 3
         }
 
-        // Tier 4: Safe core-name containment match (only for non-compound batches)
-        if (!batchIsCompound) {
+        // Tier 4: Safe core-name containment match (only for non-compound batches and queries)
+        if (!batchIsCompound && !isCompoundQuery) {
             for (queryName in cleanNames) {
                 if (!isEligibleForContainment(queryName)) continue
                 for (batchName in batchNames) {

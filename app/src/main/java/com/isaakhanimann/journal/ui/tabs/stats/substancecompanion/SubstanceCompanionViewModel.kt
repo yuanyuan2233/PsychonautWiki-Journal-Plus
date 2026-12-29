@@ -75,7 +75,7 @@ class SubstanceCompanionViewModel @Inject constructor(
 
     val ingestionBurstsFlow: StateFlow<List<IngestionsBurst>> =
         experienceRepo.getSortedIngestionsWithExperienceAndCustomUnitFlow(substanceName)
-            .map { list -> list.filter { it.ingestion.consumerName == consumerName } }
+            .map { list -> list.filter { it.ingestion.consumerName == consumerName && it.ingestion.isConfirmed } }
             .combine(currentTimeFlow) { sortedIngestionsWithExperiences, currentTime ->
                 val experiencesWithIngestions =
                     sortedIngestionsWithExperiences.groupBy { it.ingestion.experienceId }

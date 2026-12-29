@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.Locale
 
 data class OutboxPrivacyAudit(
@@ -109,6 +110,7 @@ object OutboxPrivacyHelper {
                     matched.add(key)
                 }
             }
+            scanTextForPiiValues(trimmed, matched)
         }
         return OutboxPrivacyAudit(
             isClean = matched.isEmpty(),
@@ -131,7 +133,24 @@ object OutboxPrivacyHelper {
                     collectSensitiveKeys(item, out)
                 }
             }
-            else -> Unit
+            is JsonPrimitive -> {
+                if (element.isString) {
+                    scanTextForPiiValues(element.content, out)
+                }
+            }
+        }
+    }
+
+    private fun scanTextForPiiValues(text: String, out: MutableSet<String>) {
+        if (text.isBlank()) return
+        if (EMAIL_REGEX.containsMatchIn(text)) {
+            out.add("value:email")
+        }
+        if (CN_MOBILE_REGEX.containsMatchIn(text)) {
+            out.add("value:phone")
+        }
+        if (CN_ID_CARD_REGEX.containsMatchIn(text)) {
+            out.add("value:id_card")
         }
     }
 }

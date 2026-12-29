@@ -526,9 +526,11 @@ class JournalBackupCoordinator @Inject constructor(
                     ?: continue
                 val safeUid = t.uid.takeIf { it.isNotBlank() && seenTxUids.add(it) }
                     ?: UUID.randomUUID().toString()
-                val validIngestionId = t.ingestionId
-                    ?.let { idMap.ingestionIdMap[it] ?: it }
-                    ?.takeIf { it in validIngestionIds }
+                val validIngestionId = resolveRemappedIngestionId(
+                    oldIngestionId = t.ingestionId,
+                    ingestionIdMap = idMap.ingestionIdMap,
+                    validIngestionIds = validIngestionIds
+                )
                 val newTxId = inventoryDao.insertTransaction(
                     InventoryTransaction(
                         id = 0L,
@@ -591,35 +593,21 @@ class JournalBackupCoordinator @Inject constructor(
             val currentOccByComposite = currentOccurrences.associateBy {
                 Triple(it.scheduleId, it.scheduledEpochMillis, it.slotId)
             }
-            val currentOccByTimeSlot = currentOccurrences.groupBy { it.scheduledEpochMillis to it.slotId }
 
             val seenTransitionUids = HashSet<String>()
             for (m in journalExport.memoryStateTransitions) {
-                val mappedOccById = idMap.occurrenceIdMap[m.occurrenceId]?.let { currentOccurrencesById[it] }
-                val mappedScheduleId = idMap.scheduleIdMap[m.scheduleId]
-                val resolvedOcc = mappedOccById ?: oldOccKeyById[m.occurrenceId]?.let { key ->
-                    val resolvedOldScheduleId = idMap.scheduleIdMap[key.first] ?: key.first
-                    currentOccByComposite[Triple(resolvedOldScheduleId, key.second, key.third)]
-                        ?: currentOccByTimeSlot[key.second to key.third]?.let { candidates ->
-                            when {
-                                candidates.size == 1 -> candidates.first()
-                                mappedScheduleId != null -> candidates.firstOrNull { it.scheduleId == mappedScheduleId }
-                                    ?: candidates.first().also {
-                                        Log.w(TAG, "Ambiguous occurrence slot match for transition ${m.uid}; bound to occ#${it.id}")
-                                    }
-                                else -> candidates.first().also {
-                                    Log.w(TAG, "Ambiguous occurrence slot match for transition ${m.uid}; bound to occ#${it.id}")
-                                }
-                            }
-                        }
-                }
-                val targetOccId = resolvedOcc?.id ?: m.occurrenceId.takeIf { it in validOccurrenceIds }
-                    ?: continue
-                val targetScheduleId = resolvedOcc?.scheduleId
-                    ?: mappedScheduleId?.takeIf { it in validScheduleIds }
-                    ?: m.scheduleId.takeIf { it in validScheduleIds }
-                    ?: continue
-                if (targetScheduleId !in validScheduleIds || targetOccId !in validOccurrenceIds) continue
+                val resolvedTarget = resolveTransitionTarget(
+                    oldOccurrenceId = m.occurrenceId,
+                    oldScheduleId = m.scheduleId,
+                    occurrenceIdMap = idMap.occurrenceIdMap,
+                    scheduleIdMap = idMap.scheduleIdMap,
+                    oldOccKeyById = oldOccKeyById,
+                    currentOccurrencesById = currentOccurrencesById,
+                    currentOccByComposite = currentOccByComposite,
+                    validScheduleIds = validScheduleIds,
+                    validOccurrenceIds = validOccurrenceIds
+                ) ?: continue
+                val (targetScheduleId, targetOccId) = resolvedTarget
 
                 val toState = runCatching { MedicationMemoryState.valueOf(m.toState.trim().uppercase(Locale.ROOT)) }.getOrNull()
                     ?: continue
@@ -629,9 +617,11 @@ class JournalBackupCoordinator @Inject constructor(
                 val trigger = parseEnumOrDefault(m.triggerSource, MemoryTriggerSource.USER)
                 val safeUid = m.uid.takeIf { it.isNotBlank() && seenTransitionUids.add(it) }
                     ?: UUID.randomUUID().toString()
-                val validIngestionId = m.ingestionId
-                    ?.let { idMap.ingestionIdMap[it] ?: it }
-                    ?.takeIf { it in validIngestionIds }
+                val validIngestionId = resolveRemappedIngestionId(
+                    oldIngestionId = m.ingestionId,
+                    ingestionIdMap = idMap.ingestionIdMap,
+                    validIngestionIds = validIngestionIds
+                )
                 val mappedTxId = m.inventoryTxId?.let { txIdMap[it] }
                 memoryTransitionDao.insert(
                     MemoryStateTransition(
@@ -757,5 +747,39 @@ class JournalBackupCoordinator @Inject constructor(
         internal const val MAX_IMPORT_PHOTO_COUNT = 200
         internal const val MAX_SINGLE_PHOTO_BYTES = 10 * 1024 * 1024
         internal const val MAX_TOTAL_PHOTO_BYTES = 64L * 1024L * 1024L
+
+        internal fun resolveRemappedIngestionId(
+            oldIngestionId: Int?,
+            ingestionIdMap: Map<Int, Int>,
+            validIngestionIds: Set<Int>
+        ): Int? = oldIngestionId
+            ?.let { ingestionIdMap[it] }
+            ?.takeIf { it in validIngestionIds }
+
+        internal fun resolveTransitionTarget(
+            oldOccurrenceId: Int,
+            oldScheduleId: Int,
+            occurrenceIdMap: Map<Int, Int>,
+            scheduleIdMap: Map<Int, Int>,
+            oldOccKeyById: Map<Int, Triple<Int, Long, String>>,
+            currentOccurrencesById: Map<Int, com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>,
+            currentOccByComposite: Map<Triple<Int, Long, String>, com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence>,
+            validScheduleIds: Set<Int>,
+            validOccurrenceIds: Set<Int>
+        ): Pair<Int, Int>? {
+            val mappedOccById = occurrenceIdMap[oldOccurrenceId]?.let { currentOccurrencesById[it] }
+            val mappedScheduleId = scheduleIdMap[oldScheduleId]
+            val resolvedOcc = mappedOccById ?: oldOccKeyById[oldOccurrenceId]?.let { key ->
+                val resolvedOldScheduleId = scheduleIdMap[key.first] ?: mappedScheduleId
+                if (resolvedOldScheduleId != null) {
+                    currentOccByComposite[Triple(resolvedOldScheduleId, key.second, key.third)]
+                } else {
+                    null
+                }
+            } ?: return null
+            val targetOccId = resolvedOcc.id.takeIf { it in validOccurrenceIds } ?: return null
+            val targetScheduleId = resolvedOcc.scheduleId.takeIf { it in validScheduleIds } ?: return null
+            return targetScheduleId to targetOccId
+        }
     }
 }

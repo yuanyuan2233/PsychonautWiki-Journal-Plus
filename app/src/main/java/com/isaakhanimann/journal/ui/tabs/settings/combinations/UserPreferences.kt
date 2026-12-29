@@ -64,8 +64,9 @@ class UserPreferences @Inject constructor(private val dataStore: DataStore<Prefe
 
     val savedTimeDisplayOptionFlow: Flow<SavedTimeDisplayOption> = dataStore.data
         .map { preferences ->
-            val name = preferences[PreferencesKeys.KEY_TIME_DISPLAY_OPTION] ?: SavedTimeDisplayOption.AUTO.name
-            SavedTimeDisplayOption.valueOf(name)
+            val name = preferences[PreferencesKeys.KEY_TIME_DISPLAY_OPTION]
+            SavedTimeDisplayOption.entries.firstOrNull { it.name == name }
+                ?: SavedTimeDisplayOption.AUTO
         }
 
     suspend fun saveLastIngestionTimeOfExperience(value: Instant?) {

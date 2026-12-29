@@ -118,7 +118,8 @@ fun FinishAddCustomUnitScreen(
         note = viewModel.note,
         onChangeOfNote = viewModel::onChangeOfNote,
         isArchived = viewModel.isArchived,
-        onChangeOfIsArchived = viewModel::onChangeOfIsArchived
+        onChangeOfIsArchived = viewModel::onChangeOfIsArchived,
+        canSave = viewModel.canSave
     )
 }
 
@@ -182,6 +183,7 @@ private fun FinishAddCustomUnitScreenContent(
     onChangeOfNote: (String) -> Unit,
     isArchived: Boolean,
     onChangeOfIsArchived: (Boolean) -> Unit,
+    canSave: Boolean = true,
     navigateBack: () -> Unit = {}
 ) {
     BackHandler(onBack = navigateBack)
@@ -201,10 +203,12 @@ private fun FinishAddCustomUnitScreenContent(
             )
         },
         floatingActionButton = {
-            FloatingDoneButton(
-                onDone = dismiss,
-                modifier = Modifier.imePadding()
-            )
+            if (canSave) {
+                FloatingDoneButton(
+                    onDone = dismiss,
+                    modifier = Modifier.imePadding()
+                )
+            }
         }
     ) { padding ->
         EditCustomUnitSections(
@@ -553,7 +557,7 @@ fun EditCustomUnitSections(
                     keyboardActions = KeyboardActions(onDone = {
                         focusManager.clearFocus()
                     }),
-                    isError = doseText.toDoubleOrNull() == null,
+                    isError = doseText.isNotBlank() && doseText.replace(',', '.').trim().toDoubleOrNull()?.let { it.isFinite() && it > 0.0 } != true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier
@@ -628,7 +632,7 @@ fun EditCustomUnitSections(
                             keyboardActions = KeyboardActions(onDone = {
                                 focusManager.clearFocus()
                             }),
-                            isError = estimatedDoseStandardDeviationText.toDoubleOrNull() == null,
+                            isError = estimatedDoseStandardDeviationText.isNotBlank() && estimatedDoseStandardDeviationText.replace(',', '.').trim().toDoubleOrNull()?.let { it.isFinite() && it >= 0.0 } != true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()

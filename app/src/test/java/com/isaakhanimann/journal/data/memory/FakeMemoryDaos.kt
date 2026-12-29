@@ -14,9 +14,12 @@ import com.isaakhanimann.journal.data.coordinator.DiscardBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundBatchRequest
 import com.isaakhanimann.journal.data.coordinator.InboundPrescriptionRequest
 import com.isaakhanimann.journal.data.coordinator.LateTakeDoseRequest
+import com.isaakhanimann.journal.data.coordinator.MarkOccurrenceUncertainRequest
 import com.isaakhanimann.journal.data.coordinator.MedicationActionCoordinator
 import com.isaakhanimann.journal.data.coordinator.RecordManualIngestionRequest
 import com.isaakhanimann.journal.data.coordinator.RevertDoseRequest
+import com.isaakhanimann.journal.data.coordinator.SkipOccurrenceRequest
+import com.isaakhanimann.journal.data.coordinator.SnoozeOccurrenceRequest
 import com.isaakhanimann.journal.data.coordinator.UpdateIngestionRequest
 import com.isaakhanimann.journal.data.room.experiences.RoutineDao
 import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
@@ -37,6 +40,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryTransaction
 import com.isaakhanimann.journal.data.room.v2.InventoryTxType
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
+import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
 import com.isaakhanimann.journal.data.room.v2.MemoryTransitionDao
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.TraceSyncState
@@ -541,6 +545,56 @@ internal class FakeInventoryDao : InventoryDao {
         policiesFlow.update { list -> list.filterNot { it.id == policyId } }
     }
 
+    override suspend fun renameLegacyBatches(
+        oldName: String,
+        newName: String,
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    ) {
+        val normOld = oldName.trim().lowercase()
+        batchesFlow.update { list ->
+            list.map { batch ->
+                if (batch.formulationId == null && (
+                        batch.legacyName?.trim()?.lowercase() == normOld ||
+                            batch.groupKey == oldLegacyGroupKey
+                        )
+                ) {
+                    batch.copy(
+                        legacyName = newName,
+                        groupKey = newLegacyGroupKey,
+                        updatedAt = updatedAt
+                    )
+                } else {
+                    batch
+                }
+            }
+        }
+    }
+
+    override suspend fun renameLegacyPolicyTargetKey(
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    ) {
+        policiesFlow.update { list ->
+            val existingNewTargets = list
+                .filter { it.targetScope == ReplenishScope.GROUP && it.targetKey == newLegacyGroupKey }
+                .map { it.profileId }
+                .toSet()
+            list.map { policy ->
+                if (policy.targetScope == ReplenishScope.GROUP &&
+                    policy.targetKey == oldLegacyGroupKey &&
+                    policy.profileId !in existingNewTargets
+                ) {
+                    policy.copy(targetKey = newLegacyGroupKey, updatedAt = updatedAt)
+                } else {
+                    policy
+                }
+            }
+        }
+    }
+
     override suspend fun deleteAllTransactions() {
         transactionsFlow.value = emptyList()
     }
@@ -712,11 +766,16 @@ internal class FakeClinicalDrugCatalogReader(
 }
 
 internal class FakeMedicationActionCoordinator(
-    var nextResult: CoordinatorActionResult = CoordinatorActionResult.Rejected("Stage 0 Stub")
+    var nextResult: CoordinatorActionResult = CoordinatorActionResult.Rejected("Stage 0 Stub"),
+    private val routineDao: FakeRoutineDao? = null,
+    private val transitionDao: FakeMemoryTransitionDao? = null
 ) : MedicationActionCoordinator {
     val confirmOnTimeRequests = mutableListOf<ConfirmDoseRequest>()
     val lateTakeRequests = mutableListOf<LateTakeDoseRequest>()
     val revertRequests = mutableListOf<RevertDoseRequest>()
+    val snoozeRequests = mutableListOf<SnoozeOccurrenceRequest>()
+    val markUncertainRequests = mutableListOf<MarkOccurrenceUncertainRequest>()
+    val skipRequests = mutableListOf<SkipOccurrenceRequest>()
 
     override suspend fun inboundBatch(request: InboundBatchRequest): CoordinatorActionResult = nextResult
 
@@ -735,6 +794,100 @@ internal class FakeMedicationActionCoordinator(
     override suspend fun revertConfirmedDose(request: RevertDoseRequest): CoordinatorActionResult {
         revertRequests += request
         return nextResult
+    }
+
+    override suspend fun snoozeOccurrence(request: SnoozeOccurrenceRequest): CoordinatorActionResult {
+        snoozeRequests += request
+        val rDao = routineDao ?: return nextResult
+        val occ = rDao.getOccurrenceByIdAndSchedule(request.occurrenceId, request.scheduleId)
+            ?: return CoordinatorActionResult.Rejected("Not found")
+        val snoozeUntil = request.actionTime.plusSeconds(request.snoozeMinutes * 60L).toEpochMilli()
+        val updated = rDao.updateOccurrenceMemoryState(
+            id = occ.id,
+            expectedVersion = occ.stateVersion,
+            memoryState = MedicationMemoryState.SNOOZED,
+            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+            snoozeUntil = snoozeUntil,
+            alarmDeliveredAt = occ.alarmDeliveredAt,
+            graceWindowEnd = occ.graceWindowEnd,
+            handledAt = request.actionTime
+        )
+        if (updated <= 0) return CoordinatorActionResult.Rejected("Conflict")
+        transitionDao?.insert(
+            MemoryStateTransition(
+                profileId = request.profileId,
+                scheduleId = occ.scheduleId,
+                occurrenceId = occ.id,
+                fromState = occ.memoryState,
+                toState = MedicationMemoryState.SNOOZED,
+                eventType = "USER_SNOOZE_${request.snoozeMinutes}M",
+                triggerSource = MemoryTriggerSource.USER,
+                createdAt = request.actionTime.toEpochMilli()
+            )
+        )
+        return CoordinatorActionResult.Success(affectedRecordId = occ.id.toLong())
+    }
+
+    override suspend fun markOccurrenceUncertain(request: MarkOccurrenceUncertainRequest): CoordinatorActionResult {
+        markUncertainRequests += request
+        val rDao = routineDao ?: return nextResult
+        val occ = rDao.getOccurrenceByIdAndSchedule(request.occurrenceId, request.scheduleId)
+            ?: return CoordinatorActionResult.Rejected("Not found")
+        val updated = rDao.updateOccurrenceMemoryState(
+            id = occ.id,
+            expectedVersion = occ.stateVersion,
+            memoryState = MedicationMemoryState.UNCERTAIN_MEMORY,
+            status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+            snoozeUntil = null,
+            alarmDeliveredAt = occ.alarmDeliveredAt,
+            graceWindowEnd = occ.graceWindowEnd,
+            handledAt = request.actionTime
+        )
+        if (updated <= 0) return CoordinatorActionResult.Rejected("Conflict")
+        transitionDao?.insert(
+            MemoryStateTransition(
+                profileId = request.profileId,
+                scheduleId = occ.scheduleId,
+                occurrenceId = occ.id,
+                fromState = occ.memoryState,
+                toState = MedicationMemoryState.UNCERTAIN_MEMORY,
+                eventType = "USER_MARK_UNCERTAIN",
+                triggerSource = MemoryTriggerSource.USER,
+                createdAt = request.actionTime.toEpochMilli()
+            )
+        )
+        return CoordinatorActionResult.Success(affectedRecordId = occ.id.toLong())
+    }
+
+    override suspend fun skipPendingOccurrence(request: SkipOccurrenceRequest): CoordinatorActionResult {
+        skipRequests += request
+        val rDao = routineDao ?: return nextResult
+        val occ = rDao.getOccurrenceByIdAndSchedule(request.occurrenceId, request.scheduleId)
+            ?: return CoordinatorActionResult.Rejected("Not found")
+        val updated = rDao.updateOccurrenceMemoryState(
+            id = occ.id,
+            expectedVersion = occ.stateVersion,
+            memoryState = MedicationMemoryState.SKIPPED,
+            status = RoutineOccurrenceStatus.SKIPPED,
+            snoozeUntil = null,
+            alarmDeliveredAt = occ.alarmDeliveredAt,
+            graceWindowEnd = occ.graceWindowEnd,
+            handledAt = request.actionTime
+        )
+        if (updated <= 0) return CoordinatorActionResult.Rejected("Conflict")
+        transitionDao?.insert(
+            MemoryStateTransition(
+                profileId = request.profileId,
+                scheduleId = occ.scheduleId,
+                occurrenceId = occ.id,
+                fromState = occ.memoryState,
+                toState = MedicationMemoryState.SKIPPED,
+                eventType = "USER_SKIP_NO_DEDUCT",
+                triggerSource = MemoryTriggerSource.USER,
+                createdAt = request.actionTime.toEpochMilli()
+            )
+        )
+        return CoordinatorActionResult.Success(affectedRecordId = occ.id.toLong())
     }
 
     override suspend fun adjustBatchQuantity(request: AdjustBatchRequest): CoordinatorActionResult = nextResult

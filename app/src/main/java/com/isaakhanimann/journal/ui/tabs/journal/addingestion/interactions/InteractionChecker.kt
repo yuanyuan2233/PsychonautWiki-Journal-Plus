@@ -114,22 +114,46 @@ class InteractionChecker @Inject constructor(
         bName: String,
         additionalSubstances: Collection<Substance>,
     ): InteractionType? {
-        val substanceA = resolveSubstanceForCheck(aName, additionalSubstances)
-        if (substanceA != null) {
-            val directInteraction = getDirectInteraction(interactions = substanceA.interactions, substanceName = bName)
-            if (directInteraction != null) {
-                return directInteraction
-            }
-            val wildcardInteraction = getWildcardInteraction(interactions = substanceA.interactions, substanceName = bName)
-            if (wildcardInteraction != null) {
-                return wildcardInteraction
-            }
-            val substanceB = resolveSubstanceForCheck(bName, additionalSubstances)
-            if (substanceB != null) {
-                val classInteraction = getClassInteraction(interactions = substanceA.interactions, categories = substanceB.categories)
-                if (classInteraction != null) {
-                    return classInteraction
+        val substanceA = resolveSubstanceForCheck(aName, additionalSubstances) ?: return null
+        val substanceB = resolveSubstanceForCheck(bName, additionalSubstances)
+
+        val candidateBNames = buildList {
+            val trimmedB = bName.trim()
+            if (trimmedB.isNotEmpty()) add(trimmedB)
+            substanceB?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            substanceB?.commonNames?.forEach { alias ->
+                val cleanAlias = alias.trim()
+                if (cleanAlias.length >= 2 && !SubstanceLocalizationHelper.isPinyinToken(cleanAlias)) {
+                    add(cleanAlias)
                 }
+            }
+        }.distinctBy { it.lowercase(Locale.ROOT) }
+
+        val directInteraction = candidateBNames
+            .mapNotNull { candidate ->
+                getDirectInteraction(interactions = substanceA.interactions, substanceName = candidate)
+            }
+            .maxByOrNull { it.dangerCount }
+        if (directInteraction != null) {
+            return directInteraction
+        }
+
+        val wildcardInteraction = candidateBNames
+            .mapNotNull { candidate ->
+                getWildcardInteraction(interactions = substanceA.interactions, substanceName = candidate)
+            }
+            .maxByOrNull { it.dangerCount }
+        if (wildcardInteraction != null) {
+            return wildcardInteraction
+        }
+
+        if (substanceB != null) {
+            val classInteraction = getClassInteraction(
+                interactions = substanceA.interactions,
+                categories = substanceB.categories
+            )
+            if (classInteraction != null) {
+                return classInteraction
             }
         }
         return null

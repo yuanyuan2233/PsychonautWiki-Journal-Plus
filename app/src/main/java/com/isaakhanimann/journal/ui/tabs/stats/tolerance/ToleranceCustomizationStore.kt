@@ -66,6 +66,26 @@ class ToleranceCustomizationStore @Inject constructor(
     }
 
     /**
+     * 自定义物质重命名时同步迁移耐受个性化配置键
+     */
+    @Synchronized
+    fun renameKey(oldName: String, newName: String) {
+        val cleanOld = oldName.trim()
+        val cleanNew = newName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld == cleanNew) return
+        val existing = getCustomization(cleanOld) ?: return
+        val editor = prefs.edit()
+        editor.remove(getKey(cleanOld))
+        if (getCustomization(cleanNew) == null) {
+            editor.putString(
+                getKey(cleanNew),
+                serializeCustomization(existing.copy(substanceName = cleanNew))
+            )
+        }
+        editor.apply()
+    }
+
+    /**
      * 获取所有已个性化配置的物质映射
      */
     fun getAllCustomizations(): Map<String, SubstanceToleranceCustomization> {

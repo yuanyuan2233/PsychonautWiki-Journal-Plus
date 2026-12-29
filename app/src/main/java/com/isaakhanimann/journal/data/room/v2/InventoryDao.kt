@@ -136,6 +136,34 @@ interface InventoryDao {
     @Query("DELETE FROM InventoryReplenishmentPolicy WHERE id = :policyId")
     suspend fun deletePolicy(policyId: Long)
 
+    @Query(
+        "UPDATE InventoryBatch SET legacyName = :newName, groupKey = :newLegacyGroupKey, updatedAt = :updatedAt " +
+            "WHERE formulationId IS NULL AND (LOWER(TRIM(legacyName)) = LOWER(TRIM(:oldName)) OR groupKey = :oldLegacyGroupKey)"
+    )
+    suspend fun renameLegacyBatches(
+        oldName: String,
+        newName: String,
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    )
+
+    @Query(
+        "UPDATE InventoryReplenishmentPolicy SET targetKey = :newLegacyGroupKey, updatedAt = :updatedAt " +
+            "WHERE targetScope = 'GROUP' AND targetKey = :oldLegacyGroupKey " +
+            "AND NOT EXISTS (" +
+            "  SELECT 1 FROM InventoryReplenishmentPolicy AS p2 " +
+            "  WHERE p2.profileId = InventoryReplenishmentPolicy.profileId " +
+            "    AND p2.targetScope = InventoryReplenishmentPolicy.targetScope " +
+            "    AND p2.targetKey = :newLegacyGroupKey" +
+            ")"
+    )
+    suspend fun renameLegacyPolicyTargetKey(
+        oldLegacyGroupKey: String,
+        newLegacyGroupKey: String,
+        updatedAt: Long
+    )
+
     @Query("DELETE FROM InventoryTransaction")
     suspend fun deleteAllTransactions()
 

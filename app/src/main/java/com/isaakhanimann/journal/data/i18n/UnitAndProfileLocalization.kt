@@ -115,8 +115,29 @@ object UnitAndProfileLocalization {
         AdministrationRoute.INHALED to listOf("吸入", "inhal"),
     )
 
+    private val ROUTE_IM_REGEX = Regex("""\b(?:im|intramuscular)\b""")
+    private val ROUTE_IV_REGEX = Regex("""\b(?:iv|intravenous)\b""")
+    private val ROUTE_SC_REGEX = Regex("""\b(?:sc|subcutaneous)\b""")
+
     fun routeBioavailabilityKeywords(route: AdministrationRoute): List<String> =
         ROUTE_BIOAVAILABILITY_KEYWORDS[route].orEmpty()
+
+    fun resolveAdministrationRoute(routeRaw: String?): AdministrationRoute {
+        val norm = routeRaw?.trim()?.lowercase(Locale.ROOT) ?: return AdministrationRoute.ORAL
+        return when {
+            norm.contains("sublingual") || norm.contains("舌下") -> AdministrationRoute.SUBLINGUAL
+            norm.contains("buccal") || norm.contains("颊") -> AdministrationRoute.BUCCAL
+            norm.contains("transdermal") || norm.contains("patch") || norm.contains("透皮") || norm.contains("贴") -> AdministrationRoute.TRANSDERMAL
+            ROUTE_IM_REGEX.containsMatchIn(norm) || norm.contains("肌注") || norm.contains("肌内") -> AdministrationRoute.INTRAMUSCULAR
+            ROUTE_IV_REGEX.containsMatchIn(norm) || norm.contains("静脉") -> AdministrationRoute.INTRAVENOUS
+            ROUTE_SC_REGEX.containsMatchIn(norm) || norm.contains("皮下") -> AdministrationRoute.SUBCUTANEOUS
+            norm.contains("nasal") || norm.contains("insufflat") || norm.contains("滴鼻") || norm.contains("鼻喷") -> AdministrationRoute.INSUFFLATED
+            norm.contains("inhal") || norm.contains("吸入") -> AdministrationRoute.INHALED
+            norm.contains("smok") || norm.contains("抽吸") -> AdministrationRoute.SMOKED
+            norm.contains("rectal") || norm.contains("直肠") || norm.contains("肛") -> AdministrationRoute.RECTAL
+            else -> AdministrationRoute.ORAL
+        }
+    }
 
     /**
      * 判断外部参考链接是否指向中文源（含汉字、UTF-8 百分号编码中文路径或 FreeODwiki 域名）。

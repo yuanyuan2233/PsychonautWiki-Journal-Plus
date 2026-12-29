@@ -61,11 +61,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.isaakhanimann.journal.R
 import zxingcpp.BarcodeReader
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -103,6 +105,8 @@ fun CameraBarcodeScannerSection(
     val latestOnScanned by rememberUpdatedState(onCodeScanned)
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    val isDisposed = remember { AtomicBoolean(false) }
     var isTorchEnabled by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableFloatStateOf(1.8f) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -149,7 +153,11 @@ fun CameraBarcodeScannerSection(
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             runCatching { camera?.cameraControl?.enableTorch(false) }
+            runCatching { cameraProvider?.unbindAll() }
+            camera = null
+            cameraProvider = null
             analysisExecutor.shutdown()
         }
     }
@@ -290,8 +298,18 @@ fun CameraBarcodeScannerSection(
                                 val providerFuture = ProcessCameraProvider.getInstance(viewCtx)
                                 providerFuture.addListener(
                                     {
+                                        if (isDisposed.get() ||
+                                            !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                        ) {
+                                            return@addListener
+                                        }
                                         runCatching {
                                             val provider = providerFuture.get()
+                                            if (isDisposed.get()) {
+                                                provider.unbindAll()
+                                                return@addListener
+                                            }
+                                            cameraProvider = provider
                                             val preview = Preview.Builder().build().also {
                                                 it.surfaceProvider = previewView.surfaceProvider
                                             }

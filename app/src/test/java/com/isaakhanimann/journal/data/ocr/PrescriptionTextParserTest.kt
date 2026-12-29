@@ -97,4 +97,35 @@ class PrescriptionTextParserTest {
         // 36mg / 18mg * 1次/天 = 2片/天
         assertEquals(2.0, mph.sig!!.dailyQtyInBaseUnits!!, 1e-6)
     }
+
+    @Test
+    fun parsesCjkAdjacentUnitsAndRColonAnchorWithoutWordBoundaryBreakage() {
+        val blocks = listOf(
+            DrugBoxTextBlock("R: 1. 盐酸哌甲酯缓释片 18mgx15片"),
+            DrugBoxTextBlock("用法：每次1片qd"),
+            DrugBoxTextBlock("2. 富马酸喹硫平片 25mg口服 ×2盒"),
+            DrugBoxTextBlock("用法：每日2次 每次1片口服")
+        )
+
+        val doc = PrescriptionTextParser.parse(blocks)
+        assertEquals(2, doc.items.size)
+
+        val item1 = doc.items[0]
+        assertEquals("盐酸哌甲酯缓释片", item1.drugName)
+        assertEquals(18.0, item1.strengthPerUnit!!, 1e-6)
+        assertEquals("mg", item1.strengthUnit)
+        assertEquals(15.0, item1.totalQuantity!!, 1e-6)
+        assertEquals("片", item1.quantityUnit)
+        assertNotNull("item1.sig should not be null, rawLines=${item1.rawLines}", item1.sig)
+        assertNotNull("item1.sig.dailyQty should not be null, sig=${item1.sig}", item1.sig!!.dailyQtyInBaseUnits)
+        assertEquals(1.0, item1.sig!!.dailyQtyInBaseUnits!!, 1e-6)
+
+        val item2 = doc.items[1]
+        assertEquals("富马酸喹硫平片", item2.drugName)
+        assertEquals(25.0, item2.strengthPerUnit!!, 1e-6)
+        assertEquals("mg", item2.strengthUnit)
+        assertEquals(2.0, item2.packCount!!, 1e-6)
+        assertEquals("盒", item2.quantityUnit)
+        assertEquals(2.0, item2.sig!!.dailyQtyInBaseUnits!!, 1e-6)
+    }
 }
