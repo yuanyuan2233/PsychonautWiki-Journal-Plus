@@ -13,6 +13,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -151,11 +152,18 @@ fun CameraBarcodeScannerSection(
         runCatching { cam.cameraControl.setZoomRatio(clamped) }
     }
 
+    var boundUseCases by remember { mutableStateOf<List<UseCase>>(emptyList()) }
+
     DisposableEffect(Unit) {
         onDispose {
             isDisposed.set(true)
             runCatching { camera?.cameraControl?.enableTorch(false) }
-            runCatching { cameraProvider?.unbindAll() }
+            // 仅解绑本组件持有的 UseCase，防止转场结束时误杀新页面相机
+            val ownUseCases = boundUseCases
+            if (ownUseCases.isNotEmpty()) {
+                runCatching { cameraProvider?.unbind(*ownUseCases.toTypedArray()) }
+            }
+            boundUseCases = emptyList()
             camera = null
             cameraProvider = null
             analysisExecutor.shutdown()
@@ -306,7 +314,6 @@ fun CameraBarcodeScannerSection(
                                         runCatching {
                                             val provider = providerFuture.get()
                                             if (isDisposed.get()) {
-                                                provider.unbindAll()
                                                 return@addListener
                                             }
                                             cameraProvider = provider
@@ -347,6 +354,7 @@ fun CameraBarcodeScannerSection(
                                                 preview,
                                                 analysis
                                             )
+                                            boundUseCases = listOf(preview, analysis)
                                             camera = bound
                                             applyZoom(bound, selectedZoom)
                                             // 绑定后主动触发一次中心自动对焦

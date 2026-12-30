@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageFormat
+import android.media.ExifInterface
 import android.net.Uri
 import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,6 +16,7 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.border
@@ -121,42 +123,52 @@ fun CameraOcrCaptureCard(
 
     val coroutineScope = rememberCoroutineScope()
     var pendingGalleryFaceRole by remember { mutableStateOf(activeFaceRole) }
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val targetRole = pendingGalleryFaceRole
-            coroutineScope.launch(Dispatchers.IO) {
-                val bytes = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        readStreamBytesWithLimit(stream, MAX_GALLERY_IMAGE_BYTES)
-                    }
-                }.getOrNull()
-                if (bytes != null && bytes.isNotEmpty()) {
-                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                    withContext(Dispatchers.Main) {
-                        onFrameCaptured(
-                            targetRole,
-                            OfflineOcrFrameInput(
-                                imageBytes = bytes,
-                                mimeType = mime,
-                                rotationDegrees = 0
-                            )
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     var camera by remember { mutableStateOf<Camera?>(null) }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundUseCases by remember { mutableStateOf<List<UseCase>>(emptyList()) }
     val isDisposed = remember { AtomicBoolean(false) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var isTorchEnabled by remember { mutableStateOf(false) }
     var selectedZoom by remember { mutableFloatStateOf(1.0f) }
     var cameraBindError by remember { mutableStateOf<String?>(null) }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val targetRole = pendingGalleryFaceRole
+            coroutineScope.launch(Dispatchers.IO) {
+                var exceededLimit = false
+                val bytes = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        readStreamBytesWithLimit(stream, MAX_GALLERY_IMAGE_BYTES).also {
+                            if (it == null) exceededLimit = true
+                        }
+                    }
+                }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                    val exifRotation = readGalleryExifRotationDegrees(bytes)
+                    withContext(Dispatchers.Main) {
+                        cameraBindError = null
+                        onFrameCaptured(
+                            targetRole,
+                            OfflineOcrFrameInput(
+                                imageBytes = bytes,
+                                mimeType = mime,
+                                rotationDegrees = exifRotation
+                            )
+                        )
+                    }
+                } else if (exceededLimit) {
+                    withContext(Dispatchers.Main) {
+                        cameraBindError = "> 20 MB"
+                    }
+                }
+            }
+        }
+    }
 
     fun applyZoom(cam: Camera?, targetRatio: Float) {
         val zoomState = cam?.cameraInfo?.zoomState?.value ?: return
@@ -168,7 +180,12 @@ fun CameraOcrCaptureCard(
         onDispose {
             isDisposed.set(true)
             runCatching { camera?.cameraControl?.enableTorch(false) }
-            runCatching { cameraProvider?.unbindAll() }
+            // 仅解绑本组件持有的 UseCase，严禁调用进程级 unbindAll() 误杀转场期间新页面的相机
+            val ownUseCases = boundUseCases
+            if (ownUseCases.isNotEmpty()) {
+                runCatching { cameraProvider?.unbind(*ownUseCases.toTypedArray()) }
+            }
+            boundUseCases = emptyList()
             camera = null
             imageCapture = null
             cameraProvider = null
@@ -296,7 +313,6 @@ fun CameraOcrCaptureCard(
                                         runCatching {
                                             val provider = providerFuture.get()
                                             if (isDisposed.get()) {
-                                                provider.unbindAll()
                                                 return@addListener
                                             }
                                             cameraProvider = provider
@@ -314,6 +330,7 @@ fun CameraOcrCaptureCard(
                                                 preview,
                                                 capture
                                             )
+                                            boundUseCases = listOf(preview, capture)
                                             camera = bound
                                             imageCapture = capture
                                             cameraBindError = null
@@ -530,6 +547,20 @@ fun CameraOcrCaptureCard(
 }
 
 private const val MAX_GALLERY_IMAGE_BYTES = 20 * 1024 * 1024
+
+private fun readGalleryExifRotationDegrees(bytes: ByteArray): Int = runCatching {
+    when (
+        ExifInterface(java.io.ByteArrayInputStream(bytes)).getAttributeInt(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.ORIENTATION_NORMAL
+        )
+    ) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270
+        else -> 0
+    }
+}.getOrDefault(0)
 
 private fun readStreamBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
     val buffer = ByteArray(16 * 1024)
