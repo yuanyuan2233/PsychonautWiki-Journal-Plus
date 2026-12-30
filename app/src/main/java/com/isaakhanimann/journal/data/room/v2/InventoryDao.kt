@@ -164,6 +164,12 @@ interface InventoryDao {
         updatedAt: Long
     )
 
+    @Query(
+        "DELETE FROM InventoryReplenishmentPolicy " +
+            "WHERE targetScope = 'GROUP' AND targetKey = :oldLegacyGroupKey"
+    )
+    suspend fun deleteLegacyPolicyByTargetKey(oldLegacyGroupKey: String)
+
     @Query("DELETE FROM InventoryTransaction")
     suspend fun deleteAllTransactions()
 

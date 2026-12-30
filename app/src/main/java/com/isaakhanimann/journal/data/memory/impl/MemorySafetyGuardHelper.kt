@@ -427,12 +427,17 @@ class MemorySafetyGuardHelper private constructor(
     }
 
     private fun parseConcentrationUnitMgPerMl(strengthValue: Double, rawUnit: String): Double? {
-        val m = CONC_UNIT_REGEX.matchEntire(rawUnit.replace(" ", "")) ?: return null
+        val compact = rawUnit.trim().lowercase(Locale.ROOT).replace(" ", "")
+        if (compact == "%" || compact == "%w/v" || compact == "w/v%" || compact == "%(w/v)") {
+            // 药典通用 w/v 百分比浓度：1% = 1 g / 100 mL = 10 mg / mL
+            return (strengthValue * 10.0).takeIf { it.isFinite() && it > 0.0 }
+        }
+        val m = CONC_UNIT_REGEX.matchEntire(compact) ?: return null
         val massUnit = m.groupValues[1]
         val denomVal = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
         val volUnit = m.groupValues[3]
         val massMg = convertMassUnitToMg(strengthValue, massUnit) ?: return null
-        val volMl = if (volUnit == "l") denomVal * 1000.0 else denomVal
+        val volMl = convertVolumeUnitToMl(denomVal, volUnit) ?: return null
         return (massMg / volMl).takeIf { it.isFinite() && it > 0.0 }
     }
 
@@ -444,7 +449,7 @@ class MemorySafetyGuardHelper private constructor(
             val volUnit = m.groupValues[2]
             val mass = m.groupValues[3].toDoubleOrNull() ?: return@let
             val massUnit = m.groupValues[4]
-            val volMl = if (volUnit == "l") vol * 1000.0 else vol
+            val volMl = convertVolumeUnitToMl(vol, volUnit) ?: return@let
             val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
             if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
         }
@@ -453,27 +458,48 @@ class MemorySafetyGuardHelper private constructor(
             val massUnit = m.groupValues[2]
             val vol = m.groupValues[3].toDoubleOrNull() ?: 1.0
             val volUnit = m.groupValues[4]
-            val volMl = if (volUnit == "l") vol * 1000.0 else vol
+            val volMl = convertVolumeUnitToMl(vol, volUnit) ?: return@let
             val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
             if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
+        }
+        PERCENT_WV_REGEX.find(text)?.let { m ->
+            val pct = m.groupValues[1].toDoubleOrNull() ?: return@let
+            if (pct.isFinite() && pct > 0.0) return pct * 10.0
         }
         return null
     }
 
-    private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
-        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit).lowercase(Locale.ROOT)) {
-            "mg" -> value
-            "g" -> value * 1000.0
-            "mcg" -> value / 1000.0
+    private fun convertVolumeUnitToMl(value: Double, rawUnit: String): Double? {
+        if (!value.isFinite() || value <= 0.0) return null
+        return when (rawUnit.trim().lowercase(Locale.ROOT)) {
+            "ml", "毫升" -> value
+            "l", "升" -> value * 1000.0
             else -> null
+        }
+    }
+
+    private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
+        return when (normalizedUnit.trim().lowercase(Locale.ROOT)) {
+            "mg", "毫克" -> value
+            "g", "克" -> value * 1000.0
+            "mcg", "ug", "μg", "\u00B5g", "微克" -> value / 1000.0
+            else -> when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit).lowercase(Locale.ROOT)) {
+                "mg" -> value
+                "g" -> value * 1000.0
+                "mcg" -> value / 1000.0
+                else -> null
+            }
         }
     }
 
     companion object {
         private const val DEFAULT_WINDOW_HOURS: Long = 24L
         private const val MILLIS_PER_HOUR: Double = 3_600_000.0
-        private val CONC_UNIT_REGEX = Regex("""^(mg|g|mcg|ug|μg)/(\d+(?:\.\d+)?)?(ml|l)$""")
-        private val VOL_COLON_MASS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(ml|l)\s*[:：]\s*(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)""")
-        private val MASS_SLASH_VOL_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)\s*[/／:：]\s*(\d+(?:\.\d+)?)?\s*(ml|l)""")
+        private const val MASS_UNIT_PATTERN = "(?:mg|g|mcg|ug|μg|\u00B5g|毫克|微克|克)"
+        private const val VOL_UNIT_PATTERN = "(?:ml|l|毫升|升)"
+        private val CONC_UNIT_REGEX = Regex("""^($MASS_UNIT_PATTERN)/(\d+(?:\.\d+)?)?($VOL_UNIT_PATTERN)$""")
+        private val VOL_COLON_MASS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*($VOL_UNIT_PATTERN)\s*[:：]\s*(\d+(?:\.\d+)?)\s*($MASS_UNIT_PATTERN)""")
+        private val MASS_SLASH_VOL_REGEX = Regex("""(\d+(?:\.\d+)?)\s*($MASS_UNIT_PATTERN)\s*[/／:：]\s*(\d+(?:\.\d+)?)?\s*($VOL_UNIT_PATTERN)""")
+        private val PERCENT_WV_REGEX = Regex("""(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*%(?:\s*\(?w/v\)?)?""")
     }
 }

@@ -7,6 +7,9 @@ package com.isaakhanimann.journal.ui.tabs.stats.tolerance
 import android.content.Context
 import android.content.SharedPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.time.Instant
 import javax.inject.Inject
@@ -21,6 +24,12 @@ class ToleranceCustomizationStore @Inject constructor(
     @ApplicationContext context: Context
 ) {
     private val prefs: SharedPreferences = context.getSharedPreferences("tolerance_customization_prefs", Context.MODE_PRIVATE)
+    private val _customizationsFlow = MutableStateFlow<Map<String, SubstanceToleranceCustomization>>(emptyMap())
+    val customizationsFlow: StateFlow<Map<String, SubstanceToleranceCustomization>> = _customizationsFlow.asStateFlow()
+
+    init {
+        _customizationsFlow.value = getAllCustomizations()
+    }
 
     /**
      * 获取指定物质的用户自定义耐受配置
@@ -56,6 +65,7 @@ class ToleranceCustomizationStore @Inject constructor(
      */
     fun saveCustomization(customization: SubstanceToleranceCustomization) {
         prefs.edit().putString(getKey(customization.substanceName), serializeCustomization(customization)).apply()
+        refreshFlow()
     }
 
     /**
@@ -63,26 +73,39 @@ class ToleranceCustomizationStore @Inject constructor(
      */
     fun resetToDefault(substanceName: String) {
         prefs.edit().remove(getKey(substanceName)).apply()
+        refreshFlow()
     }
 
     /**
-     * 自定义物质重命名时同步迁移耐受个性化配置键
+     * 自定义物质重命名时同步迁移耐受个性化配置键（支持大小写不敏感查找并广播流更新）
      */
     @Synchronized
     fun renameKey(oldName: String, newName: String) {
         val cleanOld = oldName.trim()
         val cleanNew = newName.trim()
         if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld == cleanNew) return
-        val existing = getCustomization(cleanOld) ?: return
+        val matchedOldName = prefs.all.keys
+            .asSequence()
+            .filter { it.startsWith(PREFIX) }
+            .map { it.removePrefix(PREFIX) }
+            .firstOrNull { it.trim().equals(cleanOld, ignoreCase = true) }
+            ?: return
+        val existing = getCustomization(matchedOldName) ?: return
+        val hasTarget = prefs.all.keys
+            .asSequence()
+            .filter { it.startsWith(PREFIX) }
+            .map { it.removePrefix(PREFIX) }
+            .any { it.trim().equals(cleanNew, ignoreCase = true) && it != matchedOldName }
         val editor = prefs.edit()
-        editor.remove(getKey(cleanOld))
-        if (getCustomization(cleanNew) == null) {
+        editor.remove(getKey(matchedOldName))
+        if (!hasTarget) {
             editor.putString(
                 getKey(cleanNew),
                 serializeCustomization(existing.copy(substanceName = cleanNew))
             )
         }
         editor.apply()
+        refreshFlow()
     }
 
     /**
@@ -133,7 +156,9 @@ class ToleranceCustomizationStore @Inject constructor(
             )
             editor.putString(getKey(sanitized.substanceName), serializeCustomization(sanitized))
         }
-        return editor.commit()
+        val ok = editor.commit()
+        refreshFlow()
+        return ok
     }
 
     /**
@@ -141,7 +166,13 @@ class ToleranceCustomizationStore @Inject constructor(
      */
     @Synchronized
     fun clearAllCustomizations(): Boolean {
-        return prefs.edit().clear().commit()
+        val ok = prefs.edit().clear().commit()
+        refreshFlow()
+        return ok
+    }
+
+    private fun refreshFlow() {
+        _customizationsFlow.value = getAllCustomizations()
     }
 
     private fun serializeCustomization(customization: SubstanceToleranceCustomization): String {

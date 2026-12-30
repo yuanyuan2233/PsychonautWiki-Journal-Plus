@@ -79,7 +79,9 @@ class EditCustomSubstanceViewModel @Inject constructor(
             val cleanName = name.trim()
             val cleanUnits = units.trim()
             if (cleanName.isBlank() || cleanUnits.isBlank() || !pkFormState.isValid) return@launch
-            val existing = experienceRepo.getCustomSubstance(cleanName)
+            // 大小写不敏感判重，防止 "Alpha" 与 "alpha" 共存导致药箱 legacyKey 与 PK 配置混并覆盖
+            val existing = experienceRepo.getAllCustomSubstances()
+                .firstOrNull { it.name.trim().equals(cleanName, ignoreCase = true) }
             if (existing != null && existing.id != id) return@launch
             val customSubstance = pkFormState.buildCustomSubstance(
                 id = id,
@@ -93,7 +95,7 @@ class EditCustomSubstanceViewModel @Inject constructor(
                     val oldLegacyKey = MedicineBoxGroupKeyResolver.buildLegacyGroupKey(originalName)
                     val newLegacyKey = MedicineBoxGroupKeyResolver.buildLegacyGroupKey(cleanName)
                     val nowMillis = System.currentTimeMillis()
-                    routineSchedulerManager.runWithSyncLock(reconcileAfter = false) {
+                    routineSchedulerManager.runWithSyncLock(reconcileAfter = true) {
                         appDatabase.withTransaction {
                             experienceRepo.renameCustomSubstanceAndReferences(
                                 customSubstance = customSubstance,
@@ -111,10 +113,15 @@ class EditCustomSubstanceViewModel @Inject constructor(
                                 newLegacyGroupKey = newLegacyKey,
                                 updatedAt = nowMillis
                             )
+                            // 若目标策略键已存在导致旧策略行被跳过，删除孤儿旧策略防止永久触发 EMPTY 断药警报
+                            if (oldLegacyKey != newLegacyKey) {
+                                inventoryDao.deleteLegacyPolicyByTargetKey(oldLegacyKey)
+                            }
                         }
                     }
                     pkCustomizationStore.renameKey(originalName, cleanName)
                     toleranceCustomizationStore.renameKey(originalName, cleanName)
+                    originalName = cleanName
                 } else {
                     experienceRepo.renameCustomSubstanceAndReferences(
                         customSubstance = customSubstance,

@@ -802,6 +802,15 @@ object ClinicalInteractionAndSafetyEngine {
                     MgConversionResult.Missing -> Unit
                 }
             }
+            // 若组分均因浓度型单位（如 mg/5ml）无法直接换算毫克，但上游已通过液体浓度元数据精确算得 fallbackDoseMg，
+            // 必须回退采信 fallbackDoseMg 归属主组分，防止液体制剂单次/24h 超量守卫被静默归零。
+            if (mgMap.isEmpty() && record.fallbackDoseMg.isFinite() && record.fallbackDoseMg > 0.0) {
+                val primaryComp = components.minByOrNull { it.sortOrder }
+                if (primaryComp != null) {
+                    mgMap[primaryComp.moietyId] = record.fallbackDoseMg
+                    unconvertible.removeAll { it.moietyId == primaryComp.moietyId }
+                }
+            }
             return MoietyExposureExtraction(mgMap, present, invalidReasons, unconvertible)
         }
 

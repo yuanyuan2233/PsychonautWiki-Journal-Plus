@@ -52,17 +52,19 @@ object PharmsolAnalyticalKernels {
     /**
      * 安全且无灾难性抵消地计算 (exp(-a*t) - exp(-b*t)) / (b - a)。
      *
-     * 恒等变换：exp(-a*t) * (1 - exp(-(b-a)*t)) / (b-a) = -exp(-a*t) * expm1(-(b-a)*t) / (b-a)，
-     * 即使在近重根 |b - a| = 1e-7 ~ 1e-14 时仍保留完整 IEEE-754 双精度有效数字；
+     * 对称恒等变换（令 m = min(a, b), gap = |b - a|）：
+     * (exp(-a*t) - exp(-b*t)) / (b - a) = -exp(-m*t) * expm1(-gap*t) / gap。
+     * 由于 gap >= 0 且 t >= 0，expm1(-gap*t) 指数恒 <= 0 永不上溢，彻底杜绝 a > b 大步长时 0.0 * Infinity = NaN；
      * 当 |b - a| < 1e-12 时取精确洛必达极限 t * exp(-0.5*(a+b)*t)。
      */
     private fun expDiffOverDiff(a: Double, b: Double, t: Double): Double {
         if (t == 0.0) return 0.0
-        val diff = b - a
-        return if (abs(diff) < 1e-12) {
+        val gap = abs(b - a)
+        return if (gap < 1e-12) {
             t * exp(-0.5 * (a + b) * t)
         } else {
-            -exp(-a * t) * expm1(-diff * t) / diff
+            val m = minOf(a, b)
+            -exp(-m * t) * expm1(-gap * t) / gap
         }
     }
 
