@@ -321,7 +321,7 @@ class SettingsViewModel @Inject constructor(
             }
             dataOperationMutex.withLock {
                 try {
-                    val journalExport = withContext(Dispatchers.IO) {
+                    val exportSnapshot = withContext(Dispatchers.IO) {
                         routineSchedulerManager.runWithSyncLock {
                             val toleranceCustomizationsSerializable = toleranceCustomizationStore
                                 .getAllCustomizationsForExport()
@@ -336,12 +336,19 @@ class SettingsViewModel @Inject constructor(
                             val pkCustomizationsSerializable = pkCustomizationStore
                                 .getAllCustomizationsForExport()
                                 .map { it.toExport() }
-                            backupCoordinator.buildFullExport(
+                            backupCoordinator.captureExportSnapshot(
                                 toleranceCustomizations = toleranceCustomizationsSerializable,
                                 pkCustomizations = pkCustomizationsSerializable,
                                 includePrescriptions = includePrescriptions
                             )
                         }
+                    }
+                    // 处方原图解密与 Base64 编码在 syncMutex 之外执行，避免持锁超 8s 阻塞闹钟广播
+                    val journalExport = withContext(Dispatchers.IO) {
+                        backupCoordinator.attachPrescriptionPhotos(
+                            snapshot = exportSnapshot,
+                            includePrescriptions = includePrescriptions
+                        )
                     }
                     val outputText = withContext(Dispatchers.Default) {
                         val jsonText = Json.encodeToString(journalExport)

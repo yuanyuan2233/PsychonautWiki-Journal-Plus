@@ -225,11 +225,15 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
                         writer.beginArray()
                         try {
                             db.rawQuery("SELECT * FROM \"$table\"", null).use { cursor ->
-                                rescuedRows += writeCursorRowsSafely(
+                                val writeStats = writeCursorRowsWithStats(
                                     cursor = cursor,
                                     writer = writer,
                                     base64Encoder = base64Encoder
                                 )
+                                rescuedRows += writeStats.writtenRows
+                                writeStats.firstErrorName?.let { errName ->
+                                    tableErrors[table] = errName
+                                }
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "Salvage failed on table $table", e)
@@ -314,11 +318,27 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
             override fun value(value: String) { writer.value(value) }
         }
 
+        internal data class SalvageWriteStats(
+            val writtenRows: Int,
+            val failedRows: Int,
+            val firstErrorName: String?
+        )
+
         /**
          * 先将单行全部列值完整读入内存后再写入 JsonWriter，
          * 确保读列抛异常（如 SQLiteDatabaseCorruptException / SQLiteBlobTooBigException）时
-         * 不会留下半开对象导致外层 writer.endArray() 崩溃。
+         * 不会留下半开对象导致外层 writer.endArray() 崩溃，同时单行跳过损坏记录以继续抢救后续行。
          */
+        internal fun writeCursorRowsWithStats(
+            cursor: Cursor,
+            writer: JsonWriter,
+            base64Encoder: Base64.Encoder = Base64.getEncoder()
+        ): SalvageWriteStats = writeRowsWithStats(
+            reader = CursorRowReader(cursor),
+            sink = AndroidJsonWriterSink(writer),
+            base64Encoder = base64Encoder
+        )
+
         internal fun writeCursorRowsSafely(
             cursor: Cursor,
             writer: JsonWriter,
@@ -328,6 +348,60 @@ class RescueViewModel(application: Application) : AndroidViewModel(application) 
             sink = AndroidJsonWriterSink(writer),
             base64Encoder = base64Encoder
         )
+
+        internal fun writeRowsWithStats(
+            reader: SalvageRowReader,
+            sink: SalvageJsonSink,
+            base64Encoder: Base64.Encoder = Base64.getEncoder()
+        ): SalvageWriteStats {
+            val cols = reader.columnNames
+            var writtenRows = 0
+            var failedRows = 0
+            var firstErrorName: String? = null
+            while (true) {
+                val hasNext = try {
+                    reader.moveToNext()
+                } catch (e: Exception) {
+                    failedRows++
+                    if (firstErrorName == null) firstErrorName = e::class.java.simpleName
+                    break
+                }
+                if (!hasNext) break
+
+                val rowValues = ArrayList<Pair<String, Any?>>(cols.size)
+                var rowReadFailed = false
+                for (i in cols.indices) {
+                    try {
+                        rowValues += cols[i] to reader.readColumnValue(i, base64Encoder)
+                    } catch (e: Exception) {
+                        failedRows++
+                        if (firstErrorName == null) firstErrorName = e::class.java.simpleName
+                        rowReadFailed = true
+                        break
+                    }
+                }
+                if (rowReadFailed) continue
+
+                sink.beginObject()
+                for ((colName, value) in rowValues) {
+                    sink.name(colName)
+                    when (value) {
+                        null -> sink.nullValue()
+                        is Long -> sink.value(value)
+                        is Double -> sink.value(value)
+                        is String -> sink.value(value)
+                        else -> sink.nullValue()
+                    }
+                }
+                sink.endObject()
+                writtenRows++
+            }
+            return SalvageWriteStats(
+                writtenRows = writtenRows,
+                failedRows = failedRows,
+                firstErrorName = firstErrorName
+            )
+        }
 
         internal fun writeRowsSafely(
             reader: SalvageRowReader,

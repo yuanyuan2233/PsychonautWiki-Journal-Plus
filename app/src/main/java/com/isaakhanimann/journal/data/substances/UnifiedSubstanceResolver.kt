@@ -80,6 +80,16 @@ class UnifiedSubstanceResolver @Inject constructor(
         )
     }
 
+    fun hasCustomPkHalfLife(substanceName: String): Boolean {
+        val trimmed = substanceName.trim()
+        if (trimmed.isEmpty()) return false
+        val builtIn = substanceRepo.getSubstance(trimmed)
+        val customization = (builtIn?.name?.let { pkCustomizationStore.getCustomization(it) }
+            ?: pkCustomizationStore.getCustomization(trimmed))
+        val customHl = customization?.customHalfLifeHours
+        return customHl != null && customHl.isFinite() && customHl > 0.0
+    }
+
     private fun resolveCustomBioavailabilityFraction(
         primaryName: String,
         fallbackQueryName: String,
