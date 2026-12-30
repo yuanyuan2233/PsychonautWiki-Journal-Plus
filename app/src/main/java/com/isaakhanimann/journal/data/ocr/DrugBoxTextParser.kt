@@ -24,7 +24,7 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
     private val CA_DIN_REGEX = Regex(
-        """(?:DIN[:：\s#]*)(\d{8})\b""",
+        """(?:DIN[:：\s#]*)(\d{8})(?![0-9])""",
         RegexOption.IGNORE_CASE
     )
     private val STRENGTH_REGEX = Regex(
@@ -48,7 +48,7 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
     private val EN_PACK_QTY_REGEX = Regex(
-        """(?:QTY[:：\s]*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|pills?|patches?|vials?|sachets?))\b""",
+        """(?:(?<![A-Za-z0-9])QTY[:：\s]*(\d+(?:\.\d+)?)(?![0-9.])|(\d+(?:\.\d+)?)\s*(tablets?|tabs?|capsules?|caps?|pills?|patches?|vials?|sachets?)(?![A-Za-z]))""",
         RegexOption.IGNORE_CASE
     )
     private val LOT_REGEX = Regex(
@@ -66,35 +66,35 @@ object DrugBoxTextParser {
         RegexOption.IGNORE_CASE
     )
 
-    // 1) 带关键字的 YYYY-MM-DD / YYYY.MM / YYYY年MM月 / YYYY MM / YYYY,MM（仅允许单行水平空白，禁止跨行吞数字）
+    // 1) 带关键字的 YYYY-MM-DD / YYYY.MM / YYYY年MM月 / YYYY MM / YYYY,MM（单行水平空白，日分隔符禁止纯空格避免吞同行装量如 "2027.02 30片"）
     private val EXPIRY_YMD_REGEX = Regex(
-        """(?:有效期[ \t]*至?|有[ \t]*效[ \t]*期|失效期|效[ \t]*期|EXP(?:IRES|IRY|\.)?|DISCARD[ \t]+AFTER|USE[ \t]+BY)[ \t]*[:：]?[ \t]*(\d{4})[ \t]*[./\-年,，。: \t][ \t]*(0?[1-9]|1[0-2])(?:[ \t]*[./\-月,，。: \t][ \t]*(0?[1-9]|[12]\d|3[01])[ \t]*日?)?(?!\d)""",
+        """(?:有效期[ \t]*至?|有[ \t]*效[ \t]*期|失效期|效[ \t]*期|EXP(?:IRES|IRY|\.)?|DISCARD[ \t]+AFTER|USE[ \t]+BY)[ \t]*[:：]?[ \t]*(\d{4})[ \t]*[./\-年,，。: \t][ \t]*(0?[1-9]|1[0-2])(?:[ \t]*[./\-月,，。:][ \t]*(0?[1-9]|[12]\d|3[01])[ \t]*日?)?(?!\d)""",
         RegexOption.IGNORE_CASE
     )
-    // 2) 带关键字的无分隔符 6 位或 8 位数字（如 有效期至202705 / 有效期至20270531）
+    // 2) 带关键字的无分隔符 6 位或 8 位数字（如 有效期至202705 / 有效期至20270531，仅限单行空白）
     private val EXPIRY_COMPACT_REGEX = Regex(
-        """(?:有效期\s*至?|有\s*效\s*期|失效期|效\s*期|EXP(?:IRES|IRY|\.)?)\s*[:：]?\s*(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)""",
+        """(?:有效期[ \t]*至?|有[ \t]*效[ \t]*期|失效期|效[ \t]*期|EXP(?:IRES|IRY|\.)?)[ \t]*[:：]?[ \t]*(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)""",
         RegexOption.IGNORE_CASE
     )
-    // 3) 带关键字的 MM/YYYY 或 MM.YYYY 或 MM/YY
+    // 3) 带关键字的 MM/YYYY 或 MM.YYYY 或 MM/YY（仅限单行空白且尾部禁跟数字）
     private val EXPIRY_MY_REGEX = Regex(
-        """(?:有效期\s*至?|有\s*效\s*期|EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})\s*[./\-]\s*(\d{2,4})""",
+        """(?:有效期[ \t]*至?|有[ \t]*效[ \t]*期|EXP(?:IRES|IRY|\.)?|DISCARD[ \t]+AFTER|USE[ \t]+BY)[ \t]*[:：]?[ \t]*(\d{1,2})[ \t]*[./\-][ \t]*(\d{2,4})(?!\d)""",
         RegexOption.IGNORE_CASE
     )
-    // 4) 美/加常见 MM/DD/YYYY
+    // 4) 美/加常见 MM/DD/YYYY（仅限单行空白且尾部禁跟数字）
     private val EXPIRY_MDY_REGEX = Regex(
-        """(?:EXP(?:IRES|IRY|\.)?|DISCARD\s+AFTER|USE\s+BY)\s*[:：]?\s*(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})""",
+        """(?:EXP(?:IRES|IRY|\.)?|DISCARD[ \t]+AFTER|USE[ \t]+BY)[ \t]*[:：]?[ \t]*(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})(?!\d)""",
         RegexOption.IGNORE_CASE
     )
     // 5) 英文月份格式（如 EXP MAY 2027 / 2027-MAY-31 / 2027 OCT）
     private val EXPIRY_EN_MONTH_REGEX = Regex(
-        """(?:(20\d{2})\s*[./\-\s]\s*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*(?:\s*[./\-\s]\s*(\d{1,2}))?|(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*\s*[./\-\s]\s*(20\d{2}))""",
+        """(?:(20\d{2})[ \t]*[./\- \t][ \t]*(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*(?:[ \t]*[./\-][ \t]*(\d{1,2})(?!\d))?|(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)[A-Z]*[ \t]*[./\- \t][ \t]*(20\d{2})(?!\d))""",
         RegexOption.IGNORE_CASE
     )
 
-    // 独立日期提取（用于跨行紧跟在“有效期至”之后，或效期面兜底）
+    // 独立日期提取（用于跨行紧跟在“有效期至”之后，或效期面兜底；单行水平空白且日分隔符禁止纯空格）
     private val STANDALONE_YMD_REGEX = Regex(
-        """(?<!\d)(20\d{2})\s*[./\-年,，。:\s]\s*(0?[1-9]|1[0-2])(?:\s*[./\-月,，。:\s]\s*(0?[1-9]|[12]\d|3[01])\s*日?)?(?!\d)"""
+        """(?<!\d)(20\d{2})[ \t]*[./\-年,，。: \t][ \t]*(0?[1-9]|1[0-2])(?:[ \t]*[./\-月,，。:][ \t]*(0?[1-9]|[12]\d|3[01])[ \t]*日?)?(?!\d)"""
     )
     private val STANDALONE_COMPACT_REGEX = Regex(
         """(?<!\d)(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])?(?!\d)"""
@@ -120,21 +120,22 @@ object DrugBoxTextParser {
     private val IMPORT_REG_PREFIX_REGEX = Regex("""^(?:进口药品|医药产品)注册证号[:：\s]*""")
     private val NDC_DIN_PREFIX_REGEX = Regex("""^(?:NDC|DIN)[:：\s#]*""")
     private val APPROVAL_SEPARATOR_REGEX = Regex("""[\s\-—–_]+""")
-    private val RELEASE_CR_REGEX = Regex("""\bCR\b""")
-    private val RELEASE_ER_REGEX = Regex("""\b(?:ER|XR|SR|XL|LA|OSMOTIC)\b""")
-    private val RELEASE_EC_REGEX = Regex("""\b(?:EC|DR)\b""")
-    private val RELEASE_ODT_REGEX = Regex("""\bODT\b""")
-    private val RELEASE_DEPOT_REGEX = Regex("""\bDEPOT\b""")
-    private val RELEASE_IR_REGEX = Regex("""\b(?:IR|TABLET|CAPSULE)\b""")
+    // 严禁使用 \b：Android ICU 引擎下汉字与拉丁字母同属 \w，中英粘连（如 "思瑞康XR片"）会导致 \b 失效
+    private val RELEASE_CR_REGEX = Regex("""(?<![A-Za-z0-9])CR(?![A-Za-z0-9])""")
+    private val RELEASE_ER_REGEX = Regex("""(?<![A-Za-z0-9])(?:ER|XR|SR|XL|LA|OSMOTIC)(?![A-Za-z0-9])""")
+    private val RELEASE_EC_REGEX = Regex("""(?<![A-Za-z0-9])(?:EC|DR)(?![A-Za-z0-9])""")
+    private val RELEASE_ODT_REGEX = Regex("""(?<![A-Za-z0-9])ODT(?![A-Za-z0-9])""")
+    private val RELEASE_DEPOT_REGEX = Regex("""(?<![A-Za-z0-9])DEPOT(?![A-Za-z0-9])""")
+    private val RELEASE_IR_REGEX = Regex("""(?<![A-Za-z0-9])(?:IR|TABLET|CAPSULE)(?![A-Za-z0-9])""")
     private val LOT_LABEL_ONLY_REGEX = Regex("""(?:产品批号|生产批号|批\s*号|LOT|BATCH|BN)\s*[:：#]?$""", RegexOption.IGNORE_CASE)
     private val LOT_VALUE_ONLY_REGEX = Regex("""^[A-Za-z0-9][A-Za-z0-9\-/]{3,24}$""")
     private val EN_DRUG_HINT_REGEX = Regex(
-        """\b(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT|CONCERTA|RITALIN)\b""",
+        """(?<![A-Za-z0-9])(TABLET|CAPSULE|SOLUTION|INJECTION|ER|XR|SR|DR|ODT|CONCERTA|RITALIN)(?![A-Za-z0-9])""",
         RegexOption.IGNORE_CASE
     )
     private val PACK_MUL_REGEX = Regex("""[×xX*]\s*\d+""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
-    private val UNIT_TOKEN_REGEX = Regex("""(?i)\b(mg|mcg|ug|ml|iu|tab|tabs|cap|caps|qty|otc|rx|er|xr|ir|sr|cr|ec|dr|odt)\b""")
+    private val UNIT_TOKEN_REGEX = Regex("""(?i)(?<![A-Za-z0-9])(mg|mcg|ug|ml|iu|tab|tabs|cap|caps|qty|otc|rx|er|xr|ir|sr|cr|ec|dr|odt)(?![A-Za-z0-9])""")
     private val PUNCT_DIGIT_STRIP_REGEX = Regex("""[\d\s.\-/,*×xX+()（）\[\]:：]+""")
     private val ALPHA_WORD_REGEX = Regex("""[A-Za-z]{3,}""")
 

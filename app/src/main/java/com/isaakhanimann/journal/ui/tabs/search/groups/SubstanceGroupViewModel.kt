@@ -287,37 +287,58 @@ class SubstanceGroupViewModel @Inject constructor(
                 }
             }
 
-            if (searchFiltered.size <= 1) return searchFiltered
+            val uniqueSearchFiltered = ArrayList<SubstanceWithCategories>(searchFiltered.size).also { out ->
+                val emitted = HashSet<String>(searchFiltered.size * 2)
+                for (item in searchFiltered) {
+                    if (emitted.add(item.substance.name)) {
+                        out.add(item)
+                    }
+                }
+            }
+
+            if (uniqueSearchFiltered.size <= 1) return uniqueSearchFiltered
 
             return when (sortMode) {
                 SubstanceSortMode.ALPHABETICAL -> {
                     val collator = Collator.getInstance(Locale.getDefault()).apply {
                         strength = Collator.PRIMARY
                     }
-                    searchFiltered.sortedWith { a, b ->
+                    uniqueSearchFiltered.sortedWith { a, b ->
                         val cmp = collator.compare(displayNameResolver(a), displayNameResolver(b))
                         if (cmp != 0) cmp else a.substance.name.compareTo(b.substance.name, ignoreCase = true)
                     }
                 }
                 SubstanceSortMode.RECOMMENDED -> {
-                    val aliasToCanonical = HashMap<String, String>(searchFiltered.size * 4)
-                    for (item in searchFiltered) {
+                    fun stripAndLower(s: String): String =
+                        s.trim().lowercase(Locale.ROOT).replace("-", "").replace(" ", "")
+
+                    val aliasToCanonical = HashMap<String, String>(uniqueSearchFiltered.size * 6)
+                    for (item in uniqueSearchFiltered) {
                         val sub = item.substance
-                        aliasToCanonical[sub.name.trim().lowercase(Locale.ROOT)] = sub.name
+                        val nameLower = sub.name.trim().lowercase(Locale.ROOT)
+                        aliasToCanonical[nameLower] = sub.name
+                        aliasToCanonical.putIfAbsent(stripAndLower(sub.name), sub.name)
                         val displayLower = displayNameResolver(item).trim().lowercase(Locale.ROOT)
                         if (displayLower.isNotEmpty()) {
                             aliasToCanonical.putIfAbsent(displayLower, sub.name)
+                            aliasToCanonical.putIfAbsent(stripAndLower(displayLower), sub.name)
                         }
                     }
-                    for (item in searchFiltered) {
+                    for (item in uniqueSearchFiltered) {
                         val sub = item.substance
                         for (alias in sub.commonNames) {
                             val lower = alias.trim().lowercase(Locale.ROOT)
-                            if (lower.isNotEmpty()) aliasToCanonical.putIfAbsent(lower, sub.name)
+                            if (lower.isNotEmpty()) {
+                                aliasToCanonical.putIfAbsent(lower, sub.name)
+                                aliasToCanonical.putIfAbsent(stripAndLower(lower), sub.name)
+                            }
                         }
                         for (eq in SubstanceLocalizationHelper.getEquivalentNames(sub.name)) {
                             val lower = eq.trim().lowercase(Locale.ROOT)
-                            if (lower.isNotEmpty()) aliasToCanonical.putIfAbsent(lower, sub.name)
+                            if (lower.isNotEmpty()) {
+                                aliasToCanonical.putIfAbsent(lower, sub.name)
+                                aliasToCanonical.putIfAbsent(stripAndLower(lower), sub.name)
+                            }
                         }
                     }
                     val recentRank = HashMap<String, Int>(recentlyUsedNames.size * 2)
@@ -325,11 +346,14 @@ class SubstanceGroupViewModel @Inject constructor(
                         val trimmed = rawName.trim()
                         if (trimmed.isEmpty()) return@forEachIndexed
                         val lower = trimmed.lowercase(Locale.ROOT)
+                        val stripped = stripAndLower(trimmed)
                         val canonical = aliasToCanonical[lower]
+                            ?: aliasToCanonical[stripped]
                             ?: SubstanceLocalizationHelper.getCanonicalEnglishName(trimmed)
-                                ?.trim()
-                                ?.lowercase(Locale.ROOT)
-                                ?.let { aliasToCanonical[it] }
+                                ?.let { canonEn ->
+                                    aliasToCanonical[canonEn.trim().lowercase(Locale.ROOT)]
+                                        ?: aliasToCanonical[stripAndLower(canonEn)]
+                                }
                         if (canonical != null) {
                             recentRank.putIfAbsent(canonical, idx)
                         }
@@ -337,7 +361,7 @@ class SubstanceGroupViewModel @Inject constructor(
                     val recentItems = ArrayList<SubstanceWithCategories>()
                     val commonItems = ArrayList<SubstanceWithCategories>()
                     val restItems = ArrayList<SubstanceWithCategories>()
-                    for (item in searchFiltered) {
+                    for (item in uniqueSearchFiltered) {
                         val name = item.substance.name
                         when {
                             name in recentRank -> recentItems.add(item)
@@ -348,7 +372,7 @@ class SubstanceGroupViewModel @Inject constructor(
                         }
                     }
                     recentItems.sortBy { recentRank[it.substance.name] ?: Int.MAX_VALUE }
-                    ArrayList<SubstanceWithCategories>(searchFiltered.size).apply {
+                    ArrayList<SubstanceWithCategories>(uniqueSearchFiltered.size).apply {
                         addAll(recentItems)
                         addAll(commonItems)
                         addAll(restItems)

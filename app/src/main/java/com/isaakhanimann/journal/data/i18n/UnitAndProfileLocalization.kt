@@ -115,9 +115,10 @@ object UnitAndProfileLocalization {
         AdministrationRoute.INHALED to listOf("吸入", "inhal"),
     )
 
-    private val ROUTE_IM_REGEX = Regex("""\b(?:im|intramuscular)\b""")
-    private val ROUTE_IV_REGEX = Regex("""\b(?:iv|intravenous)\b""")
-    private val ROUTE_SC_REGEX = Regex("""\b(?:sc|subcutaneous)\b""")
+    // 使用 ASCII 边界替代 \b，兼容 Android ICU 正则引擎下的中英粘连（如 "iv滴注"、"im给药"、"sc注射"）
+    private val ROUTE_IM_REGEX = Regex("""(?<![A-Za-z0-9])(?:im|intramuscular)(?![A-Za-z0-9])""")
+    private val ROUTE_IV_REGEX = Regex("""(?<![A-Za-z0-9])(?:iv|intravenous)(?![A-Za-z0-9])""")
+    private val ROUTE_SC_REGEX = Regex("""(?<![A-Za-z0-9])(?:sc|subcutaneous)(?![A-Za-z0-9])""")
 
     fun routeBioavailabilityKeywords(route: AdministrationRoute): List<String> =
         ROUTE_BIOAVAILABILITY_KEYWORDS[route].orEmpty()
