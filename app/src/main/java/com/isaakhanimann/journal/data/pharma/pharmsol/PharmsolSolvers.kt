@@ -260,9 +260,23 @@ class PharmsolOdeSolver(
             for (i in 0 until n) {
                 xNext[i] = x[i] + h * (B1 * k1[i] + B3 * k3[i] + B4 * k4[i] + B5 * k5[i] + B6 * k6[i])
             }
-            if (hasNonFinite(xNext)) break
+            if (hasNaN(xNext)) break
+            if (hasNonFinite(xNext)) {
+                if (h > hMin) {
+                    h = max(hMin, h * 0.25)
+                    continue
+                }
+                break
+            }
             rhs.evaluate(xNext, p, t + h, rates, k7)
-            if (hasNonFinite(k7)) break
+            if (hasNaN(k7)) break
+            if (hasNonFinite(k7)) {
+                if (h > hMin) {
+                    h = max(hMin, h * 0.25)
+                    continue
+                }
+                break
+            }
 
             var errNormSq = 0.0
             for (i in 0 until n) {
@@ -272,7 +286,14 @@ class PharmsolOdeSolver(
                 errNormSq += ratio * ratio
             }
             val errNorm = kotlin.math.sqrt(errNormSq / n)
-            if (!errNorm.isFinite()) break
+            if (errNorm.isNaN()) break
+            if (!errNorm.isFinite()) {
+                if (h > hMin) {
+                    h = max(hMin, h * 0.25)
+                    continue
+                }
+                break
+            }
 
             if (errNorm <= 1.0 || h <= hMin) {
                 System.arraycopy(xNext, 0, x, 0, n)
@@ -289,6 +310,13 @@ class PharmsolOdeSolver(
                 h = max(hMin, h * factor)
             }
         }
+    }
+
+    private fun hasNaN(values: DoubleArray): Boolean {
+        for (v in values) {
+            if (v.isNaN()) return true
+        }
+        return false
     }
 
     private fun hasNonFinite(values: DoubleArray): Boolean {

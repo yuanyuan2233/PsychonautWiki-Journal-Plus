@@ -50,18 +50,12 @@ class ToleranceViewModel @Inject constructor(
 
     private val _selectedRange = MutableStateFlow(ToleranceTimeRange.THREE_MONTHS)
     private val _simulatedIngestions = MutableStateFlow<List<SubstanceAndDay>>(emptyList())
-    private val _customizations = MutableStateFlow<Map<String, SubstanceToleranceCustomization>>(emptyMap())
 
     private val _uiState = MutableStateFlow(ToleranceUiState())
     val uiState: StateFlow<ToleranceUiState> = _uiState.asStateFlow()
 
     init {
-        loadCustomizations()
         observeData()
-    }
-
-    private fun loadCustomizations() {
-        _customizations.value = customizationStore.getAllCustomizations()
     }
 
     private fun observeData() {
@@ -70,7 +64,7 @@ class ToleranceViewModel @Inject constructor(
                 experienceRepository.getSortedExperiencesWithIngestionsAndCustomUnitsFlow(),
                 _selectedRange,
                 _simulatedIngestions,
-                _customizations
+                customizationStore.customizationsFlow
             ) { experiencesWithIngestions: List<ExperienceWithIngestionsAndCompanions>,
                 range: ToleranceTimeRange,
                 simulated: List<SubstanceAndDay>,
@@ -174,7 +168,6 @@ class ToleranceViewModel @Inject constructor(
      */
     fun saveCustomization(customization: SubstanceToleranceCustomization) {
         customizationStore.saveCustomization(customization)
-        loadCustomizations()
     }
 
     /**
@@ -185,7 +178,6 @@ class ToleranceViewModel @Inject constructor(
             ?: SubstanceToleranceCustomization(substanceName)
         val updated = existing.copy(manualResetInstant = Instant.now())
         customizationStore.saveCustomization(updated)
-        loadCustomizations()
     }
 
     /**
@@ -193,6 +185,5 @@ class ToleranceViewModel @Inject constructor(
      */
     fun resetToDefault(substanceName: String) {
         customizationStore.resetToDefault(substanceName)
-        loadCustomizations()
     }
 }

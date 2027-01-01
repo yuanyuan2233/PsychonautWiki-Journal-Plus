@@ -443,11 +443,18 @@ class ExperienceViewModel @Inject constructor(
                             form.pkRole == ClinicalPkRole.DEPOT_FLIP_FLOP -> "DEPOT_FLIP_FLOP"
                         else -> "EXTENDED_RELEASE"
                     }
+                    val userCustomPk = pkCustomizationStore.getCustomization(substance?.name ?: ingestion.substanceName)
+                        ?: pkCustomizationStore.getCustomization(ingestion.substanceName)
+                    val userCustomHalfLife = userCustomPk?.customHalfLifeHours?.takeIf { it.isFinite() && it > 0.0 }
+                    val userCustomTmax = userCustomPk?.customTMaxHours?.takeIf { it.isFinite() && it > 0.0 }
                     basePk.copy(
                         halfLifeHours = scheduleHalfLife?.takeIf { it > 0.0 }
+                            ?: userCustomHalfLife
                             ?: form.halfLifeHours?.takeIf { it > 0.0 }
                             ?: basePk.halfLifeHours,
-                        tMaxHours = form.tmaxHours?.takeIf { it > 0.0 } ?: basePk.tMaxHours,
+                        tMaxHours = userCustomTmax
+                            ?: form.tmaxHours?.takeIf { it > 0.0 }
+                            ?: basePk.tMaxHours,
                         pkRole = overrideRole,
                         releaseMechanism = form.releaseMechanism.name,
                         releaseDurationHours = form.releaseDurationHours.takeIf { it > 0.0 }

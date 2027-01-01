@@ -217,7 +217,7 @@ fun SubstanceGroupScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
                 ) {
-                    item(key = "sub_all") {
+                    item(key = "chip_filter_all") {
                         FilterChip(
                             selected = selectedSubcategories.isEmpty(),
                             onClick = viewModel::clearSubcategories,

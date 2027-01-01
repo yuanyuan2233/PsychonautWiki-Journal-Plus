@@ -115,9 +115,92 @@ object UnitAndProfileLocalization {
         AdministrationRoute.INHALED to listOf("吸入", "inhal"),
     )
 
-    private val ROUTE_IM_REGEX = Regex("""\b(?:im|intramuscular)\b""")
-    private val ROUTE_IV_REGEX = Regex("""\b(?:iv|intravenous)\b""")
-    private val ROUTE_SC_REGEX = Regex("""\b(?:sc|subcutaneous)\b""")
+    // 使用 ASCII 边界替代 \b，兼容 Android ICU 正则引擎下的中英粘连（如 "iv滴注"、"im给药"、"sc注射"）
+    private val ROUTE_IM_REGEX = Regex("""(?<![A-Za-z0-9])(?:im|intramuscular)(?![A-Za-z0-9])""")
+    private val ROUTE_IV_REGEX = Regex("""(?<![A-Za-z0-9])(?:iv|intravenous)(?![A-Za-z0-9])""")
+    private val ROUTE_SC_REGEX = Regex("""(?<![A-Za-z0-9])(?:sc|subcutaneous)(?![A-Za-z0-9])""")
+
+    private const val LIQUID_MASS_UNIT_PATTERN = "(?:mg|g|mcg|ug|μg|\u00B5g|毫克|微克|克)"
+    private const val LIQUID_VOL_UNIT_PATTERN = "(?:ml|l|毫升|升)"
+    private val LIQUID_CONC_UNIT_REGEX =
+        Regex("""^($LIQUID_MASS_UNIT_PATTERN)/(\d+(?:\.\d+)?)?($LIQUID_VOL_UNIT_PATTERN)$""")
+    private val LIQUID_VOL_COLON_MASS_REGEX =
+        Regex("""(\d+(?:\.\d+)?)\s*($LIQUID_VOL_UNIT_PATTERN)\s*[:：]\s*(\d+(?:\.\d+)?)\s*($LIQUID_MASS_UNIT_PATTERN)""")
+    private val LIQUID_MASS_SLASH_VOL_REGEX =
+        Regex("""(\d+(?:\.\d+)?)\s*($LIQUID_MASS_UNIT_PATTERN)\s*[/／:：]\s*(\d+(?:\.\d+)?)?\s*($LIQUID_VOL_UNIT_PATTERN)""")
+    private val LIQUID_PERCENT_WV_REGEX =
+        Regex("""(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*%(?:\s*\(?w/v\)?)?""")
+
+    fun convertMassUnitToMg(value: Double, rawUnit: String): Double? {
+        if (!value.isFinite() || value <= 0.0) return null
+        return when (rawUnit.trim().lowercase(Locale.ROOT)) {
+            "mg", "毫克" -> value
+            "g", "克" -> value * 1000.0
+            "mcg", "ug", "μg", "\u00B5g", "微克" -> value / 1000.0
+            else -> when (normalizeUnitCode(rawUnit).lowercase(Locale.ROOT)) {
+                "mg" -> value
+                "g" -> value * 1000.0
+                "mcg" -> value / 1000.0
+                else -> null
+            }
+        }
+    }
+
+    fun convertVolumeUnitToMl(value: Double, rawUnit: String): Double? {
+        if (!value.isFinite() || value <= 0.0) return null
+        return when (rawUnit.trim().lowercase(Locale.ROOT)) {
+            "ml", "毫升" -> value
+            "l", "升" -> value * 1000.0
+            else -> when (normalizeUnitCode(rawUnit).lowercase(Locale.ROOT)) {
+                "ml" -> value
+                "l" -> value * 1000.0
+                else -> null
+            }
+        }
+    }
+
+    fun parseLiquidConcentrationUnitMgPerMl(strengthValue: Double, rawUnit: String): Double? {
+        if (!strengthValue.isFinite() || strengthValue <= 0.0) return null
+        val compact = rawUnit.trim().lowercase(Locale.ROOT).replace(" ", "")
+        if (compact == "%" || compact == "%w/v" || compact == "w/v%" || compact == "%(w/v)") {
+            return (strengthValue * 10.0).takeIf { it.isFinite() && it > 0.0 }
+        }
+        val m = LIQUID_CONC_UNIT_REGEX.matchEntire(compact) ?: return null
+        val massUnit = m.groupValues[1]
+        val denomVal = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+        val volUnit = m.groupValues[3]
+        val massMg = convertMassUnitToMg(strengthValue, massUnit) ?: return null
+        val volMl = convertVolumeUnitToMl(denomVal, volUnit) ?: return null
+        return (massMg / volMl).takeIf { it.isFinite() && it > 0.0 }
+    }
+
+    fun parseLiquidSpecLabelConcentrationMgPerMl(specLabel: String): Double? {
+        val text = specLabel.trim().lowercase(Locale.ROOT)
+        if (text.isEmpty()) return null
+        LIQUID_VOL_COLON_MASS_REGEX.find(text)?.let { m ->
+            val vol = m.groupValues[1].toDoubleOrNull() ?: return@let
+            val volUnit = m.groupValues[2]
+            val mass = m.groupValues[3].toDoubleOrNull() ?: return@let
+            val massUnit = m.groupValues[4]
+            val volMl = convertVolumeUnitToMl(vol, volUnit) ?: return@let
+            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
+            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
+        }
+        LIQUID_MASS_SLASH_VOL_REGEX.find(text)?.let { m ->
+            val mass = m.groupValues[1].toDoubleOrNull() ?: return@let
+            val massUnit = m.groupValues[2]
+            val vol = m.groupValues[3].toDoubleOrNull() ?: 1.0
+            val volUnit = m.groupValues[4]
+            val volMl = convertVolumeUnitToMl(vol, volUnit) ?: return@let
+            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
+            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
+        }
+        LIQUID_PERCENT_WV_REGEX.find(text)?.let { m ->
+            val pct = m.groupValues[1].toDoubleOrNull() ?: return@let
+            if (pct.isFinite() && pct > 0.0) return pct * 10.0
+        }
+        return null
+    }
 
     fun routeBioavailabilityKeywords(route: AdministrationRoute): List<String> =
         ROUTE_BIOAVAILABILITY_KEYWORDS[route].orEmpty()

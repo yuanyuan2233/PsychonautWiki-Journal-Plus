@@ -426,54 +426,17 @@ class MemorySafetyGuardHelper private constructor(
         return null
     }
 
-    private fun parseConcentrationUnitMgPerMl(strengthValue: Double, rawUnit: String): Double? {
-        val m = CONC_UNIT_REGEX.matchEntire(rawUnit.replace(" ", "")) ?: return null
-        val massUnit = m.groupValues[1]
-        val denomVal = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-        val volUnit = m.groupValues[3]
-        val massMg = convertMassUnitToMg(strengthValue, massUnit) ?: return null
-        val volMl = if (volUnit == "l") denomVal * 1000.0 else denomVal
-        return (massMg / volMl).takeIf { it.isFinite() && it > 0.0 }
-    }
+    private fun parseConcentrationUnitMgPerMl(strengthValue: Double, rawUnit: String): Double? =
+        UnitAndProfileLocalization.parseLiquidConcentrationUnitMgPerMl(strengthValue, rawUnit)
 
-    private fun parseSpecLabelConcentrationMgPerMl(specLabel: String): Double? {
-        val text = specLabel.trim().lowercase(Locale.ROOT)
-        if (text.isEmpty()) return null
-        VOL_COLON_MASS_REGEX.find(text)?.let { m ->
-            val vol = m.groupValues[1].toDoubleOrNull() ?: return@let
-            val volUnit = m.groupValues[2]
-            val mass = m.groupValues[3].toDoubleOrNull() ?: return@let
-            val massUnit = m.groupValues[4]
-            val volMl = if (volUnit == "l") vol * 1000.0 else vol
-            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
-            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
-        }
-        MASS_SLASH_VOL_REGEX.find(text)?.let { m ->
-            val mass = m.groupValues[1].toDoubleOrNull() ?: return@let
-            val massUnit = m.groupValues[2]
-            val vol = m.groupValues[3].toDoubleOrNull() ?: 1.0
-            val volUnit = m.groupValues[4]
-            val volMl = if (volUnit == "l") vol * 1000.0 else vol
-            val massMg = convertMassUnitToMg(mass, massUnit) ?: return@let
-            if (volMl > 0.0 && massMg > 0.0) return massMg / volMl
-        }
-        return null
-    }
+    private fun parseSpecLabelConcentrationMgPerMl(specLabel: String): Double? =
+        UnitAndProfileLocalization.parseLiquidSpecLabelConcentrationMgPerMl(specLabel)
 
-    private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? {
-        return when (UnitAndProfileLocalization.normalizeUnitCode(normalizedUnit).lowercase(Locale.ROOT)) {
-            "mg" -> value
-            "g" -> value * 1000.0
-            "mcg" -> value / 1000.0
-            else -> null
-        }
-    }
+    private fun convertMassUnitToMg(value: Double, normalizedUnit: String): Double? =
+        UnitAndProfileLocalization.convertMassUnitToMg(value, normalizedUnit)
 
     companion object {
         private const val DEFAULT_WINDOW_HOURS: Long = 24L
         private const val MILLIS_PER_HOUR: Double = 3_600_000.0
-        private val CONC_UNIT_REGEX = Regex("""^(mg|g|mcg|ug|μg)/(\d+(?:\.\d+)?)?(ml|l)$""")
-        private val VOL_COLON_MASS_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(ml|l)\s*[:：]\s*(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)""")
-        private val MASS_SLASH_VOL_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(mg|g|mcg|ug|μg)\s*[/／:：]\s*(\d+(?:\.\d+)?)?\s*(ml|l)""")
     }
 }

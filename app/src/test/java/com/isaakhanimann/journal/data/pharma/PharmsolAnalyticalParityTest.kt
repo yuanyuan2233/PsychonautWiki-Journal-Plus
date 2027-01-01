@@ -519,4 +519,38 @@ class PharmsolAnalyticalParityTest {
         assertTrue("Expected immediate NaN short-circuit (< 20 RHS evals), got $evalCount", evalCount < 20)
         assertTrue("Expected fast exit (< 500ms), took ${elapsedMs}ms", elapsedMs < 500L)
     }
+
+    @Test
+    fun expDiffOverDiff_flipFlopLargeStepDoesNotProduceZeroTimesInfinityNan() {
+        // Flip-Flop：ke = 10.0 > ka = 0.05，单步 t = 80h，此时 exp(-10*80)=0.0 且旧公式 expm1(9.95*80)=+Infinity -> NaN
+        val out = PharmsolAnalyticalKernels.oneCompartmentWithAbsorption(
+            x = doubleArrayOf(100.0, 0.0),
+            p = doubleArrayOf(0.05, 10.0, 1.0),
+            t = 80.0,
+            rateiv = doubleArrayOf(0.0)
+        )
+        assertTrue("Depot state must remain finite", out[0].isFinite() && out[0] > 0.0)
+        assertTrue("Central state must remain finite (not NaN)", out[1].isFinite() && out[1] > 0.0)
+        val expectedCentral = 100.0 * (0.05 / (10.0 - 0.05)) * kotlin.math.exp(-0.05 * 80.0)
+        assertEquals(expectedCentral, out[1], 1e-6)
+    }
+
+    @Test
+    fun odeSolver_shrinksStepOnTrialOverflowInsteadOfFreezingConcentration() {
+        // 刚性快消除 k = 50/h，在 t = 100h 长步长下初始 h = 10h 会导致显式 RK45 试探步上溢，缩步重试后应正确衰减至 0
+        val solver = PharmsolOdeSolver(
+            nStates = 1,
+            nInputs = 1,
+            nOutputs = 1,
+            rhs = { x, p, _, _, dx -> dx[0] = -p[0] * x[0] },
+            outputs = { x, _, _, _, y -> y[0] = x[0] }
+        )
+        val events = listOf(
+            PharmsolEvent.Bolus(time = 0.0, amount = 100.0),
+            PharmsolEvent.Observation(time = 100.0)
+        )
+        val out = solver.simulate(events, doubleArrayOf(50.0))
+        assertTrue("Result must be finite", out[0].prediction.isFinite())
+        assertTrue("Concentration must decay near 0 instead of freezing at 100.0, got ${out[0].prediction}", out[0].prediction < 1e-3)
+    }
 }

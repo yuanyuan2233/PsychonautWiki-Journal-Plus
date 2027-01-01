@@ -12,15 +12,20 @@ import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionRecord
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import com.isaakhanimann.journal.data.routine.RoutineSchedulerManager
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.InventoryFormValidators
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,10 +63,12 @@ data class PrescriptionDetailUiState(
     val isDeleted: Boolean = false
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class PrescriptionVaultViewModel @Inject constructor(
     private val prescriptionDao: PrescriptionDao,
     private val inventoryDao: InventoryDao,
+    private val userProfileDao: UserProfileDao,
     private val photoVault: PrescriptionPhotoVault,
     private val routineSchedulerManager: RoutineSchedulerManager
 ) : ViewModel() {
@@ -69,8 +76,21 @@ class PrescriptionVaultViewModel @Inject constructor(
     private val filterFlow = MutableStateFlow(PrescriptionVaultFilter.ALL)
     private val searchQueryFlow = MutableStateFlow("")
 
+    private val activeProfileIdFlow: Flow<String> = userProfileDao.getActiveProfilesFlow()
+        .map { profiles ->
+            profiles.firstOrNull { it.isDefault }?.id
+                ?: profiles.firstOrNull()?.id
+                ?: UserProfile.DEFAULT_ID
+        }
+        .distinctUntilChanged()
+
+    private val activePrescriptionsFlow: Flow<List<PrescriptionRecord>> =
+        activeProfileIdFlow.flatMapLatest { profileId ->
+            prescriptionDao.getPrescriptionsFlow(profileId)
+        }
+
     val vaultUiState: StateFlow<PrescriptionVaultUiState> = combine(
-        prescriptionDao.getPrescriptionsFlow(UserProfile.DEFAULT_ID),
+        activePrescriptionsFlow,
         filterFlow,
         searchQueryFlow
     ) { records, filter, query ->
@@ -124,27 +144,28 @@ class PrescriptionVaultViewModel @Inject constructor(
     }
 
     fun observeDetail(prescriptionUid: String): Flow<PrescriptionDetailUiState> {
-        return combine(
-            prescriptionDao.getPrescriptionByUidFlow(prescriptionUid),
-            inventoryDao.getActiveBatchesFlow(UserProfile.DEFAULT_ID)
-        ) { record, activeBatches ->
+        return prescriptionDao.getPrescriptionByUidFlow(prescriptionUid).flatMapLatest { record ->
             if (record == null) {
-                PrescriptionDetailUiState(
-                    record = null,
-                    isLoading = false,
-                    isDeleted = false
+                kotlinx.coroutines.flow.flowOf(
+                    PrescriptionDetailUiState(
+                        record = null,
+                        isLoading = false,
+                        isDeleted = false
+                    )
                 )
             } else {
-                val linkedUids = PrescriptionSnapshotCodec.decodeStringList(record.linkedBatchUidsJson).toSet()
-                val matchedBatches = activeBatches.filter { it.uid in linkedUids }
-                PrescriptionDetailUiState(
-                    record = record,
-                    photoFiles = PrescriptionSnapshotCodec.decodeStringList(record.photoFilesJson),
-                    items = PrescriptionSnapshotCodec.decodeItems(record.itemsSnapshotJson),
-                    linkedBatches = matchedBatches,
-                    isLoading = false,
-                    isDeleted = false
-                )
+                inventoryDao.getActiveBatchesFlow(record.profileId).map { activeBatches ->
+                    val linkedUids = PrescriptionSnapshotCodec.decodeStringList(record.linkedBatchUidsJson).toSet()
+                    val matchedBatches = activeBatches.filter { it.uid in linkedUids }
+                    PrescriptionDetailUiState(
+                        record = record,
+                        photoFiles = PrescriptionSnapshotCodec.decodeStringList(record.photoFilesJson),
+                        items = PrescriptionSnapshotCodec.decodeItems(record.itemsSnapshotJson),
+                        linkedBatches = matchedBatches,
+                        isLoading = false,
+                        isDeleted = false
+                    )
+                }
             }
         }
     }

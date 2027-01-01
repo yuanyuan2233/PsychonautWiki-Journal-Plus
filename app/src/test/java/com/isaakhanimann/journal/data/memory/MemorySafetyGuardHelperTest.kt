@@ -323,4 +323,165 @@ class MemorySafetyGuardHelperTest {
         assertEquals(325.0, apap.cumulative24hMg, 1e-6)
         assertEquals(2000.0, apap.maxDailyDoseMgRef!!, 1e-6)
     }
+
+    @Test
+    fun concentrationUnitComponentWithoutStrengthMgEquivalent_stillTriggersOverdoseGuardAndSupportsMicroSignPercentAndCnUnits() = runBlocking {
+        val now = Instant.parse("2026-06-01T14:00:00Z")
+        val ibuMoiety = ActiveMoietyDto(moietyId = "moiety_ibu", canonicalNameZh = "布洛芬", canonicalNameEn = "Ibuprofen")
+        val fentaMoiety = ActiveMoietyDto(moietyId = "moiety_micro", canonicalNameZh = "微克测试液", canonicalNameEn = "MicroLiquid")
+
+        val concComponentSyrup = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "form_ibu_conc_comp",
+                genericNameZh = "布洛芬混悬液",
+                dosageForm = "口服混悬液",
+                route = "ORAL",
+                maxSingleDoseMg = 200.0,
+                maxDailyDoseMg = 600.0
+            ),
+            components = listOf(
+                FormulationComponentDto(
+                    formulationId = "form_ibu_conc_comp",
+                    moietyId = "moiety_ibu",
+                    strengthValue = 100.0,
+                    strengthUnit = "mg/5ml",
+                    strengthMgEquivalent = null,
+                    sortOrder = 0
+                )
+            ),
+            moieties = listOf(ibuMoiety)
+        )
+
+        val microSignAndPercentLiquid = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "form_micro_sign",
+                genericNameZh = "微克滴剂",
+                dosageForm = "滴剂",
+                route = "ORAL",
+                maxDailyDoseMg = 50.0
+            ),
+            components = listOf(
+                FormulationComponentDto(
+                    formulationId = "form_micro_sign",
+                    moietyId = "moiety_micro",
+                    strengthValue = 500.0,
+                    strengthUnit = "\u00B5g/ml", // U+00B5 MICRO SIGN
+                    strengthMgEquivalent = null,
+                    sortOrder = 0
+                )
+            ),
+            moieties = listOf(fentaMoiety)
+        )
+
+        val percentSolution = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "form_pct_2",
+                genericNameZh = "2% 口服溶液",
+                dosageForm = "溶液剂",
+                route = "ORAL",
+                maxDailyDoseMg = 500.0
+            ),
+            components = listOf(
+                FormulationComponentDto(
+                    formulationId = "form_pct_2",
+                    moietyId = "moiety_ibu",
+                    strengthValue = 2.0,
+                    strengthUnit = "%",
+                    strengthMgEquivalent = null,
+                    sortOrder = 0
+                )
+            ),
+            moieties = listOf(ibuMoiety)
+        )
+
+        val cnSpecSolution = ClinicalFormulationDetailDto(
+            formulation = ClinicalFormulationDto(
+                formulationId = "form_cn_spec",
+                genericNameZh = "中文规格溶液",
+                dosageForm = "口服液",
+                route = "ORAL",
+                maxDailyDoseMg = 500.0
+            ),
+            components = listOf(
+                FormulationComponentDto(
+                    formulationId = "form_cn_spec",
+                    moietyId = "moiety_ibu",
+                    strengthValue = null,
+                    strengthUnit = null,
+                    strengthMgEquivalent = null,
+                    sortOrder = 0
+                )
+            ),
+            moieties = listOf(ibuMoiety),
+            variants = listOf(
+                ManufacturedProductVariantDto(
+                    variantId = "v_cn",
+                    formulationId = "form_cn_spec",
+                    specLabelZh = "10毫升:100毫克",
+                    quantityUnitZh = "毫升"
+                )
+            )
+        )
+
+        val catalog = FakeClinicalDrugCatalogReader(
+            detailsByFormulationId = mapOf(
+                "form_ibu_conc_comp" to concComponentSyrup,
+                "form_micro_sign" to microSignAndPercentLiquid,
+                "form_pct_2" to percentSolution,
+                "form_cn_spec" to cnSpecSolution
+            )
+        )
+        val helper = MemorySafetyGuardHelper(
+            routineDao = FakeRoutineDao(),
+            catalogReader = catalog,
+            experienceDao = null,
+            clock = Clock.fixed(now, ZoneOffset.UTC)
+        )
+
+        // 100mg/5ml => 20mg/ml，服 15 mL = 300 mg > maxSingleDoseMg (200 mg)
+        val concSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_ibu_conc_comp",
+            substanceName = "布洛芬混悬液",
+            candidateDoseValue = 15.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        val ibuConc = concSummary.moietySummaries.first { it.moietyId == "moiety_ibu" }
+        assertEquals(300.0, ibuConc.cumulative24hMg, 1e-6)
+        assertTrue(SafetyGuardFlagType.SINGLE_DOSE_EXCEEDED in concSummary.safetyReport.alerts.map { it.flagType })
+
+        // 500 µg/ml (U+00B5) * 4 mL = 2.0 mg
+        val microSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_micro_sign",
+            substanceName = "微克滴剂",
+            candidateDoseValue = 4.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        assertEquals(2.0, microSummary.moietySummaries.first { it.moietyId == "moiety_micro" }.cumulative24hMg, 1e-6)
+
+        // 2% w/v = 20 mg/mL，服 5 mL = 100 mg
+        val pctSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_pct_2",
+            substanceName = "2% 口服溶液",
+            candidateDoseValue = 5.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        assertEquals(100.0, pctSummary.moietySummaries.first { it.moietyId == "moiety_ibu" }.cumulative24hMg, 1e-6)
+
+        // 10毫升:100毫克 = 10 mg/mL，服 6 mL = 60 mg
+        val cnSummary = helper.evaluateForPendingDose(
+            profileId = UserProfile.DEFAULT_ID,
+            formulationId = "form_cn_spec",
+            substanceName = "中文规格溶液",
+            candidateDoseValue = 6.0,
+            candidateUnits = "mL",
+            actionTime = now
+        )!!
+        assertEquals(60.0, cnSummary.moietySummaries.first { it.moietyId == "moiety_ibu" }.cumulative24hMg, 1e-6)
+    }
 }

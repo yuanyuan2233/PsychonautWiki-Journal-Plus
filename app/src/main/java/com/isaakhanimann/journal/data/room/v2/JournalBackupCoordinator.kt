@@ -56,11 +56,32 @@ class JournalBackupCoordinator @Inject constructor(
     private val prescriptionPhotoVault: PrescriptionPhotoVault
 ) {
 
+    data class ExportSnapshot(
+        val baseExport: JournalExport,
+        val rawPrescriptions: List<PrescriptionRecord>
+    )
+
     suspend fun buildFullExport(
         toleranceCustomizations: List<ToleranceCustomizationExport>,
         pkCustomizations: List<PkCustomizationExport>,
         includePrescriptions: Boolean = false
     ): JournalExport {
+        val snapshot = captureExportSnapshot(
+            toleranceCustomizations = toleranceCustomizations,
+            pkCustomizations = pkCustomizations,
+            includePrescriptions = includePrescriptions
+        )
+        return attachPrescriptionPhotos(snapshot, includePrescriptions)
+    }
+
+    /**
+     * 仅在数据库事务内快速捕获一致性快照（毫秒级），供外层在释放 syncMutex 后再执行磁盘解密与 Base64 编码。
+     */
+    suspend fun captureExportSnapshot(
+        toleranceCustomizations: List<ToleranceCustomizationExport>,
+        pkCustomizations: List<PkCustomizationExport>,
+        includePrescriptions: Boolean = false
+    ): ExportSnapshot {
         val (baseExport, rawPrescriptions) = appDatabase.withTransaction {
         val experiencesWithDetails =
             experienceRepository.getAllExperiencesWithIngestionsTimedNotesAndRatingsSorted()
@@ -337,7 +358,18 @@ class JournalBackupCoordinator @Inject constructor(
         )
         partialExport to rawPrescriptions
     }
+        return ExportSnapshot(baseExport = baseExport, rawPrescriptions = rawPrescriptions)
+    }
 
+    /**
+     * 在锁外解密处方原图并编码为 Base64，避免导出 200 张大图时长时间占用 RoutineSchedulerManager.syncMutex。
+     */
+    suspend fun attachPrescriptionPhotos(
+        snapshot: ExportSnapshot,
+        includePrescriptions: Boolean
+    ): JournalExport {
+        val baseExport = snapshot.baseExport
+        val rawPrescriptions = snapshot.rawPrescriptions
         if (!includePrescriptions || rawPrescriptions.isEmpty()) {
             return baseExport
         }

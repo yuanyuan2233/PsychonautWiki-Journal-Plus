@@ -13,6 +13,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.ReplenishScope
 import com.isaakhanimann.journal.data.room.v2.StockBaselineMode
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,6 +66,7 @@ data class MedicineBoxPolicyUiState(
 @HiltViewModel
 class MedicineBoxPolicyViewModel @Inject constructor(
     private val inventoryDao: InventoryDao,
+    private val userProfileDao: UserProfileDao,
     private val catalogReader: ClinicalDrugCatalogReader,
     private val replenishmentMemoryEngine: ReplenishmentMemoryEngine
 ) : ViewModel() {
@@ -72,8 +74,17 @@ class MedicineBoxPolicyViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(MedicineBoxPolicyUiState())
     val uiState: StateFlow<MedicineBoxPolicyUiState> = _uiState.asStateFlow()
 
+    private var activeProfileId: String = UserProfile.DEFAULT_ID
     private var initializedKey: String? = null
     private var hasInitialized = false
+
+    private suspend fun resolveActiveProfileId(): String = withContext(Dispatchers.IO) {
+        val profiles = runCatching { userProfileDao.getActiveProfilesFlow().first() }
+            .getOrDefault(emptyList())
+        profiles.firstOrNull { it.isDefault }?.id
+            ?: profiles.firstOrNull()?.id
+            ?: UserProfile.DEFAULT_ID
+    }
 
     fun loadTarget(targetKey: String?) {
         if (hasInitialized && initializedKey == targetKey) return
@@ -81,8 +92,9 @@ class MedicineBoxPolicyViewModel @Inject constructor(
         initializedKey = targetKey
 
         viewModelScope.launch {
+            activeProfileId = resolveActiveProfileId()
             val activeBatches = withContext(Dispatchers.IO) {
-                runCatching { inventoryDao.getActiveBatchesFlow(UserProfile.DEFAULT_ID).first() }
+                runCatching { inventoryDao.getActiveBatchesFlow(activeProfileId).first() }
                     .getOrDefault(emptyList())
             }
             val detailsMap = buildDetailsMap(activeBatches)
@@ -160,10 +172,11 @@ class MedicineBoxPolicyViewModel @Inject constructor(
 
     fun savePolicy() {
         val state = _uiState.value
+        if (state.isSaving) return
         val result = InventoryFormValidators.validatePolicyForm(
             existingId = state.existingPolicyId,
             existingUid = state.existingPolicyUid,
-            profileId = UserProfile.DEFAULT_ID,
+            profileId = activeProfileId,
             targetScope = ReplenishScope.GROUP,
             targetKey = state.targetKey,
             baselineMode = state.baselineMode,
@@ -182,12 +195,21 @@ class MedicineBoxPolicyViewModel @Inject constructor(
             return
         }
 
+        _uiState.update { it.copy(isSaving = true, validationError = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, validationError = null) }
-            withContext(Dispatchers.IO) {
-                inventoryDao.upsertPolicy(result.policy)
+            var saved = false
+            try {
+                withContext(Dispatchers.IO) {
+                    inventoryDao.upsertPolicy(result.policy)
+                }
+                saved = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                saved = false
+            } finally {
+                _uiState.update { it.copy(isSaving = false, savedSuccessfully = saved) }
             }
-            _uiState.update { it.copy(isSaving = false, savedSuccessfully = true) }
         }
     }
 
@@ -198,7 +220,7 @@ class MedicineBoxPolicyViewModel @Inject constructor(
         val existing = withContext(Dispatchers.IO) {
             runCatching {
                 inventoryDao.getPolicy(
-                    profileId = UserProfile.DEFAULT_ID,
+                    profileId = activeProfileId,
                     scope = ReplenishScope.GROUP,
                     targetKey = targetKey
                 )
@@ -242,7 +264,7 @@ class MedicineBoxPolicyViewModel @Inject constructor(
         val parsedLookback = lookbackDaysText.trim().toIntOrNull()?.coerceIn(1, 365) ?: 30
         val parsedTargetQty = targetQtyText.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
         val input = ReplenishmentEvaluationInput(
-            profileId = UserProfile.DEFAULT_ID,
+            profileId = activeProfileId,
             scope = ReplenishScope.GROUP,
             targetKey = targetKey,
             displayName = displayName.ifBlank { targetKey },

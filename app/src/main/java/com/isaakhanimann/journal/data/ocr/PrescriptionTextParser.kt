@@ -52,7 +52,7 @@ object PrescriptionTextParser {
         """([\u4e00-\u9fa5A-Za-z0-9\-（）()]{2,64}(?:缓释片|缓释胶囊|控释片|肠溶片|肠溶胶囊|口崩片|口腔崩解片|分散片|咀嚼片|泡腾片|口服溶液|口服液|注射液|混悬液|滴眼液|气雾剂|贴剂|颗粒|胶囊|片|丸|散|栓))"""
     )
     private val EN_DRUG_LINE_HINT_REGEX = Regex(
-        """\b(?:tablets?|tabs?|capsules?|caps?|pills?|solution|injection|patch|ER|XR|SR|CR|DR|EC|ODT)\b""",
+        """(?<![A-Za-z0-9])(?:tablets?|tabs?|capsules?|caps?|pills?|solution|injection|patch|ER|XR|SR|CR|DR|EC|ODT)(?![A-Za-z0-9])""",
         RegexOption.IGNORE_CASE
     )
 
@@ -79,11 +79,11 @@ object PrescriptionTextParser {
         RegexOption.IGNORE_CASE
     )
     private val QTY_LABEL_OPTIONAL_UNIT_REGEX = Regex(
-        """\b(?:QTY|Disp(?:ense)?)\s*[:：#]?\s*(\d+(?:\.\d+)?)\b""",
+        """(?<![A-Za-z0-9])(?:QTY|Disp(?:ense)?)\s*[:：#]?\s*(\d+(?:\.\d+)?)(?![A-Za-z0-9])""",
         RegexOption.IGNORE_CASE
     )
     private val BASE_UNIT_HINT_REGEX = Regex(
-        """\b(tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)\b|(片|粒|丸|袋|支|贴|枚|颗)""",
+        """(?<![A-Za-z0-9])(tablets?|tabs?|capsules?|caps?|pills?|sachets?|vials?|patches?)(?![A-Za-z0-9])|(片|粒|丸|袋|支|贴|枚|颗)""",
         RegexOption.IGNORE_CASE
     )
     private val TRAILING_BASE_QTY_REGEX = Regex(
@@ -121,12 +121,13 @@ object PrescriptionTextParser {
         RegexOption.IGNORE_CASE
     )
 
-    private val RELEASE_CR_REGEX = Regex("""\bCR\b""")
-    private val RELEASE_ER_REGEX = Regex("""\b(?:ER|XR|SR|XL|LA|OSMOTIC)\b""")
-    private val RELEASE_EC_REGEX = Regex("""\b(?:EC|DR)\b""")
-    private val RELEASE_ODT_REGEX = Regex("""\bODT\b""")
-    private val RELEASE_DEPOT_REGEX = Regex("""\bDEPOT\b""")
-    private val RELEASE_IR_REGEX = Regex("""\bIR\b""")
+    // 严禁使用 \b：Android ICU 引擎将汉字与拉丁字母同视为 \w，中英粘连（如 "思瑞康XR片"）会导致 \b 失效误判为 IR
+    private val RELEASE_CR_REGEX = Regex("""(?<![A-Za-z0-9])CR(?![A-Za-z0-9])""")
+    private val RELEASE_ER_REGEX = Regex("""(?<![A-Za-z0-9])(?:ER|XR|SR|XL|LA|OSMOTIC)(?![A-Za-z0-9])""")
+    private val RELEASE_EC_REGEX = Regex("""(?<![A-Za-z0-9])(?:EC|DR)(?![A-Za-z0-9])""")
+    private val RELEASE_ODT_REGEX = Regex("""(?<![A-Za-z0-9])ODT(?![A-Za-z0-9])""")
+    private val RELEASE_DEPOT_REGEX = Regex("""(?<![A-Za-z0-9])DEPOT(?![A-Za-z0-9])""")
+    private val RELEASE_IR_REGEX = Regex("""(?<![A-Za-z0-9])IR(?![A-Za-z0-9])""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
     fun parse(blocks: List<DrugBoxTextBlock>): PrescriptionParsedDocument =

@@ -37,6 +37,7 @@ import com.isaakhanimann.journal.data.room.v2.InventoryBatch
 import com.isaakhanimann.journal.data.room.v2.InventoryDao
 import com.isaakhanimann.journal.data.room.v2.PrescriptionDao
 import com.isaakhanimann.journal.data.room.v2.UserProfile
+import com.isaakhanimann.journal.data.room.v2.UserProfileDao
 import com.isaakhanimann.journal.data.substances.AdministrationRoute
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.BatchOcrSnapshot
 import com.isaakhanimann.journal.ui.tabs.medicinebox.inventory.FormulationCandidate
@@ -57,6 +58,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +156,7 @@ class PrescriptionInboundViewModel @Inject constructor(
     private val offlineOcrEngine: OfflineOcrEngine,
     private val catalogReader: ClinicalDrugCatalogReader,
     private val inventoryDao: InventoryDao,
+    private val userProfileDao: UserProfileDao,
     private val routineDao: RoutineDao,
     private val prescriptionDao: PrescriptionDao,
     private val photoVault: PrescriptionPhotoVault,
@@ -168,6 +171,14 @@ class PrescriptionInboundViewModel @Inject constructor(
     private var recognizeJob: Job? = null
     private val searchJobsByItemId = LinkedHashMap<String, Job>()
     private val submitInProgress = AtomicBoolean(false)
+
+    private suspend fun resolveActiveProfileId(): String = withContext(Dispatchers.IO) {
+        val profiles = runCatching { userProfileDao.getActiveProfilesFlow().first() }
+            .getOrDefault(emptyList())
+        profiles.firstOrNull { it.isDefault }?.id
+            ?: profiles.firstOrNull()?.id
+            ?: UserProfile.DEFAULT_ID
+    }
 
     init {
         viewModelScope.launch {
@@ -193,9 +204,10 @@ class PrescriptionInboundViewModel @Inject constructor(
             } ?: return@launch
 
             val savedItems = PrescriptionSnapshotCodec.decodeItems(record.itemsSnapshotJson)
+            val targetProfileId = record.profileId.takeIf { it.isNotBlank() } ?: resolveActiveProfileId()
             val enabledSchedules = withContext(Dispatchers.IO) {
                 runCatching { routineDao.getEnabledSchedules() }.getOrDefault(emptyList())
-                    .filter { it.profileId == UserProfile.DEFAULT_ID }
+                    .filter { it.profileId == targetProfileId }
             }
 
             val draftItems = savedItems.map { saved ->
@@ -256,9 +268,14 @@ class PrescriptionInboundViewModel @Inject constructor(
     }
 
     fun onPageCaptured(frame: OfflineOcrFrameInput) {
-        if (frame.imageBytes.isEmpty()) return
-        val newPage = CapturedPrescriptionPage(frame = frame)
-        val updatedPages = _uiState.value.pages + newPage
+        onPagesCaptured(listOf(frame))
+    }
+
+    fun onPagesCaptured(frames: List<OfflineOcrFrameInput>) {
+        val validFrames = frames.filter { it.imageBytes.isNotEmpty() }
+        if (validFrames.isEmpty()) return
+        val newPages = validFrames.map { CapturedPrescriptionPage(frame = it) }
+        val updatedPages = _uiState.value.pages + newPages
         _uiState.update { it.copy(pages = updatedPages, error = null) }
         recognizePages(updatedPages)
     }
@@ -348,18 +365,20 @@ class PrescriptionInboundViewModel @Inject constructor(
             PrescriptionTextParser.parsePages(pages.map { it.blocks })
         }
 
+        val activeProfileId = resolveActiveProfileId()
         val allBatches = withContext(Dispatchers.IO) {
             runCatching { inventoryDao.getAllBatches() }.getOrDefault(emptyList())
+                .filter { it.profileId == activeProfileId }
         }
         val enabledSchedules = withContext(Dispatchers.IO) {
             runCatching { routineDao.getEnabledSchedules() }.getOrDefault(emptyList())
-                .filter { it.profileId == UserProfile.DEFAULT_ID }
+                .filter { it.profileId == activeProfileId }
         }
         val duplicateRecord = if (document.contentFingerprint.isNotBlank()) {
             withContext(Dispatchers.IO) {
                 runCatching {
                     prescriptionDao.findByFingerprint(
-                        profileId = UserProfile.DEFAULT_ID,
+                        profileId = activeProfileId,
                         fingerprint = document.contentFingerprint
                     ).firstOrNull()
                 }.getOrNull()
@@ -847,8 +866,14 @@ class PrescriptionInboundViewModel @Inject constructor(
                     }
                 }
 
+                val activeProfileId = resolveActiveProfileId()
+                val normalizedItemRequests = itemRequests.map { itemReq ->
+                    itemReq.copy(
+                        inboundRequest = itemReq.inboundRequest.copy(profileId = activeProfileId)
+                    )
+                }
                 val request = InboundPrescriptionRequest(
-                    profileId = UserProfile.DEFAULT_ID,
+                    profileId = activeProfileId,
                     prescriptionUid = effectivePrescriptionUid,
                     existingPrescriptionUid = state.sourcePrescriptionUid,
                     title = state.titleInput.trim().ifEmpty {
@@ -861,7 +886,7 @@ class PrescriptionInboundViewModel @Inject constructor(
                     itemsSnapshotJson = PrescriptionSnapshotCodec.encodeItems(itemSnapshots),
                     contentFingerprint = state.contentFingerprint,
                     note = state.noteInput.trim().takeIf { it.isNotEmpty() },
-                    items = itemRequests
+                    items = normalizedItemRequests
                 )
 
                 val result = withContext(Dispatchers.IO) {

@@ -72,7 +72,8 @@ class StatsViewModel @Inject constructor(
     }
 
     private val startDateFlow = _optionFlow.map {
-        return@map Instant.now().getEndOfDay().minus(it.allBucketSizes)
+        val zoneId = ZoneId.systemDefault()
+        return@map Instant.now().getEndOfDayZoned(zoneId).minus(it.allBucketSizes).toInstant()
     }
 
     private val startDateTextFlow = startDateFlow.map {
@@ -105,9 +106,11 @@ class StatsViewModel @Inject constructor(
         relevantExperiencesSortedFlow.combine(optionFlow) { sortedExperiences, option ->
             var remainingExperiences = sortedExperiences
             val buckets = mutableListOf<List<ExperienceWithIngestionsAndCompanions>>()
-            var startInstant = Instant.now().getEndOfDay()
+            val zoneId = ZoneId.systemDefault()
+            var cursorZoned = Instant.now().getEndOfDayZoned(zoneId)
             for (i in 0 until option.bucketCount) {
-                startInstant = startInstant.minus(option.oneBucketSize)
+                cursorZoned = cursorZoned.minus(option.oneBucketSize)
+                val startInstant = cursorZoned.toInstant()
                 val experiencesForBucket =
                     remainingExperiences.takeWhile { it.sortInstant > startInstant }
                 buckets.add(experiencesForBucket)
@@ -358,8 +361,10 @@ enum class TimePickerOption(
     abstract val allBucketSizes: Period
 }
 
+fun Instant.getEndOfDayZoned(zoneId: ZoneId = ZoneId.systemDefault()): java.time.ZonedDateTime {
+    return this.atZone(zoneId).with(LocalTime.MAX)
+}
+
 fun Instant.getEndOfDay(zoneId: ZoneId = ZoneId.systemDefault()): Instant {
-    return this.atZone(zoneId)
-        .with(LocalTime.MAX)
-        .toInstant()
+    return getEndOfDayZoned(zoneId).toInstant()
 }

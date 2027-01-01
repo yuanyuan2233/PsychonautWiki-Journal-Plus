@@ -110,4 +110,38 @@ class RescueJsonSalvageTest {
         assertTrue(sink.events.contains("HealthyTable:"))
         assertTrue(sink.events.contains("\"IllegalStateException\""))
     }
+
+    private class FaultyMiddleOfThreeRowsReader : RescueViewModel.Companion.SalvageRowReader {
+        override val columnNames: Array<String> = arrayOf("id", "name")
+        private var rowIndex = -1
+        override fun moveToNext(): Boolean {
+            rowIndex++
+            return rowIndex < 3
+        }
+
+        override fun readColumnValue(index: Int, base64Encoder: Base64.Encoder): Any? {
+            if (rowIndex == 1 && index == 1) {
+                throw IllegalStateException("Simulated SQLiteBlobTooBigException on row 2")
+            }
+            return if (index == 0) (rowIndex + 1).toLong() else "row_$rowIndex"
+        }
+    }
+
+    @Test
+    fun writeRowsWithStats_skipsCorruptRowPreservesWrittenCountAndRescuesFollowingRows() {
+        val sink = StrictStateCheckingSink()
+        sink.beginObject()
+        sink.name("PartialCorruptTable")
+        sink.beginArray()
+        val stats = RescueViewModel.writeRowsWithStats(FaultyMiddleOfThreeRowsReader(), sink)
+        sink.endArray()
+        sink.endObject()
+
+        assertEquals(2, stats.writtenRows)
+        assertEquals(1, stats.failedRows)
+        assertEquals("IllegalStateException", stats.firstErrorName)
+        assertTrue(sink.isBalanced())
+        assertTrue(sink.events.contains("\"row_0\""))
+        assertTrue(sink.events.contains("\"row_2\""))
+    }
 }

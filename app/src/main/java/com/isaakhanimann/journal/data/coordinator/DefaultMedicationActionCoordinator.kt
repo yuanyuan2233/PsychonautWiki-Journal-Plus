@@ -450,6 +450,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
                 var cancelScheduledMillis: Long? = null
                 var cancelSlotId: String? = null
+                var shouldRefreshScheduleAlarms = false
                 val result = appDatabase.withTransaction {
                     val occurrences = routineDao.getOccurrencesForSchedule(scheduleId)
                     val occurrence = occurrences.firstOrNull { it.id == occurrenceId }
@@ -463,12 +464,18 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             code = DomainMessageCode.COORDINATOR_RECORD_NOT_FOUND
                         )
 
-                    val nextScheduled = occurrences
-                        .firstOrNull { it.scheduledEpochMillis > occurrence.scheduledEpochMillis }
-                        ?.scheduledEpochMillis
+                    val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
+                        ?: occurrences
+                            .firstOrNull { it.scheduledEpochMillis > occurrence.scheduledEpochMillis }
+                            ?.scheduledEpochMillis
+                    val effectiveState = resolveEffectiveMemoryStateLocked(
+                        occurrence = occurrence,
+                        schedule = schedule,
+                        now = actionTime
+                    )
 
                     val decision = memoryEngine.evaluateTransition(
-                        fromState = occurrence.memoryState,
+                        fromState = effectiveState,
                         targetState = targetState,
                         scheduledEpochMillis = occurrence.scheduledEpochMillis,
                         nextScheduledEpochMillis = nextScheduled,
@@ -477,7 +484,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     )
                     if (!decision.allowed) {
                         return@withTransaction CoordinatorActionResult.Rejected(
-                            reason = decision.rejectionReason ?: "Transition not allowed (${occurrence.memoryState} -> $targetState)",
+                            reason = decision.rejectionReason ?: "Transition not allowed ($effectiveState -> $targetState)",
                             code = decision.rejectionCode ?: DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
                         )
                     }
@@ -554,7 +561,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             occurrenceId = occurrence.id,
                             ingestionId = ingestionId,
                             inventoryTxId = deduction.firstTxId,
-                            fromState = occurrence.memoryState,
+                            fromState = effectiveState,
                             toState = targetState,
                             eventType = if (targetState == MedicationMemoryState.LATE_TAKEN) "LATE_TAKE" else "CONFIRM_DOSE",
                             triggerSource = MemoryTriggerSource.USER,
@@ -569,6 +576,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
                     cancelScheduledMillis = occurrence.scheduledEpochMillis
                     cancelSlotId = occurrence.slotId
+                    if (occurrence.memoryState == MedicationMemoryState.SNOOZED || occurrence.snoozeUntil != null) {
+                        shouldRefreshScheduleAlarms = true
+                    }
 
                     val summary = if (deduction.deductedQty > 0.0) {
                         "Dose confirmed; deducted ${formatQty(deduction.deductedQty)} from inventory"
@@ -591,6 +601,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         scheduledEpochMillis = cancelScheduledMillis!!,
                         slotId = cancelSlotId!!
                     )
+                }
+                if (result is CoordinatorActionResult.Success && shouldRefreshScheduleAlarms) {
+                    schedulerManager.refreshAlarmsForSchedule(scheduleId, now = actionTime)
                 }
                 result
             }
@@ -743,9 +756,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             schedule = schedule,
                             now = request.actionTime
                         )
+                        val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
                         val isResnooze = effectiveState == MedicationMemoryState.SNOOZED
                         if (!isResnooze) {
-                            val nextScheduled = resolveNextScheduledMillis(schedule, occurrence.scheduledEpochMillis)
                             val decision = memoryEngine.evaluateTransition(
                                 fromState = effectiveState,
                                 targetState = MedicationMemoryState.SNOOZED,
@@ -761,9 +774,26 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             }
                         }
 
-                        val snoozeUntilMillis = request.actionTime
+                        val actionMillis = request.actionTime.toEpochMilli()
+                        val expireAtMillis = nextScheduled
+                            ?.takeIf { it > occurrence.scheduledEpochMillis }
+                            ?: (occurrence.scheduledEpochMillis + DEFAULT_OCCURRENCE_EXPIRE_WINDOW_MILLIS)
+                        if (actionMillis >= expireAtMillis) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Medication reminder window has already expired",
+                                code = DomainMessageCode.COORDINATOR_ILLEGAL_TRANSITION
+                            )
+                        }
+                        val rawSnoozeUntilMillis = request.actionTime
                             .plusSeconds(request.snoozeMinutes * 60L)
                             .toEpochMilli()
+                        val snoozeUntilMillis = minOf(rawSnoozeUntilMillis, expireAtMillis - 1L)
+                        if (snoozeUntilMillis <= actionMillis) {
+                            return@withTransaction CoordinatorActionResult.Rejected(
+                                reason = "Snooze window exceeds next scheduled dose boundary",
+                                code = DomainMessageCode.COORDINATOR_VALIDATION_FAILED
+                            )
+                        }
                         val updatedRows = routineDao.updateOccurrenceMemoryState(
                             id = occurrence.id,
                             expectedVersion = occurrence.stateVersion,
@@ -844,7 +874,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 schedulerManager.runWithSyncLock(reconcileAfter = false) {
-                    appDatabase.withTransaction {
+                    var scheduleIdToRefresh: Int? = null
+                    val result = appDatabase.withTransaction {
                         val occurrence = routineDao.getOccurrenceByIdAndSchedule(
                             id = request.occurrenceId,
                             scheduleId = request.scheduleId
@@ -899,12 +930,21 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                 createdAt = request.actionTime.toEpochMilli()
                             )
                         )
+                        if (occurrence.memoryState == MedicationMemoryState.SNOOZED || occurrence.snoozeUntil != null) {
+                            scheduleIdToRefresh = occurrence.scheduleId
+                        }
                         CoordinatorActionResult.Success(
                             affectedRecordId = occurrence.id.toLong(),
                             summary = "Marked dose memory as uncertain",
                             code = DomainMessageCode.COORDINATOR_BATCH_SUCCESS
                         )
                     }
+                    if (result is CoordinatorActionResult.Success) {
+                        scheduleIdToRefresh?.let { sid ->
+                            schedulerManager.refreshAlarmsForSchedule(sid, now = request.actionTime)
+                        }
+                    }
+                    result
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -926,6 +966,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             try {
                 schedulerManager.runWithSyncLock(reconcileAfter = false) {
                     var cancelTarget: Triple<Int, Long, String>? = null
+                    var scheduleIdToRefresh: Int? = null
                     val result = appDatabase.withTransaction {
                         val occurrence = routineDao.getOccurrenceByIdAndSchedule(
                             id = request.occurrenceId,
@@ -995,6 +1036,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             )
                         )
                         cancelTarget = Triple(occurrence.scheduleId, occurrence.scheduledEpochMillis, occurrence.slotId)
+                        if (occurrence.memoryState == MedicationMemoryState.SNOOZED || occurrence.snoozeUntil != null) {
+                            scheduleIdToRefresh = occurrence.scheduleId
+                        }
                         CoordinatorActionResult.Success(
                             affectedRecordId = occurrence.id.toLong(),
                             summary = "Skipped scheduled dose",
@@ -1004,6 +1048,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     if (result is CoordinatorActionResult.Success) {
                         cancelTarget?.let { target ->
                             notificationHelper.cancelNotification(target.first, target.second, target.third)
+                        }
+                        scheduleIdToRefresh?.let { sid ->
+                            schedulerManager.refreshAlarmsForSchedule(sid, now = request.actionTime)
                         }
                     }
                     result
@@ -1256,6 +1303,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             try {
                 schedulerManager.runWithSyncLock(reconcileAfter = false) {
                     var cancelTarget: Triple<Int, Long, String>? = null
+                    var scheduleIdToRefresh: Int? = null
                     val result = appDatabase.withTransaction {
                         val updated = request.updatedIngestion
                         val previous = routineDao.getIngestionById(updated.id)
@@ -1402,6 +1450,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
                 var cancelTarget: Triple<Int, Long, String>? = null
+                var scheduleIdToRefresh: Int? = null
                 val result = appDatabase.withTransaction {
                     val ingestion = routineDao.getIngestionById(ingestionId)
                         ?: return@withTransaction CoordinatorActionResult.Rejected(
@@ -1463,6 +1512,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                     if (schedId != null && schedMillis != null) {
                         cancelTarget = Triple(schedId, schedMillis, occ?.slotId.orEmpty())
                     }
+                    if (occ != null && (occ.memoryState == MedicationMemoryState.SNOOZED || occ.snoozeUntil != null)) {
+                        scheduleIdToRefresh = occ.scheduleId
+                    }
 
                     val summary = if (revertOutcome.totalRevertedQty > 0.0) {
                         "Deleted ingestion and restored ${formatQty(revertOutcome.totalRevertedQty)} to inventory"
@@ -1481,6 +1533,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         cancelTarget!!.second,
                         cancelTarget!!.third
                     )
+                }
+                scheduleIdToRefresh?.let { sid ->
+                    schedulerManager.refreshAlarmsForSchedule(sid, now = actionTime)
                 }
                 result
             }
@@ -1502,6 +1557,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
                 val cancelTargets = ArrayList<Triple<Int, Long, String>>()
+                val refreshScheduleIds = LinkedHashSet<Int>()
                 val result = appDatabase.withTransaction {
                     val ingestions = routineDao.getIngestionsByExperienceId(experienceId)
                     val nowMillis = actionTime.toEpochMilli()
@@ -1552,6 +1608,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                                         )
                                     )
                                 }
+                                if (occ.memoryState == MedicationMemoryState.SNOOZED || occ.snoozeUntil != null) {
+                                    refreshScheduleIds += occ.scheduleId
+                                }
                             }
                             val schedMillis = ing.scheduledEpochMillis
                             if (schedMillis != null) {
@@ -1574,6 +1633,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 for (target in cancelTargets) {
                     notificationHelper.cancelNotification(target.first, target.second, target.third)
                 }
+                for (sid in refreshScheduleIds) {
+                    schedulerManager.refreshAlarmsForSchedule(sid, now = actionTime)
+                }
                 result
             }
         } catch (e: CancellationException) {
@@ -1593,12 +1655,14 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
                 var cancelTarget: Triple<Int, Long, String>? = null
+                var refreshScheduleId: Int? = null
                 val result = appDatabase.withTransaction {
                     val outcome = confirmSingleRoutineIngestionLocked(
                         ingestionId = ingestionId,
                         actionTime = actionTime
                     )
                     cancelTarget = outcome.cancelTarget
+                    refreshScheduleId = outcome.refreshScheduleId
                     outcome.result
                 }
                 if (cancelTarget != null) {
@@ -1607,6 +1671,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                         cancelTarget!!.second,
                         cancelTarget!!.third
                     )
+                }
+                refreshScheduleId?.let { sid ->
+                    schedulerManager.refreshAlarmsForSchedule(sid, now = actionTime)
                 }
                 result
             }
@@ -1705,6 +1772,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
         try {
             schedulerManager.runWithSyncLock(reconcileAfter = false) {
                 val cancelTargets = ArrayList<Triple<Int, Long, String>>()
+                val refreshScheduleIds = LinkedHashSet<Int>()
                 val result = appDatabase.withTransaction {
                     val unconfirmed = routineDao.getUnconfirmedRoutineIngestions()
                     var confirmedCount = 0
@@ -1717,6 +1785,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                             confirmedCount++
                         }
                         outcome.cancelTarget?.let { cancelTargets += it }
+                        outcome.refreshScheduleId?.let { refreshScheduleIds += it }
                     }
                     CoordinatorActionResult.Success(
                         affectedRecordId = confirmedCount.toLong(),
@@ -1726,6 +1795,9 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 }
                 for (target in cancelTargets) {
                     notificationHelper.cancelNotification(target.first, target.second, target.third)
+                }
+                for (sid in refreshScheduleIds) {
+                    schedulerManager.refreshAlarmsForSchedule(sid, now = actionTime)
                 }
                 result
             }
@@ -1741,7 +1813,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
 
     private data class ConfirmByIdOutcome(
         val result: CoordinatorActionResult,
-        val cancelTarget: Triple<Int, Long, String>?
+        val cancelTarget: Triple<Int, Long, String>?,
+        val refreshScheduleId: Int? = null
     )
 
     private suspend fun confirmSingleRoutineIngestionLocked(
@@ -1840,6 +1913,14 @@ class DefaultMedicationActionCoordinator @Inject constructor(
             null
         }
 
+        val refreshScheduleId = if (occ != null &&
+            (occ.memoryState == MedicationMemoryState.SNOOZED || occ.snoozeUntil != null)
+        ) {
+            occ.scheduleId
+        } else {
+            null
+        }
+
         val summary = when {
             alreadyConfirmed && deduction.deductedQty <= EPSILON -> "Dose already confirmed"
             deduction.deductedQty > EPSILON -> "Dose confirmed; deducted ${formatQty(deduction.deductedQty)} from inventory"
@@ -1851,7 +1932,8 @@ class DefaultMedicationActionCoordinator @Inject constructor(
                 summary = summary,
                 code = DomainMessageCode.COORDINATOR_DEDUCT_SUCCESS
             ),
-            cancelTarget = cancelTarget
+            cancelTarget = cancelTarget,
+            refreshScheduleId = refreshScheduleId
         )
     }
 
@@ -2157,6 +2239,7 @@ class DefaultMedicationActionCoordinator @Inject constructor(
     companion object {
         private const val TAG = "MedicationActionCoord"
         private const val EPSILON = 1e-6
+        private const val DEFAULT_OCCURRENCE_EXPIRE_WINDOW_MILLIS = 24L * 3600L * 1000L
 
         internal fun computeNetRevertQtyByBatch(txs: List<InventoryTransaction>): Map<Long, Double> {
             val netByBatch = LinkedHashMap<Long, Double>()

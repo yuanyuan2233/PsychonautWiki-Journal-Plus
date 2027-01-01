@@ -21,12 +21,17 @@ import com.isaakhanimann.journal.data.room.experiences.entities.CustomUnit
 import com.isaakhanimann.journal.data.room.experiences.entities.Experience
 import com.isaakhanimann.journal.data.room.experiences.entities.Ingestion
 import com.isaakhanimann.journal.data.room.experiences.entities.MedicationSchedule
+import com.isaakhanimann.journal.data.room.experiences.entities.RecurrenceType
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrence
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
 import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithIngestions
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
+import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
+import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
+import com.isaakhanimann.journal.data.substances.UnifiedSubstanceResolver
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -40,6 +45,7 @@ import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -57,6 +63,7 @@ class RoutineSchedulerManager private constructor(
     private val reminderController: MedicationReminderController,
     private val actionCoordinator: Lazy<MedicationActionCoordinator>,
     private val formulationLookup: suspend (String) -> ClinicalFormulationDto?,
+    private val unifiedSubstanceResolver: UnifiedSubstanceResolver? = null,
 ) {
     @Inject
     constructor(
@@ -69,6 +76,7 @@ class RoutineSchedulerManager private constructor(
         reminderController: MedicationReminderController,
         actionCoordinator: Lazy<MedicationActionCoordinator>,
         clinicalCatalogReader: ClinicalDrugCatalogReader,
+        unifiedSubstanceResolver: UnifiedSubstanceResolver,
     ) : this(
         appContext = appContext,
         appDatabase = appDatabase,
@@ -87,6 +95,7 @@ class RoutineSchedulerManager private constructor(
                 null
             }
         },
+        unifiedSubstanceResolver = unifiedSubstanceResolver,
     )
 
     constructor(
@@ -388,9 +397,44 @@ class RoutineSchedulerManager private constructor(
         }
     }
 
+    private fun resolveEffectiveZoneId(
+        schedule: MedicationSchedule,
+        systemZone: ZoneId = ZoneId.systemDefault()
+    ): ZoneId {
+        return when (schedule.timeAnchorMode) {
+            TimeAnchorMode.LOCAL_WALL_CLOCK -> systemZone
+            TimeAnchorMode.FIXED_INTERVAL_UTC -> {
+                if (schedule.recurrenceType == RecurrenceType.EVERY_N_MINUTES) {
+                    ZoneOffset.UTC
+                } else {
+                    systemZone.rules.getOffset(schedule.createdAt)
+                }
+            }
+        }
+    }
+
+    private suspend fun resolveSubstanceForIngestion(
+        substanceName: String,
+        scheduleCustomHalfLifeHours: Double?
+    ) = if (unifiedSubstanceResolver != null) {
+        val customSubstances = runCatching {
+            appDatabase.experienceDao().getAllCustomSubstances()
+        }.getOrDefault(emptyList())
+        unifiedSubstanceResolver.resolveSubstance(
+            substanceName = substanceName,
+            customSubstances = customSubstances,
+            scheduleCustomHalfLifeHours = scheduleCustomHalfLifeHours
+        ) ?: substanceRepository.getSubstance(substanceName)
+    } else {
+        substanceRepository.getSubstance(substanceName)
+    }
+
     suspend fun getSmartWindowHoursForIngestion(ingestion: Ingestion): Double? {
         val schedule = ingestion.routineScheduleId?.let { routineDao.getSchedule(it) }
-        val substance = substanceRepository.getSubstance(ingestion.substanceName)
+        val substance = resolveSubstanceForIngestion(
+            substanceName = ingestion.substanceName,
+            scheduleCustomHalfLifeHours = schedule?.customHalfLifeHours
+        )
         return SmartExperienceSelector.resolveSmartWindowHours(
             customHalfLifeHours = schedule?.customHalfLifeHours,
             substance = substance,
@@ -400,7 +444,10 @@ class RoutineSchedulerManager private constructor(
 
     suspend fun getInteractionWashoutHoursForIngestion(ingestion: Ingestion): Double {
         val schedule = ingestion.routineScheduleId?.let { routineDao.getSchedule(it) }
-        val substance = substanceRepository.getSubstance(ingestion.substanceName)
+        val substance = resolveSubstanceForIngestion(
+            substanceName = ingestion.substanceName,
+            scheduleCustomHalfLifeHours = schedule?.customHalfLifeHours
+        )
         val baseWashout = SmartExperienceSelector.resolveInteractionWashoutHours(
             customHalfLifeHours = schedule?.customHalfLifeHours,
             substance = substance,
@@ -412,6 +459,12 @@ class RoutineSchedulerManager private constructor(
             formulationLookup(fid)
         } ?: return baseWashout
         val relExtra = clinicalForm.releaseDurationHours.takeIf { it > 0.0 && it.isFinite() } ?: 0.0
+        val hasUserHalfLifeOverride = (schedule?.customHalfLifeHours?.takeIf { it.isFinite() && it > 0.0 } != null) ||
+            (unifiedSubstanceResolver?.hasCustomPkHalfLife(ingestion.substanceName) == true)
+        if (hasUserHalfLifeOverride) {
+            // 用户显式自定义半衰期（包括主动调短）时，仅累加剂型释药时长，不再用临床默认半衰期覆盖
+            return (baseWashout + relExtra).coerceAtMost(SmartExperienceSelector.MAX_INTERACTION_WASHOUT_HOURS)
+        }
         val hlWashout = clinicalForm.halfLifeHours?.takeIf { it > 0.0 && it.isFinite() }?.let { it * 5.0 } ?: 0.0
         val formWashout = (relExtra + hlWashout).coerceAtMost(SmartExperienceSelector.MAX_INTERACTION_WASHOUT_HOURS)
         return maxOf(baseWashout, formWashout)
@@ -426,12 +479,13 @@ class RoutineSchedulerManager private constructor(
         localizedContext: Context,
         zoneId: ZoneId
     ) {
+        val effectiveZone = resolveEffectiveZoneId(schedule, zoneId)
         val windowStart = now.minus(Duration.ofDays(catchUpDays.coerceIn(1, 30).toLong()))
         val dueOccurrences = RecurrenceCalculator.getOccurrencesInRange(
             schedule = schedule,
             fromInclusive = windowStart,
             toInclusive = now,
-            zoneId = zoneId
+            zoneId = effectiveZone
         )
 
         for (occ in dueOccurrences) {
@@ -444,22 +498,24 @@ class RoutineSchedulerManager private constructor(
                 occ = occ,
                 showNotification = shouldPopup,
                 localizedContext = localizedContext,
-                zoneId = zoneId
+                zoneId = effectiveZone
             )
         }
 
-        // 处理已推迟（SNOOZED）的待核对提醒：到点则 CAS 恢复 DUE 并重新唤醒通知，未到点则参与下一次闹钟竞选
+        // 处理已推迟（SNOOZED）的待核对提醒：已过窗口推进至 MISSED_WINDOW 不弹窗；未过期且到点则 CAS 恢复 DUE 写审计链并按非陈旧窗口唤醒
         val nowMillis = now.toEpochMilli()
         val earliestFutureSnooze = processSnoozedOccurrencesLocked(
             schedule = schedule,
             now = now,
-            nowMillis = nowMillis
+            nowMillis = nowMillis,
+            notifyLiveTargetMillis = notifyLiveTargetMillis,
+            zoneId = effectiveZone
         )
 
         val next = RecurrenceCalculator.getNextOccurrenceAfter(
             schedule = schedule,
             afterExclusive = now,
-            zoneId = zoneId
+            zoneId = effectiveZone
         )
         val nextAlarmTarget: Pair<String, Long>? = selectEarlierAlarmTarget(
             nextRecurrenceSlotId = next?.slotId,
@@ -483,7 +539,9 @@ class RoutineSchedulerManager private constructor(
     private suspend fun processSnoozedOccurrencesLocked(
         schedule: MedicationSchedule,
         now: Instant,
-        nowMillis: Long
+        nowMillis: Long,
+        notifyLiveTargetMillis: Long?,
+        zoneId: ZoneId
     ): RoutineOccurrence? {
         val snoozed = routineDao.getOccurrencesForSchedule(schedule.id).filter { occ ->
             occ.memoryState == MedicationMemoryState.SNOOZED &&
@@ -493,9 +551,51 @@ class RoutineSchedulerManager private constructor(
         if (snoozed.isEmpty()) return null
 
         val decodedSlots = schedule.decodedSlots()
+        val transitionDao = appDatabase.memoryTransitionDao()
         var earliestFuture: RoutineOccurrence? = null
         for (occ in snoozed) {
             val snoozeUntil = occ.snoozeUntil ?: continue
+            val nextScheduledMillis = RecurrenceCalculator.getNextOccurrenceAfter(
+                schedule = schedule,
+                afterExclusive = Instant.ofEpochMilli(occ.scheduledEpochMillis),
+                zoneId = zoneId
+            )?.scheduledEpochMillis
+            val expireAtMillis = nextScheduledMillis
+                ?.takeIf { it > occ.scheduledEpochMillis }
+                ?: (occ.scheduledEpochMillis + DEFAULT_SNOOZE_EXPIRE_WINDOW_MILLIS)
+
+            // 1. 已跨过下一班或 24h 过期边界：静默推进至 MISSED_WINDOW，杜绝过期幽灵弹窗与二次确认扣库存
+            if (nowMillis >= expireAtMillis) {
+                appDatabase.withTransaction {
+                    val updatedRows = routineDao.updateOccurrenceMemoryState(
+                        id = occ.id,
+                        expectedVersion = occ.stateVersion,
+                        memoryState = MedicationMemoryState.MISSED_WINDOW,
+                        status = RoutineOccurrenceStatus.RECORDED_UNCONFIRMED,
+                        snoozeUntil = null,
+                        alarmDeliveredAt = occ.alarmDeliveredAt,
+                        graceWindowEnd = occ.graceWindowEnd,
+                        handledAt = now
+                    )
+                    if (updatedRows > 0) {
+                        transitionDao.insert(
+                            MemoryStateTransition(
+                                profileId = schedule.profileId,
+                                scheduleId = schedule.id,
+                                occurrenceId = occ.id,
+                                ingestionId = occ.ingestionId,
+                                fromState = MedicationMemoryState.SNOOZED,
+                                toState = MedicationMemoryState.MISSED_WINDOW,
+                                eventType = "SNOOZE_WINDOW_EXPIRED",
+                                triggerSource = MemoryTriggerSource.TIMEOUT,
+                                createdAt = nowMillis
+                            )
+                        )
+                    }
+                }
+                continue
+            }
+
             if (snoozeUntil <= nowMillis) {
                 val renotifyInfo = appDatabase.withTransaction {
                     val updatedRows = routineDao.updateOccurrenceMemoryState(
@@ -509,6 +609,19 @@ class RoutineSchedulerManager private constructor(
                         handledAt = now
                     )
                     if (updatedRows <= 0) return@withTransaction null
+                    transitionDao.insert(
+                        MemoryStateTransition(
+                            profileId = schedule.profileId,
+                            scheduleId = schedule.id,
+                            occurrenceId = occ.id,
+                            ingestionId = occ.ingestionId,
+                            fromState = MedicationMemoryState.SNOOZED,
+                            toState = MedicationMemoryState.DUE,
+                            eventType = "SNOOZE_WAKEUP",
+                            triggerSource = MemoryTriggerSource.ALARM,
+                            createdAt = nowMillis
+                        )
+                    )
                     val ing = occ.ingestionId?.let { routineDao.getIngestionById(it) }
                     val customUnit = (ing?.customUnitId ?: schedule.customUnitId)
                         ?.let { routineDao.getCustomUnitById(it) }
@@ -521,7 +634,9 @@ class RoutineSchedulerManager private constructor(
                         null
                     }
                 }
-                if (renotifyInfo != null && schedule.notifyOnTrigger) {
+                val isLiveOrFreshWakeup = (notifyLiveTargetMillis != null && notifyLiveTargetMillis == snoozeUntil) ||
+                    (nowMillis - snoozeUntil in 0L..SNOOZE_FRESH_NOTIFY_WINDOW_MILLIS)
+                if (renotifyInfo != null && schedule.notifyOnTrigger && isLiveOrFreshWakeup) {
                     val (ing, slot, customUnit) = renotifyInfo
                     val isMuted = try {
                         reminderController.isReminderMuted(
@@ -916,6 +1031,8 @@ class RoutineSchedulerManager private constructor(
         private const val ALARM_REGISTRY_PREFS = "routine_alarm_registry"
         private const val ALARM_REQUEST_CODE_BASE = 0x1000_0000
         private const val ALARM_REQUEST_CODE_MASK = 0x0FFF_FFFF
+        private const val DEFAULT_SNOOZE_EXPIRE_WINDOW_MILLIS = 24L * 3600L * 1000L
+        private const val SNOOZE_FRESH_NOTIFY_WINDOW_MILLIS = 15L * 60L * 1000L
         private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd")
 
         internal fun selectEarlierAlarmTarget(

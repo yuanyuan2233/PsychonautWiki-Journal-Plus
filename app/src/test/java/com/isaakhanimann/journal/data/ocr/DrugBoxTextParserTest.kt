@@ -138,4 +138,25 @@ class DrugBoxTextParserTest {
         // 必须解析为 2027-06 月末（2027-06-30），严禁跨行把下一行“12片/盒”的 12 误吞为 2027-06-12
         assertEquals(LocalDate.of(2027, 6, 30).toEpochDay(), draft.expiryEpochDay)
     }
+
+    @Test
+    fun expiryYmdDoesNotConsumeSameLinePackCountAfterSpaceAndParsesCjkAdjacentReleaseCodes() {
+        val febDraft = DrugBoxTextParser.parse(
+            listOf(
+                DrugBoxTextBlock("思瑞康XR片"),
+                DrugBoxTextBlock("有效期至 2027.02 30片")
+            )
+        )
+        assertEquals(LocalDate.of(2027, 2, 28).toEpochDay(), febDraft.expiryEpochDay)
+        assertEquals(ReleaseMechanism.ER, febDraft.releaseMechanism)
+
+        val aprDraft = DrugBoxTextParser.parse(
+            listOf(
+                DrugBoxTextBlock("赛乐特CR片"),
+                DrugBoxTextBlock("EXP 2027/04 15 tablets")
+            )
+        )
+        assertEquals(LocalDate.of(2027, 4, 30).toEpochDay(), aprDraft.expiryEpochDay)
+        assertEquals(ReleaseMechanism.CR, aprDraft.releaseMechanism)
+    }
 }
