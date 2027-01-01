@@ -595,6 +595,12 @@ internal class FakeInventoryDao : InventoryDao {
         }
     }
 
+    override suspend fun deleteLegacyPolicyByTargetKey(oldLegacyGroupKey: String) {
+        policiesFlow.update { list ->
+            list.filterNot { it.targetScope == ReplenishScope.GROUP && it.targetKey == oldLegacyGroupKey }
+        }
+    }
+
     override suspend fun deleteAllTransactions() {
         transactionsFlow.value = emptyList()
     }

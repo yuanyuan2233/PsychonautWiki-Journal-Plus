@@ -364,7 +364,7 @@ class JournalBackupCoordinator @Inject constructor(
     /**
      * 在锁外解密处方原图并编码为 Base64，避免导出 200 张大图时长时间占用 RoutineSchedulerManager.syncMutex。
      */
-    fun attachPrescriptionPhotos(
+    suspend fun attachPrescriptionPhotos(
         snapshot: ExportSnapshot,
         includePrescriptions: Boolean
     ): JournalExport {

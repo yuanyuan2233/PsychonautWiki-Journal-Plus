@@ -26,11 +26,11 @@ import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenc
 import com.isaakhanimann.journal.data.room.experiences.entities.RoutineOccurrenceStatus
 import com.isaakhanimann.journal.data.room.experiences.entities.ScheduleTimeSlot
 import com.isaakhanimann.journal.data.room.experiences.entities.SubstanceCompanion
-import com.isaakhanimann.journal.data.room.experiences.entities.TimeAnchorMode
 import com.isaakhanimann.journal.data.room.experiences.relations.ExperienceWithIngestions
 import com.isaakhanimann.journal.data.room.v2.MedicationMemoryState
 import com.isaakhanimann.journal.data.room.v2.MemoryStateTransition
 import com.isaakhanimann.journal.data.room.v2.MemoryTriggerSource
+import com.isaakhanimann.journal.data.room.v2.TimeAnchorMode
 import com.isaakhanimann.journal.data.substances.UnifiedSubstanceResolver
 import com.isaakhanimann.journal.data.substances.repositories.SubstanceRepository
 import com.isaakhanimann.journal.ui.tabs.settings.combinations.UserPreferences
@@ -587,7 +587,7 @@ class RoutineSchedulerManager private constructor(
                                 fromState = MedicationMemoryState.SNOOZED,
                                 toState = MedicationMemoryState.MISSED_WINDOW,
                                 eventType = "SNOOZE_WINDOW_EXPIRED",
-                                triggerSource = MemoryTriggerSource.SYSTEM,
+                                triggerSource = MemoryTriggerSource.TIMEOUT,
                                 createdAt = nowMillis
                             )
                         )
@@ -618,7 +618,7 @@ class RoutineSchedulerManager private constructor(
                             fromState = MedicationMemoryState.SNOOZED,
                             toState = MedicationMemoryState.DUE,
                             eventType = "SNOOZE_WAKEUP",
-                            triggerSource = MemoryTriggerSource.SYSTEM,
+                            triggerSource = MemoryTriggerSource.ALARM,
                             createdAt = nowMillis
                         )
                     )

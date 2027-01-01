@@ -446,7 +446,7 @@ class ExperienceViewModel @Inject constructor(
                     val userCustomPk = pkCustomizationStore.getCustomization(substance?.name ?: ingestion.substanceName)
                         ?: pkCustomizationStore.getCustomization(ingestion.substanceName)
                     val userCustomHalfLife = userCustomPk?.customHalfLifeHours?.takeIf { it.isFinite() && it > 0.0 }
-                    val userCustomTmax = userCustomPk?.customTmaxHours?.takeIf { it.isFinite() && it > 0.0 }
+                    val userCustomTmax = userCustomPk?.customTMaxHours?.takeIf { it.isFinite() && it > 0.0 }
                     basePk.copy(
                         halfLifeHours = scheduleHalfLife?.takeIf { it > 0.0 }
                             ?: userCustomHalfLife

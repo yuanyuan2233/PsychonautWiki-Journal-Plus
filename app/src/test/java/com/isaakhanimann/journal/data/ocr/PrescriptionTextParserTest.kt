@@ -128,4 +128,32 @@ class PrescriptionTextParserTest {
         assertEquals("盒", item2.quantityUnit)
         assertEquals(2.0, item2.sig!!.dailyQtyInBaseUnits!!, 1e-6)
     }
+
+    @Test
+    fun parsesCjkAdjacentReleaseAndRouteWithoutAsciiWordBoundaryFailure() {
+        val blocks = listOf(
+            DrugBoxTextBlock("Rp:"),
+            DrugBoxTextBlock("1. 思瑞康XR片 50mg ×30片"),
+            DrugBoxTextBlock("用法：每晚1片"),
+            DrugBoxTextBlock("2. 赛乐特CR片 12.5mg ×14片"),
+            DrugBoxTextBlock("用法：每日1次 每次1片")
+        )
+        val doc = PrescriptionTextParser.parse(blocks)
+        assertEquals(2, doc.items.size)
+        assertEquals(ReleaseMechanism.ER, doc.items[0].releaseMechanism)
+        assertEquals(ReleaseMechanism.CR, doc.items[1].releaseMechanism)
+
+        assertEquals(
+            com.isaakhanimann.journal.data.substances.AdministrationRoute.INTRAVENOUS,
+            com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization.resolveAdministrationRoute("iv滴注")
+        )
+        assertEquals(
+            com.isaakhanimann.journal.data.substances.AdministrationRoute.INTRAMUSCULAR,
+            com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization.resolveAdministrationRoute("im给药")
+        )
+        assertEquals(
+            com.isaakhanimann.journal.data.substances.AdministrationRoute.SUBCUTANEOUS,
+            com.isaakhanimann.journal.data.i18n.UnitAndProfileLocalization.resolveAdministrationRoute("sc注射")
+        )
+    }
 }
